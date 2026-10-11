@@ -233,12 +233,15 @@ function App() {
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
+  const [isVideoMuted, setIsVideoMuted] = useState(false);
+  const isLoggingOutRef = useRef(false);
 
-  useEffect(() => {
-    if (showLoginModal) {
-      setIsVideoPlaying(true);
-    }
-  }, [showLoginModal]);
+  const handleOpenSignIn = (playVideo = true) => {
+    if (isLoggingOutRef.current) return;
+    setIsVideoPlaying(playVideo);
+    setShowLoginModal(true);
+  };
+
 
   useEffect(() => {
     if (!isCheckingSession && !isAuthenticated) {
@@ -516,16 +519,26 @@ function urlBase64ToUint8Array(base64String: string) {
   }, []);
 
   const handleLogout = async () => {
+      isLoggingOutRef.current = true;
       try {
           await axios.post(`${API_BASE}/auth/logout`);
       } catch (err) {
           console.error("Logout API failed", err);
-        } finally {
-            localStorage.removeItem('userToken');
-            localStorage.removeItem('refreshToken');
-            delete axios.defaults.headers.common['Authorization'];
+      } finally {
+          localStorage.removeItem('userToken');
+          localStorage.removeItem('refreshToken');
+          delete axios.defaults.headers.common['Authorization'];
+          window.location.hash = '';
           setIsAuthenticated(false);
           setUser(null);
+          setProfileData({});
+          setActiveTabState('home');
+          setPendingAction(null);
+          setShowLoginModal(false);
+          setIsVideoPlaying(false);
+          setTimeout(() => {
+              isLoggingOutRef.current = false;
+          }, 600);
       }
   };
 
@@ -761,7 +774,7 @@ function urlBase64ToUint8Array(base64String: string) {
               <LogOut size={18} /> Sign Out
             </button>
           ) : (
-            <button onClick={() => setShowLoginModal(true)} className="logout-btn" style={{ color: '#4f46e5' }}>
+            <button onClick={() => handleOpenSignIn(true)} className="logout-btn" style={{ color: '#4f46e5' }}>
               <LogOut size={18} style={{ transform: 'rotate(180deg)' }} /> Sign In
             </button>
           )}
@@ -1203,23 +1216,128 @@ function urlBase64ToUint8Array(base64String: string) {
           
           <AnimatePresence mode="wait">
             {isVideoPlaying ? (
-              <motion.video 
-                key="video-intro"
-                initial={{ opacity: 0, scale: 1.05 }}
+              <motion.div
+                key="video-intro-container"
+                initial={{ opacity: 0, scale: 0.96 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 1.1, filter: 'blur(10px)' }}
-                transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }} // Apple-style spring
-                src="/introofgetnotifye.mp4" 
-                autoPlay 
-                muted={true}
-                playsInline
-                controls={false}
-                disablePictureInPicture
-                disableRemotePlayback
-                onEnded={() => setIsVideoPlaying(false)}
-                onError={() => setIsVideoPlaying(false)}
-                style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', objectFit: 'contain', background: 'transparent', zIndex: 10000, pointerEvents: 'none' }}
-              />
+                exit={{ opacity: 0, scale: 1.04, filter: 'blur(8px)' }}
+                transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+                style={{
+                  position: 'relative',
+                  maxWidth: '520px',
+                  width: '92%',
+                  maxHeight: '85vh',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  zIndex: 10000,
+                  margin: 'auto'
+                }}
+              >
+                {/* Floating Sound & Skip Controls */}
+                <div style={{
+                  position: 'absolute',
+                  top: '16px',
+                  right: '16px',
+                  zIndex: 10002,
+                  display: 'flex',
+                  gap: '8px'
+                }}>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const vid = document.getElementById('intro-video-element');
+                      if (vid) {
+                        vid.muted = !vid.muted;
+                        setIsVideoMuted(vid.muted);
+                      }
+                    }}
+                    style={{
+                      background: 'rgba(15, 23, 42, 0.85)',
+                      backdropFilter: 'blur(8px)',
+                      color: 'white',
+                      border: '1px solid rgba(255, 255, 255, 0.25)',
+                      borderRadius: '100px',
+                      padding: '6px 14px',
+                      fontSize: '12px',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                      boxShadow: '0 4px 12px rgba(0,0,0,0.3)'
+                    }}
+                  >
+                    {isVideoMuted ? '🔇 Unmute' : '🔊 Sound On'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setIsVideoPlaying(false);
+                    }}
+                    style={{
+                      background: 'rgba(15, 23, 42, 0.85)',
+                      backdropFilter: 'blur(8px)',
+                      color: 'white',
+                      border: '1px solid rgba(255, 255, 255, 0.25)',
+                      borderRadius: '100px',
+                      padding: '6px 14px',
+                      fontSize: '12px',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                      boxShadow: '0 4px 12px rgba(0,0,0,0.3)'
+                    }}
+                  >
+                    Skip ✕
+                  </button>
+                </div>
+
+                {/* High-Clarity Cinema Framing Container */}
+                <div style={{
+                  width: '100%',
+                  borderRadius: '24px',
+                  overflow: 'hidden',
+                  boxShadow: '0 25px 60px -12px rgba(0, 0, 0, 0.85), 0 0 50px rgba(79, 70, 229, 0.35)',
+                  border: '1px solid rgba(255, 255, 255, 0.15)',
+                  backgroundColor: '#000',
+                  lineHeight: 0
+                }}>
+                  <video
+                    id="intro-video-element"
+                    ref={(el) => {
+                      if (el) {
+                        el.muted = false;
+                        el.volume = 1.0;
+                        el.play().catch(() => {
+                          // Fallback if browser policy blocks autoplay with sound
+                          el.muted = true;
+                          setIsVideoMuted(true);
+                          el.play().catch(() => {});
+                        });
+                      }
+                    }}
+                    src="/introofgetnotifye.mp4"
+                    autoPlay
+                    playsInline
+                    controls={false}
+                    disablePictureInPicture
+                    disableRemotePlayback
+                    onEnded={() => setIsVideoPlaying(false)}
+                    onError={() => setIsVideoPlaying(false)}
+                    style={{
+                      width: '100%',
+                      height: 'auto',
+                      display: 'block',
+                      objectFit: 'contain',
+                      borderRadius: '24px',
+                      imageRendering: '-webkit-optimize-contrast',
+                      filter: 'contrast(1.08) brightness(1.02) saturate(1.06)',
+                      transform: 'translateZ(0)',
+                      backfaceVisibility: 'hidden'
+                    }}
+                  />
+                </div>
+              </motion.div>
             ) : (
             <motion.div 
               key="login-form"
