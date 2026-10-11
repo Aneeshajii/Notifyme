@@ -927,8 +927,34 @@ function urlBase64ToUint8Array(base64String: string) {
 
                 <div className="profile-grid-2">
                     <div className="form-group">
-                        <label style={{ display: 'block', marginBottom: '8px', color: '#475569', fontWeight: 'bold' }}>Email Address</label>
-                        <input type="email" value={profileData.email || ''} onChange={e => setProfileData({...profileData, email: e.target.value})} style={{ width: '100%', padding: '12px 16px', borderRadius: '8px', border: '1px solid #e2e8f0' }} />
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
+                            <label style={{ margin: 0, color: '#475569', fontWeight: 'bold' }}>Email Address</label>
+                            <span style={{ fontSize: '12px', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                🔒 Permanent
+                            </span>
+                        </div>
+                        <div title="Email address cannot be changed once created." style={{ position: 'relative', width: '100%' }}>
+                            <input 
+                              type="email" 
+                              value={user?.email || profileData.email || ''} 
+                              disabled 
+                              readOnly 
+                              title="Email address cannot be changed once created." 
+                              style={{ 
+                                width: '100%', 
+                                padding: '12px 16px', 
+                                borderRadius: '8px', 
+                                border: '1px solid #cbd5e1', 
+                                backgroundColor: '#f1f5f9', 
+                                color: '#64748b', 
+                                cursor: 'not-allowed',
+                                fontWeight: '500' 
+                              }} 
+                            />
+                        </div>
+                        <span style={{ display: 'block', fontSize: '12px', color: '#94a3b8', marginTop: '6px' }}>
+                            Email address is permanently linked to your account and cannot be modified.
+                        </span>
                     </div>
                     <div className="form-group">
                         <label style={{ display: 'block', marginBottom: '8px', color: '#475569', fontWeight: 'bold' }}>Contact Number</label>
