@@ -43,10 +43,16 @@ const AboutUs = ({ setActiveTab }: any) => {
         {/* Navigation / Back Button */}
         <div style={{ width: '100%', display: 'flex', justifyContent: 'flex-start', marginBottom: '24px', zIndex: 10 }}>
             <button 
-                onClick={() => setActiveTab ? setActiveTab('dashboard') : window.location.hash = 'dashboard'}
+                onClick={() => {
+                  if (setActiveTab) {
+                    setActiveTab(localStorage.getItem('userToken') ? 'dashboard' : 'home');
+                  } else {
+                    window.location.href = '/';
+                  }
+                }}
                 style={{ background: 'rgba(79,70,229,0.1)', color: '#4f46e5', border: 'none', padding: '10px 20px', borderRadius: '100px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
             >
-                &larr; Back to Dashboard
+                &larr; Back
             </button>
         </div>
 

@@ -2,10 +2,60 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { CreditCard, CheckCircle, ShieldCheck, Check, Smartphone } from 'lucide-react';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
+
+const DEFAULT_PLANS = [
+  {
+    id: 'basic-plan',
+    name: 'Basic',
+    price: 0,
+    maxQrCodes: 1,
+    benefits: JSON.stringify(['1 Free QR Code', 'Anonymous Audio Calling', 'Direct Web Messaging']),
+    allowAudioCall: true,
+    allowVideoCall: false,
+    allowVoiceNotes: false,
+    allowImageUpload: false,
+    allowLocationShare: false
+  },
+  {
+    id: 'pro-plan',
+    name: 'Pro',
+    price: 99,
+    maxQrCodes: 5,
+    benefits: JSON.stringify(['Up to 5 QR Codes', 'Audio & Video Calls', 'Voice Notes (Mic)', 'Image Sharing', 'Location Sharing']),
+    allowAudioCall: true,
+    allowVideoCall: true,
+    allowVoiceNotes: true,
+    allowImageUpload: true,
+    allowLocationShare: true
+  },
+  {
+    id: 'family-plan',
+    name: 'Family',
+    price: 199,
+    maxQrCodes: 10,
+    benefits: JSON.stringify(['Up to 10 QR Codes', 'Family Sharing', 'Audio & Video Calls', 'Voice Notes (Mic)', 'Image Sharing', 'Location Sharing', 'Priority Support']),
+    allowAudioCall: true,
+    allowVideoCall: true,
+    allowVoiceNotes: true,
+    allowImageUpload: true,
+    allowLocationShare: true
+  }
+];
+
+const getInitialPlans = () => {
+  try {
+    const cached = localStorage.getItem('cached_subscription_plans');
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (e) {}
+  return DEFAULT_PLANS;
+};
 
 export default function Subscriptions({ profileData, onSubscriptionUpdate }: { profileData: any, onSubscriptionUpdate?: () => void }) {
-  const [plans, setPlans] = useState<any[]>([]);
+  const [plans, setPlans] = useState<any[]>(getInitialPlans);
   const [showPhoneVerification, setShowPhoneVerification] = useState(false);
   const [verifyPhone, setVerifyPhone] = useState(profileData?.phone || '');
   const [otp, setOtp] = useState('');
@@ -36,6 +86,7 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
           try {
               const res = await axios.get(`${API_BASE}/subscriptions`);
               setPlans(res.data);
+              try { localStorage.setItem('cached_subscription_plans', JSON.stringify(res.data)); } catch (e) {}
           } catch (err) {
               console.error("Failed to fetch subscriptions:", err);
           }

@@ -20,7 +20,7 @@ const UserDashboard = lazy(() => import('./components/UserDashboard'));
 const QRAnalytics = lazy(() => import('./components/QRAnalytics'));
 const SpecializedModes = lazy(() => import('./components/SpecializedModes'));
 const PrivacySecurity = lazy(() => import('./components/PrivacySecurity'));
-const Subscriptions = lazy(() => import('./components/Subscriptions'));
+import Subscriptions from './components/Subscriptions';
 const ScanHistory = lazy(() => import('./components/ScanHistory'));
 const SupportCenter = lazy(() => import('./components/SupportCenter'));
 import AboutUs from './components/AboutUs';
@@ -172,6 +172,13 @@ function App() {
   }
   if (window.location.pathname.includes('/support') && !localStorage.getItem('userToken')) {
     return <SupportPage />;
+  }
+  if (window.location.pathname.includes('/about')) {
+    return (
+      <div style={{ backgroundColor: '#f8fafc', minHeight: '100vh', padding: '20px' }}>
+        <AboutUs setActiveTab={() => window.location.href = '/'} />
+      </div>
+    );
   }
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isCheckingSession, setIsCheckingSession] = useState<boolean>(true);
