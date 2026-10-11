@@ -13,6 +13,14 @@ const { sendVerificationEmail, sendOTPEmail } = require('../utils/email');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 
+const loginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 8, // Max 8 attempts per IP per 15 mins
+    message: { message: 'Too many login attempts. Your IP has been temporarily locked out for 15 minutes for security.' },
+    standardHeaders: true,
+    legacyHeaders: false
+});
+
 const authLimiter = rateLimit({
     windowMs: 60 * 60 * 1000, // 1 hour
     max: 10,
@@ -258,7 +266,7 @@ router.post('/verify-registration', authLimiter, async (req, res) => {
 });
 
 // POST /api/auth/login
-router.post('/login', async (req, res) => {
+router.post('/login', loginLimiter, async (req, res) => {
     try {
         const { email, password, deviceInfo } = req.body;
         
