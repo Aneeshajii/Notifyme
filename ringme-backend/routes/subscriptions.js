@@ -14,6 +14,7 @@ const razorpay = new Razorpay({
 // Public route to view active subscriptions
 router.get('/', async (req, res) => {
     try {
+        res.set('Cache-Control', 'public, max-age=120, stale-while-revalidate=600');
         const plans = await prisma.subscriptionPlan.findMany({
             where: { isActive: true },
             orderBy: { price: 'asc' }
