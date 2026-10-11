@@ -26,6 +26,9 @@ const SupportCenter = lazy(() => import('./components/SupportCenter'));
 import AboutUs from './components/AboutUs';
 import PublicHomepage from './components/PublicHomepage';
 import VerifyEmail from './pages/VerifyEmail';
+import PrivacyPolicy from './components/PrivacyPolicy';
+import TermsOfService from './components/TermsOfService';
+import SupportPage from './components/SupportPage';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
@@ -159,6 +162,16 @@ function App() {
   const isVerifyEmail = window.location.pathname.includes('/verify-email');
   if (isVerifyEmail) {
     return <VerifyEmail />;
+  }
+
+  if (window.location.pathname.includes('/privacy')) {
+    return <PrivacyPolicy />;
+  }
+  if (window.location.pathname.includes('/terms')) {
+    return <TermsOfService />;
+  }
+  if (window.location.pathname.includes('/support') && !localStorage.getItem('userToken')) {
+    return <SupportPage />;
   }
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isCheckingSession, setIsCheckingSession] = useState<boolean>(true);
