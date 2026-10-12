@@ -17,6 +17,8 @@ interface User {
   phoneVerified?: boolean;
   tags?: any[];
   subscription?: any;
+  subscriptionId?: string;
+  premiumExpiresAt?: string;
 }
 
 interface AuthContextType {
@@ -108,8 +110,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     connectSocket(res.data.user.id, res.data.accessToken);
   };
 
-  const loginWithGoogle = async (token: string) => {
+    const loginWithGoogle = async (token: string) => {
     const res = await api.post('/auth/google/verify', { token });
+    await SecureStore.setItemAsync('userToken', res.data.accessToken);
+    await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
+    setUser(res.data.user);
+    setIsAuthenticated(true);
+    await fetchTagsAndMessages(res.data.user.id);
+    connectSocket(res.data.user.id, res.data.accessToken);
+  };
+
+  const loginWithApple = async (identityToken: string) => {
+    const res = await api.post('/auth/apple/verify', { identityToken });
     await SecureStore.setItemAsync('userToken', res.data.accessToken);
     await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
     setUser(res.data.user);

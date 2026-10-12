@@ -106,7 +106,7 @@ export default function InboxScreen() {
     setTimeout(() => flatListRef.current?.scrollToEnd({ animated: false }), 100);
   };
 
-  const sendReply = async (textToSend = replyText, type = 'text', mediaUrl = null, lat = null, lng = null) => {
+  const sendReply = async (textToSend = replyText, type = 'text', mediaUrl: string | null = null, lat: number | null = null, lng: number | null = null) => {
     if (!textToSend.trim() && !mediaUrl && !lat) return;
     if (!selectedConv) return;
     setSending(true);
