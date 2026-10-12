@@ -236,7 +236,7 @@ router.get('/admin/all', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), asyn
 
 // POST /api/subscriptions
 // Admin create a new plan
-router.post('/', verifyToken, requireRole('MASTER_ADMIN'), async (req, res) => {
+router.post('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), async (req, res) => {
     try {
         const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare, imageUrl, deliveryInfo } = req.body;
         const newPlan = await prisma.subscriptionPlan.create({
@@ -263,9 +263,9 @@ router.post('/', verifyToken, requireRole('MASTER_ADMIN'), async (req, res) => {
 
 // PUT /api/subscriptions/:id
 // Admin edit plan
-router.put('/:id', verifyToken, requireRole('MASTER_ADMIN'), async (req, res) => {
+router.put('/:id', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), async (req, res) => {
     try {
-        const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare } = req.body;
+        const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare, imageUrl, deliveryInfo } = req.body;
         const updatedPlan = await prisma.subscriptionPlan.update({
             where: { id: req.params.id },
             data: {
@@ -291,7 +291,7 @@ router.put('/:id', verifyToken, requireRole('MASTER_ADMIN'), async (req, res) =>
 
 // DELETE /api/subscriptions/:id
 // Admin delete plan
-router.delete('/:id', verifyToken, requireRole('MASTER_ADMIN'), async (req, res) => {
+router.delete('/:id', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), async (req, res) => {
     try {
         await prisma.subscriptionPlan.delete({
             where: { id: req.params.id }
