@@ -618,9 +618,10 @@ function urlBase64ToUint8Array(base64String: string) {
         } else {
             throw new Error("Invalid response from server");
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error(err);
-        setAuthError('Google login verification failed.');
+        const errMsg = err?.response?.data?.message || err?.response?.data?.error || 'Google login verification failed.';
+        setAuthError(errMsg);
       }
     },
     onError: () => setAuthError('Google login window closed or failed.')

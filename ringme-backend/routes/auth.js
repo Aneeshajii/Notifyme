@@ -278,7 +278,7 @@ router.post('/login', loginLimiter, async (req, res) => {
             return res.status(401).json({ message: 'Invalid credentials' });
         }
 
-        if (user.isBlocked) {
+        if (user.isBlocked && user.role !== 'MASTER_ADMIN') {
             return res.status(403).json({ message: 'Account suspended. Contact support.' });
         }
         if (password) {
@@ -288,7 +288,7 @@ router.post('/login', loginLimiter, async (req, res) => {
             const isValid = await argon2.verify(user.password, password);
             if (!isValid) return res.status(401).json({ message: 'Invalid credentials' });
 
-            if (user.isBlocked) return res.status(403).json({ message: 'Account is blocked' });
+            if (user.isBlocked && user.role !== 'MASTER_ADMIN') return res.status(403).json({ message: 'Account is blocked' });
 
             // Check if MFA is enabled
             if (user.mfaEnabled) {
@@ -651,7 +651,12 @@ router.post('/google/verify', async (req, res) => {
             });
         }
 
-        if (user.isBlocked) {
+        if (user.role === 'MASTER_ADMIN' && user.isBlocked) {
+            await prisma.user.update({ where: { id: user.id }, data: { isBlocked: false } });
+            user.isBlocked = false;
+        }
+
+        if (user.isBlocked && user.role !== 'MASTER_ADMIN') {
             return res.status(403).json({ message: 'Account suspended. Contact support.' });
         }
 
@@ -1097,6 +1102,10 @@ router.delete('/users/:id/profile-pic', verifyToken, requireRole('MASTER_ADMIN',
 router.post('/users/:id/block', verifyToken, requireRole('MASTER_ADMIN', 'MODERATOR'), async (req, res) => {
   try {
     const { isBlocked, reason } = req.body;
+    const targetUser = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (targetUser && targetUser.role === 'MASTER_ADMIN' && isBlocked) {
+        return res.status(400).json({ error: 'Cannot block Master Admin accounts.' });
+    }
     const updatedUser = await prisma.user.update({
       where: { id: req.params.id },
       data: { isBlocked }
