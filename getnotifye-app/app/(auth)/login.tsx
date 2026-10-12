@@ -30,9 +30,6 @@ export default function LoginScreen() {
     webClientId: '908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com',
     androidClientId: '908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com',
     iosClientId: '908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com',
-    redirectUri: AuthSession.makeRedirectUri({
-      scheme: 'getnotifye'
-    })
   });
 
   useEffect(() => {
@@ -45,6 +42,20 @@ export default function LoginScreen() {
       Alert.alert('Authentication Error', response.error?.message || 'Google Sign-In failed');
     }
   }, [response]);
+
+  const onGoogleBtnPress = async () => {
+    try {
+      if (promptAsync) {
+        const res = await promptAsync();
+        if (res?.type === 'success' && res.authentication) {
+          await handleGoogleLoginWithBackend(res.authentication.idToken || res.authentication.accessToken || '');
+          return;
+        }
+      }
+    } catch (e: any) {
+      console.warn('Google prompt exception:', e);
+    }
+  };
 
   const handleGoogleLoginWithBackend = async (token: string) => {
     setIsLoading(true);
@@ -164,8 +175,8 @@ export default function LoginScreen() {
 
             <TouchableOpacity 
               style={styles.googleBtn} 
-              onPress={() => promptAsync()}
-              disabled={!request || isLoading}
+              onPress={onGoogleBtnPress}
+              disabled={isLoading}
             >
               <Ionicons name="logo-google" size={20} color="#0f172a" />
               <Text style={styles.googleBtnText}>Continue with Google</Text>
