@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import axios from 'axios';
 import { io, Socket } from 'socket.io-client';
 import Peer from 'simple-peer/simplepeer.min.js';
-import { AlertCircle, QrCode, Home, Shield, History, MapPin, EyeOff, FileText, Smartphone, Lock, Search, Eye, Download, Info, Activity, Star, Users, PhoneOff, Phone, HelpCircle, ShieldCheck, Mail, Zap, X, Image as ImageIcon, Send, Clock, User, LogOut, CheckCircle2, ChevronRight, Inbox, MessageSquare, CreditCard, Bell, ChevronLeft, Plus, Settings, TriangleAlert, ShieldAlert, FileSpreadsheet, List, Menu, Globe, Smile, Key, MessageCircle } from 'lucide-react';
+import { AlertCircle, QrCode, Home, Shield, History, MapPin, EyeOff, FileText, Smartphone, Lock, Search, Eye, Download, Info, Activity, Star, Users, PhoneOff, Phone, HelpCircle, ShieldCheck, Mail, Zap, X, Image as ImageIcon, Send, Clock, User, LogOut, CheckCircle2, ChevronRight, ChevronDown, Inbox, MessageSquare, CreditCard, Bell, ChevronLeft, Plus, Settings, TriangleAlert, ShieldAlert, FileSpreadsheet, List, Menu, Globe, Smile, Key, MessageCircle } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell, BarChart, Bar } from 'recharts';
 import ChatInterface from './components/ChatInterface';
 import QRDownloadModal from './components/QRDownloadModal';
@@ -755,8 +755,9 @@ function urlBase64ToUint8Array(base64String: string) {
           </div>
 
           <div style={{ marginBottom: '16px' }}>
-            <div style={{ padding: '0 16px', fontSize: '12px', fontWeight: 'bold', color: '#94a3b8', textTransform: 'uppercase', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', cursor: 'pointer' }} onClick={() => toggleCategory('account')}>
-              ACCOUNT & SECURITY {expandedCategories.account ? 'Ã¢â€“Â¼' : 'Ã¢â€“Â¶'}
+            <div style={{ padding: '0 16px', fontSize: '12px', fontWeight: 'bold', color: '#94a3b8', textTransform: 'uppercase', marginBottom: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => toggleCategory('account')}>
+              <span>ACCOUNT & SECURITY</span>
+              {expandedCategories.account ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
             </div>
             {expandedCategories.account && (
               <>
@@ -1161,7 +1162,7 @@ function urlBase64ToUint8Array(base64String: string) {
               <div style={{ background: 'white', padding: '48px', borderRadius: '16px', textAlign: 'center', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', marginTop: '24px' }}>
                   <Lock size={48} color="#94a3b8" style={{ marginBottom: '16px' }} />
                   <h2 style={{ color: '#0f172a', marginBottom: '8px', textTransform: 'capitalize' }}>{activeTab.replace('_', ' ')} Module</h2>
-                  <p style={{ color: '#64748b', maxWidth: '400px', margin: '0 auto' }}>Coming soon. WeÃ¢â‚¬â„¢re working on this feature.</p>
+                  <p style={{ color: '#64748b', maxWidth: '400px', margin: '0 auto' }}>Coming soon. We're working on this feature.</p>
               </div>
           )}
             </motion.div>
