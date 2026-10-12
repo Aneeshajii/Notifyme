@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
-import { Audio } from 'expo-av';
+// expo-av dynamically loaded
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
@@ -50,7 +50,7 @@ export default function InboxScreen() {
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [recording, setRecording] = useState<Audio.Recording | null>(null);
+  const [recording, setRecording] = useState<any>(null);
   const flatListRef = useRef<FlatList>(null);
 
   // Group messages by conversation
@@ -198,6 +198,14 @@ export default function InboxScreen() {
   const startRecording = async () => {
     if (!handleFeatureCheck('allowVoiceNotes', 'Voice Notes')) return;
     try {
+      let Audio: any = null;
+      try {
+        const av = await import('expo-av');
+        Audio = av.Audio;
+      } catch (e) {
+        alert('Voice recording requires standalone app build.');
+        return;
+      }
       const perm = await Audio.requestPermissionsAsync();
       if (perm.status !== 'granted') return alert('Microphone permission required');
       await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
@@ -205,6 +213,7 @@ export default function InboxScreen() {
       setRecording(recording);
     } catch (err) {
       console.error(err);
+      alert('Audio recording not supported in current environment.');
     }
   };
 
@@ -238,10 +247,13 @@ export default function InboxScreen() {
 
   const playAudio = async (url: string) => {
     try {
+      const av = await import('expo-av');
+      const Audio = av.Audio;
       const { sound } = await Audio.Sound.createAsync({ uri: url });
       await sound.playAsync();
     } catch (e) {
       console.error(e);
+      alert('Audio playback not supported in current environment.');
     }
   };
 
