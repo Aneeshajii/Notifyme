@@ -4,7 +4,7 @@ const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 const { verifyToken, requireRole } = require('../middleware/auth');
 
-const verifyMasterAdmin = [verifyToken, requireRole('MASTER_ADMIN')];
+const verifyMasterAdmin = [verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin')];
 
 // === ADMIN ROUTES ===
 
@@ -24,7 +24,7 @@ router.post('/admin', verifyMasterAdmin, async (req, res) => {
                 actionButtonText,
                 actionUrl,
                 deliveryTypes: JSON.stringify(deliveryTypes || []),
-                targetAudience,
+                targetAudience: targetAudience || 'ALL',
                 selectedUsers: selectedUsers ? JSON.stringify(selectedUsers) : null,
                 publishAt: publishAt ? new Date(publishAt) : new Date(),
                 expiresAt: expiresAt ? new Date(expiresAt) : null,
@@ -32,6 +32,50 @@ router.post('/admin', verifyMasterAdmin, async (req, res) => {
                 createdBy: req.user.id
             }
         });
+
+        // Record in Admin Audit Log / Activity History
+        try {
+            await prisma.auditLog.create({
+                data: {
+                    adminId: req.user.id,
+                    action: 'ANNOUNCEMENT_CREATED',
+                    details: JSON.stringify({ id: announcement.id, title: announcement.title, targetAudience }),
+                    ipAddress: req.ip || req.socket.remoteAddress
+                }
+            });
+        } catch (auditErr) {
+            console.error('Audit log creation error:', auditErr);
+        }
+
+        // Fan out announcement into user notifications table for permanent history
+        try {
+            let targetUserIds = [];
+            if (targetAudience === 'ALL') {
+                const allUsers = await prisma.user.findMany({ select: { id: true } });
+                targetUserIds = allUsers.map(u => u.id);
+            } else if (targetAudience === 'PREMIUM') {
+                const premUsers = await prisma.user.findMany({ where: { isPremium: true }, select: { id: true } });
+                targetUserIds = premUsers.map(u => u.id);
+            } else if (targetAudience === 'BASIC') {
+                const basicUsers = await prisma.user.findMany({ where: { isPremium: false }, select: { id: true } });
+                targetUserIds = basicUsers.map(u => u.id);
+            } else if (targetAudience === 'SPECIFIC' && selectedUsers) {
+                targetUserIds = Array.isArray(selectedUsers) ? selectedUsers : JSON.parse(selectedUsers);
+            }
+
+            if (targetUserIds.length > 0) {
+                const notifData = targetUserIds.map(uid => ({
+                    userId: uid,
+                    title: `Announcement: ${title}`,
+                    message: description,
+                    type: 'system'
+                }));
+                await prisma.notification.createMany({ data: notifData });
+            }
+        } catch (fanoutErr) {
+            console.error('Fanout announcement notification error:', fanoutErr);
+        }
+
         res.status(201).json(announcement);
     } catch (err) {
         console.error('Create announcement error:', err);
@@ -115,7 +159,20 @@ router.put('/admin/:id', verifyMasterAdmin, async (req, res) => {
 // Delete Announcement
 router.delete('/admin/:id', verifyMasterAdmin, async (req, res) => {
     try {
+        const ann = await prisma.announcement.findUnique({ where: { id: req.params.id } });
         await prisma.announcement.delete({ where: { id: req.params.id } });
+        try {
+            await prisma.auditLog.create({
+                data: {
+                    adminId: req.user.id,
+                    action: 'ANNOUNCEMENT_DELETED',
+                    details: JSON.stringify({ id: req.params.id, title: ann?.title || '' }),
+                    ipAddress: req.ip || req.socket.remoteAddress
+                }
+            });
+        } catch (auditErr) {
+            console.error('Audit log creation error:', auditErr);
+        }
         res.json({ success: true });
     } catch (err) {
         console.error('Delete announcement error:', err);

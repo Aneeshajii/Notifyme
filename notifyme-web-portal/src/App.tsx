@@ -29,6 +29,7 @@ import VerifyEmail from './pages/VerifyEmail';
 import PrivacyPolicy from './components/PrivacyPolicy';
 import TermsOfService from './components/TermsOfService';
 import SupportPage from './components/SupportPage';
+import NotificationsHistory from './components/NotificationsHistory';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
@@ -1158,11 +1159,11 @@ function urlBase64ToUint8Array(base64String: string) {
           {activeTab === 'security' && <PrivacySecurity mode="security" />}
           {activeTab === 'support' && <SupportCenter user={user} />}
           {activeTab === 'about_us' && <AboutUs setActiveTab={setActiveTab} />}
-          {/* Placeholders for remaining modules */}
-          {['notifications', 'family'].includes(activeTab) && (
+          {activeTab === 'notifications' && <NotificationsHistory />}
+          {activeTab === 'family' && (
               <div style={{ background: 'white', padding: '48px', borderRadius: '16px', textAlign: 'center', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', marginTop: '24px' }}>
                   <Lock size={48} color="#94a3b8" style={{ marginBottom: '16px' }} />
-                  <h2 style={{ color: '#0f172a', marginBottom: '8px', textTransform: 'capitalize' }}>{activeTab.replace('_', ' ')} Module</h2>
+                  <h2 style={{ color: '#0f172a', marginBottom: '8px' }}>Family Share Module</h2>
                   <p style={{ color: '#64748b', maxWidth: '400px', margin: '0 auto' }}>Coming soon. We're working on this feature.</p>
               </div>
           )}

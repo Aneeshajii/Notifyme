@@ -88,6 +88,8 @@ const formatAuditLogMessage = (log: any) => {
     
     if (log.action.includes('LOGIN')) humanAction = `Logged in successfully`;
     if (log.action === 'ACCOUNT_CREATED') humanAction = `Account was created`;
+    if (log.action === 'ANNOUNCEMENT_CREATED') humanAction = `Created announcement "${detailsObj.title || ''}" (${detailsObj.targetAudience || 'ALL'})`;
+    if (log.action === 'ANNOUNCEMENT_DELETED') humanAction = `Deleted announcement (${detailsObj.title || detailsObj.id || ''})`;
 
     return { actor, humanAction };
 };
