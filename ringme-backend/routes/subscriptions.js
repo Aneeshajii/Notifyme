@@ -238,7 +238,7 @@ router.get('/admin/all', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), asyn
 // Admin create a new plan
 router.post('/', verifyToken, requireRole('MASTER_ADMIN'), async (req, res) => {
     try {
-        const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare } = req.body;
+        const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare, imageUrl, deliveryInfo } = req.body;
         const newPlan = await prisma.subscriptionPlan.create({
             data: {
                 name,
@@ -250,7 +250,9 @@ router.post('/', verifyToken, requireRole('MASTER_ADMIN'), async (req, res) => {
                 allowVideoCall: allowVideoCall ?? false,
                 allowVoiceNotes: allowVoiceNotes ?? false,
                 allowImageUpload: allowImageUpload ?? false,
-                allowLocationShare: allowLocationShare ?? false
+                allowLocationShare: allowLocationShare ?? false,
+                imageUrl: imageUrl || null,
+                deliveryInfo: deliveryInfo || null
             }
         });
         res.status(201).json(newPlan);
@@ -276,7 +278,9 @@ router.put('/:id', verifyToken, requireRole('MASTER_ADMIN'), async (req, res) =>
                 allowVideoCall,
                 allowVoiceNotes,
                 allowImageUpload,
-                allowLocationShare
+                allowLocationShare,
+                imageUrl: imageUrl !== undefined ? imageUrl : undefined,
+                deliveryInfo: deliveryInfo !== undefined ? deliveryInfo : undefined
             }
         });
         res.json(updatedPlan);

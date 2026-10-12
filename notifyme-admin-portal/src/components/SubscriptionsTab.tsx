@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Plus, Edit2, Trash2, Check, X, GripVertical } from 'lucide-react';
+import { Plus, Edit2, Trash2, Check, X, Image as ImageIcon, Upload, Package, Truck, Sparkles } from 'lucide-react';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
@@ -16,13 +16,28 @@ interface SubscriptionPlan {
     allowVoiceNotes: boolean;
     allowImageUpload: boolean;
     allowLocationShare: boolean;
+    imageUrl?: string | null;
+    deliveryInfo?: string | null;
 }
 
 const SubscriptionsTab: React.FC = () => {
     const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
     const [loading, setLoading] = useState(true);
     const [isEditing, setIsEditing] = useState<string | null>(null);
-    const [formData, setFormData] = useState({ name: '', price: 0, maxQrCodes: 1, isActive: true, allowAudioCall: false, allowVideoCall: false, allowVoiceNotes: false, allowImageUpload: false, allowLocationShare: false });
+    const [isUploading, setIsUploading] = useState(false);
+    const [formData, setFormData] = useState({
+        name: '',
+        price: 0,
+        maxQrCodes: 1,
+        isActive: true,
+        allowAudioCall: false,
+        allowVideoCall: false,
+        allowVoiceNotes: false,
+        allowImageUpload: false,
+        allowLocationShare: false,
+        imageUrl: '',
+        deliveryInfo: ''
+    });
     const [benefits, setBenefits] = useState<string[]>([]);
     const [newBenefit, setNewBenefit] = useState('');
 
@@ -30,14 +45,45 @@ const SubscriptionsTab: React.FC = () => {
         fetchPlans();
     }, []);
 
+    const getAuthHeader = () => {
+        const token = localStorage.getItem('adminToken') || localStorage.getItem('token') || localStorage.getItem('userToken');
+        return token ? { Authorization: `Bearer ${token}` } : {};
+    };
+
     const fetchPlans = async () => {
         try {
-            const res = await axios.get(`${API_BASE}/subscriptions/admin/all`);
-            setPlans(res.data);
+            const res = await axios.get(`${API_BASE}/subscriptions/admin/all`, {
+                headers: getAuthHeader()
+            });
+            setPlans(Array.isArray(res.data) ? res.data : []);
         } catch (err) {
             console.error("Failed to fetch subscriptions", err);
         } finally {
             setLoading(false);
+        }
+    };
+
+    const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        setIsUploading(true);
+        const uploadData = new FormData();
+        uploadData.append('media', file);
+        try {
+            const res = await axios.post(`${API_BASE}/messages/upload`, uploadData, {
+                headers: { 
+                    ...getAuthHeader(),
+                    'Content-Type': 'multipart/form-data'
+                }
+            });
+            if (res.data.url) {
+                setFormData(prev => ({ ...prev, imageUrl: res.data.url }));
+            }
+        } catch (err) {
+            console.error(err);
+            alert('Failed to upload image. Please try again.');
+        } finally {
+            setIsUploading(false);
         }
     };
 
@@ -65,25 +111,34 @@ const SubscriptionsTab: React.FC = () => {
     };
 
     const handleSave = async () => {
+        if (!formData.name.trim()) return alert("Plan name is required");
         try {
             const payload = { ...formData, benefits };
             if (isEditing && isEditing !== 'new') {
-                await axios.put(`${API_BASE}/subscriptions/${isEditing}`, payload);
+                await axios.put(`${API_BASE}/subscriptions/${isEditing}`, payload, {
+                    headers: getAuthHeader()
+                });
             } else {
-                await axios.post(`${API_BASE}/subscriptions`, payload);
+                await axios.post(`${API_BASE}/subscriptions`, payload, {
+                    headers: getAuthHeader()
+                });
             }
             setIsEditing(null);
-            fetchPlans();
-        } catch (err) {
+            await fetchPlans();
+            alert("Subscription plan saved successfully!");
+        } catch (err: any) {
             console.error("Failed to save plan", err);
-            alert("Error saving subscription plan.");
+            const msg = err.response?.data?.error || err.response?.data?.message || err.message;
+            alert("Error saving subscription plan: " + msg);
         }
     };
 
     const handleDelete = async (id: string) => {
         if (window.confirm('Are you sure you want to delete this subscription plan?')) {
             try {
-                await axios.delete(`${API_BASE}/subscriptions/${id}`);
+                await axios.delete(`${API_BASE}/subscriptions/${id}`, {
+                    headers: getAuthHeader()
+                });
                 fetchPlans();
             } catch (err) {
                 console.error(err);
@@ -94,55 +149,167 @@ const SubscriptionsTab: React.FC = () => {
 
     const handleEditClick = (plan: SubscriptionPlan) => {
         setIsEditing(plan.id);
-        setFormData({ name: plan.name, price: plan.price, maxQrCodes: plan.maxQrCodes, isActive: plan.isActive, allowAudioCall: !!plan.allowAudioCall, allowVideoCall: !!plan.allowVideoCall, allowVoiceNotes: !!plan.allowVoiceNotes, allowImageUpload: !!plan.allowImageUpload, allowLocationShare: !!plan.allowLocationShare });
-        setBenefits(JSON.parse(plan.benefits || '[]'));
+        setFormData({
+            name: plan.name,
+            price: plan.price,
+            maxQrCodes: plan.maxQrCodes,
+            isActive: plan.isActive,
+            allowAudioCall: !!plan.allowAudioCall,
+            allowVideoCall: !!plan.allowVideoCall,
+            allowVoiceNotes: !!plan.allowVoiceNotes,
+            allowImageUpload: !!plan.allowImageUpload,
+            allowLocationShare: !!plan.allowLocationShare,
+            imageUrl: plan.imageUrl || '',
+            deliveryInfo: plan.deliveryInfo || ''
+        });
+        try {
+            setBenefits(JSON.parse(plan.benefits || '[]'));
+        } catch {
+            setBenefits([]);
+        }
     };
 
     const handleNewClick = () => {
         setIsEditing('new');
-        setFormData({ name: '', price: 0, maxQrCodes: 1, isActive: true, allowAudioCall: false, allowVideoCall: false, allowVoiceNotes: false, allowImageUpload: false, allowLocationShare: false });
-        setBenefits([]);
+        setFormData({
+            name: '',
+            price: 0,
+            maxQrCodes: 1,
+            isActive: true,
+            allowAudioCall: false,
+            allowVideoCall: false,
+            allowVoiceNotes: false,
+            allowImageUpload: false,
+            allowLocationShare: false,
+            imageUrl: '',
+            deliveryInfo: 'Includes 1x Premium Weatherproof QR Sticker Couriered to Doorstep!'
+        });
+        setBenefits(['1 QR Code Included', 'Instant Scan Alerts', 'Free Doorstep Courier Delivery']);
     };
 
-    if (loading) return <div style={{ padding: '24px' }}>Loading...</div>;
+    if (loading) return <div style={{ padding: '24px' }}>Loading subscription plans...</div>;
 
     return (
         <div className="tab-content" style={{ animation: 'fadeIn 0.3s' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
-                <h2 style={{ margin: 0, color: '#0f172a' }}>Subscription Plans Management</h2>
+                <div>
+                    <h2 style={{ margin: '0 0 4px 0', color: '#0f172a' }}>Subscription Plans Management</h2>
+                    <p style={{ margin: 0, color: '#64748b', fontSize: '14px' }}>Configure subscription tiers, QR sticker product images, and courier delivery benefits for users.</p>
+                </div>
                 <button onClick={handleNewClick} style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#4f46e5', color: 'white', padding: '10px 20px', borderRadius: '8px', border: 'none', cursor: 'pointer', fontWeight: 'bold' }}>
                     <Plus size={18} /> Add New Plan
                 </button>
             </div>
 
             {isEditing && (
-                <div style={{ background: 'white', padding: '24px', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', marginBottom: '24px' }}>
-                    <h3 style={{ margin: '0 0 16px', color: '#1e293b' }}>{isEditing === 'new' ? 'Create New Plan' : 'Edit Plan'}</h3>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '16px', marginBottom: '16px' }}>
+                <div style={{ background: 'white', padding: '28px', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', marginBottom: '28px', border: '1px solid #e2e8f0' }}>
+                    <h3 style={{ margin: '0 0 20px', color: '#1e293b', fontSize: '18px', fontWeight: 'bold' }}>
+                        {isEditing === 'new' ? 'Create New Subscription Plan' : 'Edit Subscription Plan'}
+                    </h3>
+
+                    {/* Section 1: Basic Plan Details */}
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '20px' }}>
                         <div>
-                            <label style={{ display: 'block', fontSize: '14px', color: '#64748b', marginBottom: '8px' }}>Plan Name (e.g. Premium, Gold)</label>
-                            <input value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} type="text" style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
+                            <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#334155', marginBottom: '8px' }}>Plan Name (e.g. Gold, Premium, Vehicle Kit)</label>
+                            <input value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} type="text" placeholder="e.g. Gold Sticker Plan" style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
                         </div>
                         <div>
-                            <label style={{ display: 'block', fontSize: '14px', color: '#64748b', marginBottom: '8px' }}>Price (â‚¹)</label>
-                            <input value={formData.price} onChange={e => setFormData({...formData, price: Number(e.target.value)})} type="number" style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
+                            <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#334155', marginBottom: '8px' }}>Price (₹)</label>
+                            <input value={formData.price} onChange={e => setFormData({...formData, price: Number(e.target.value)})} type="number" style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
                         </div>
                         <div>
-                            <label style={{ display: 'block', fontSize: '14px', color: '#64748b', marginBottom: '8px' }}>Max QR Codes Allowed</label>
-                            <input value={formData.maxQrCodes} onChange={e => setFormData({...formData, maxQrCodes: Number(e.target.value)})} type="number" style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
+                            <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#334155', marginBottom: '8px' }}>Max QR Codes Allowed</label>
+                            <input value={formData.maxQrCodes} onChange={e => setFormData({...formData, maxQrCodes: Number(e.target.value)})} type="number" style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
+                        </div>
+                    </div>
+
+                    {/* Section 2: QR Sticker / Physical Courier Image Upload */}
+                    <div style={{ background: '#f8fafc', padding: '20px', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                            <Package size={20} color="#4f46e5" />
+                            <h4 style={{ margin: 0, fontSize: '15px', color: '#1e293b', fontWeight: '700' }}>Physical QR Sticker / Product Courier Image</h4>
+                        </div>
+                        <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#64748b' }}>
+                            Upload or paste a photo of the QR sticker / physical package so users can clearly see the sticker they will receive via courier when purchasing this plan.
+                        </p>
+
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', alignItems: 'flex-start' }}>
+                            <div>
+                                <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: '#475569', marginBottom: '6px' }}>Upload Sticker Image File</label>
+                                <input 
+                                    type="file" 
+                                    accept="image/*" 
+                                    onChange={handleImageUpload} 
+                                    style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: 'white' }}
+                                />
+                                {isUploading && <p style={{ color: '#4f46e5', fontSize: '13px', fontWeight: '600', marginTop: '6px' }}>Uploading image...</p>}
+                                
+                                <div style={{ marginTop: '12px' }}>
+                                    <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: '#475569', marginBottom: '6px' }}>Or Direct Image URL</label>
+                                    <input 
+                                        type="text" 
+                                        value={formData.imageUrl} 
+                                        onChange={e => setFormData({...formData, imageUrl: e.target.value})} 
+                                        placeholder="https://example.com/qr-sticker-package.png" 
+                                        style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: 'white' }}
+                                    />
+                                </div>
+                            </div>
+
+                            {/* Live Preview of Sticker */}
+                            <div>
+                                <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: '#475569', marginBottom: '6px' }}>Sticker Preview for Users</label>
+                                {formData.imageUrl ? (
+                                    <div style={{ position: 'relative', width: '100%', height: '160px', borderRadius: '12px', overflow: 'hidden', border: '2px solid #c7d2fe', background: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                        <img 
+                                            src={formData.imageUrl.startsWith('/') ? API_BASE.replace('/api', '') + formData.imageUrl : formData.imageUrl} 
+                                            alt="Sticker Preview" 
+                                            style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                                        />
+                                        <button 
+                                            onClick={() => setFormData({...formData, imageUrl: ''})} 
+                                            type="button" 
+                                            style={{ position: 'absolute', top: '8px', right: '8px', background: 'rgba(239, 68, 68, 0.9)', color: 'white', border: 'none', borderRadius: '6px', padding: '4px 8px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold' }}
+                                        >
+                                            Remove
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <div style={{ width: '100%', height: '140px', borderRadius: '12px', border: '2px dashed #cbd5e1', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#94a3b8' }}>
+                                        <ImageIcon size={32} style={{ marginBottom: '8px', opacity: 0.6 }} />
+                                        <span style={{ fontSize: '13px' }}>No sticker image selected</span>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Courier / Delivery Info Text */}
+                        <div style={{ marginTop: '16px' }}>
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: '600', color: '#334155', marginBottom: '6px' }}>
+                                <Truck size={16} color="#10b981" /> Courier Delivery Badge / Promise (Shown to user)
+                            </label>
+                            <input 
+                                type="text" 
+                                value={formData.deliveryInfo} 
+                                onChange={e => setFormData({...formData, deliveryInfo: e.target.value})} 
+                                placeholder="e.g. Free doorstep courier: High-grade weatherproof sticker delivered in 3-5 days!" 
+                                style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: 'white' }}
+                            />
                         </div>
                     </div>
                     
-                    <div style={{ marginBottom: '16px' }}>
-                        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '14px', color: '#0f172a' }}>
-                            <input type="checkbox" checked={formData.isActive} onChange={e => setFormData({...formData, isActive: e.target.checked})} style={{ width: '16px', height: '16px' }} />
-                            Plan is Active (Visible to users)
+                    {/* Active Checkbox */}
+                    <div style={{ marginBottom: '20px' }}>
+                        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '14px', color: '#0f172a', fontWeight: '600' }}>
+                            <input type="checkbox" checked={formData.isActive} onChange={e => setFormData({...formData, isActive: e.target.checked})} style={{ width: '18px', height: '18px' }} />
+                            Plan is Active (Visible to users on website and app)
                         </label>
-                                        </div>
+                    </div>
 
-                    <div style={{ marginBottom: '16px', padding: '16px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                        <h4 style={{ margin: '0 0 12px 0', fontSize: '14px', color: '#334155' }}>Feature Access Gating</h4>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                    {/* Section 3: Feature Access Gating */}
+                    <div style={{ marginBottom: '20px', padding: '16px', background: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
+                        <h4 style={{ margin: '0 0 12px 0', fontSize: '14px', color: '#334155', fontWeight: '700' }}>Feature Access Gating</h4>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
                             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '14px', color: '#0f172a' }}>
                                 <input type="checkbox" checked={formData.allowAudioCall} onChange={e => setFormData({...formData, allowAudioCall: e.target.checked})} style={{ width: '16px', height: '16px' }} />
                                 Audio Calling
@@ -166,69 +333,105 @@ const SubscriptionsTab: React.FC = () => {
                         </div>
                     </div>
 
+                    {/* Section 4: Plan Benefits list */}
                     <div style={{ marginBottom: '24px' }}>
-                        <label style={{ display: 'block', fontSize: '14px', color: '#64748b', marginBottom: '8px' }}>Plan Benefits (Features list)</label>
+                        <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#334155', marginBottom: '8px' }}>Plan Benefits (Features list shown to users)</label>
                         <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
-                            <input value={newBenefit} onChange={e => setNewBenefit(e.target.value)} onKeyPress={e => e.key === 'Enter' && handleAddBenefit()} placeholder="e.g. Priority Support" type="text" style={{ flex: 1, padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
-                            <button onClick={handleAddBenefit} style={{ background: '#f1f5f9', color: '#4f46e5', border: 'none', padding: '0 20px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>Add Benefit</button>
+                            <input value={newBenefit} onChange={e => setNewBenefit(e.target.value)} onKeyPress={e => e.key === 'Enter' && handleAddBenefit()} placeholder="e.g. Free Doorstep Courier Delivery" type="text" style={{ flex: 1, padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
+                            <button onClick={handleAddBenefit} type="button" style={{ background: '#f1f5f9', color: '#4f46e5', border: 'none', padding: '0 20px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>Add Benefit</button>
                         </div>
                         <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
                             {benefits.map((b, idx) => (
-                                <li key={idx} style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#f8fafc', padding: '12px', borderRadius: '8px', marginBottom: '8px' }}>
+                                <li key={idx} style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#f8fafc', padding: '10px 14px', borderRadius: '8px', marginBottom: '8px', border: '1px solid #f1f5f9' }}>
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                                        <button onClick={() => handleMoveBenefit(idx, 'up')} disabled={idx === 0} style={{ background: 'none', border: 'none', cursor: idx === 0 ? 'default' : 'pointer', color: idx === 0 ? '#cbd5e1' : '#64748b' }}>â–²</button>
-                                        <button onClick={() => handleMoveBenefit(idx, 'down')} disabled={idx === benefits.length - 1} style={{ background: 'none', border: 'none', cursor: idx === benefits.length - 1 ? 'default' : 'pointer', color: idx === benefits.length - 1 ? '#cbd5e1' : '#64748b' }}>â–¼</button>
+                                        <button onClick={() => handleMoveBenefit(idx, 'up')} disabled={idx === 0} type="button" style={{ background: 'none', border: 'none', cursor: idx === 0 ? 'default' : 'pointer', color: idx === 0 ? '#cbd5e1' : '#64748b', fontSize: '10px' }}>▲</button>
+                                        <button onClick={() => handleMoveBenefit(idx, 'down')} disabled={idx === benefits.length - 1} type="button" style={{ background: 'none', border: 'none', cursor: idx === benefits.length - 1 ? 'default' : 'pointer', color: idx === benefits.length - 1 ? '#cbd5e1' : '#64748b', fontSize: '10px' }}>▼</button>
                                     </div>
-                                    <span style={{ flex: 1, color: '#0f172a' }}>{b}</span>
-                                    <button onClick={() => handleRemoveBenefit(idx)} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}><X size={18} /></button>
+                                    <span style={{ flex: 1, color: '#0f172a', fontSize: '14px' }}>{b}</span>
+                                    <button onClick={() => handleRemoveBenefit(idx)} type="button" style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}><X size={18} /></button>
                                 </li>
                             ))}
                         </ul>
                     </div>
 
                     <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end' }}>
-                        <button onClick={() => setIsEditing(null)} style={{ padding: '10px 20px', background: '#f1f5f9', color: '#64748b', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>Cancel</button>
-                        <button onClick={handleSave} style={{ padding: '10px 20px', background: '#4f46e5', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>Save Subscription Plan</button>
+                        <button onClick={() => setIsEditing(null)} type="button" style={{ padding: '12px 24px', background: '#f1f5f9', color: '#64748b', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>Cancel</button>
+                        <button onClick={handleSave} type="button" style={{ padding: '12px 24px', background: '#4f46e5', color: 'white', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}>Save Subscription Plan</button>
                     </div>
                 </div>
             )}
 
-            <div style={{ background: 'white', borderRadius: '16px', overflow: 'hidden', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)' }}>
+            {/* Plans Table List */}
+            <div style={{ background: 'white', borderRadius: '16px', overflow: 'hidden', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', border: '1px solid #f1f5f9' }}>
                 <div className="table-responsive"><table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
                     <thead>
                         <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                            <th style={{ padding: '16px 24px', color: '#64748b' }}>Plan Name</th>
-                            <th style={{ padding: '16px 24px', color: '#64748b' }}>Price</th>
-                            <th style={{ padding: '16px 24px', color: '#64748b' }}>Max QR Codes</th>
-                            <th style={{ padding: '16px 24px', color: '#64748b' }}>Benefits</th>
-                            <th style={{ padding: '16px 24px', color: '#64748b' }}>Status</th>
-                            <th style={{ padding: '16px 24px', color: '#64748b', textAlign: 'right' }}>Actions</th>
+                            <th style={{ padding: '16px 20px', color: '#64748b' }}>Sticker / Product</th>
+                            <th style={{ padding: '16px 20px', color: '#64748b' }}>Plan Name</th>
+                            <th style={{ padding: '16px 20px', color: '#64748b' }}>Price</th>
+                            <th style={{ padding: '16px 20px', color: '#64748b' }}>Max QRs</th>
+                            <th style={{ padding: '16px 20px', color: '#64748b' }}>Courier Delivery Info</th>
+                            <th style={{ padding: '16px 20px', color: '#64748b' }}>Status</th>
+                            <th style={{ padding: '16px 20px', color: '#64748b', textAlign: 'right' }}>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
                         {plans.map(plan => {
-                            const parsedBenefits = JSON.parse(plan.benefits || '[]');
+                            let parsedBenefits = [];
+                            try {
+                                parsedBenefits = JSON.parse(plan.benefits || '[]');
+                            } catch {
+                                parsedBenefits = [];
+                            }
+
                             return (
-                                <tr key={plan.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                                    <td style={{ padding: '16px 24px', fontWeight: 'bold', color: '#0f172a' }}>{plan.name}</td>
-                                    <td style={{ padding: '16px 24px', color: '#475569' }}>â‚¹{plan.price}</td>
-                                    <td style={{ padding: '16px 24px', color: '#475569' }}>{plan.maxQrCodes}</td>
-                                    <td style={{ padding: '16px 24px', color: '#475569' }}>{parsedBenefits.length} items</td>
-                                    <td style={{ padding: '16px 24px' }}>
+                                <tr key={plan.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                    <td style={{ padding: '16px 20px' }}>
+                                        {plan.imageUrl ? (
+                                            <img 
+                                                src={plan.imageUrl.startsWith('/') ? API_BASE.replace('/api', '') + plan.imageUrl : plan.imageUrl} 
+                                                alt={plan.name} 
+                                                style={{ width: '56px', height: '56px', objectFit: 'cover', borderRadius: '8px', border: '1px solid #e2e8f0' }} 
+                                            />
+                                        ) : (
+                                            <div style={{ width: '56px', height: '56px', borderRadius: '8px', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94a3b8' }}>
+                                                <ImageIcon size={20} />
+                                            </div>
+                                        )}
+                                    </td>
+                                    <td style={{ padding: '16px 20px', fontWeight: 'bold', color: '#0f172a' }}>
+                                        {plan.name}
+                                    </td>
+                                    <td style={{ padding: '16px 20px', color: '#475569', fontWeight: '700' }}>
+                                        ₹{plan.price}
+                                    </td>
+                                    <td style={{ padding: '16px 20px', color: '#475569' }}>
+                                        {plan.maxQrCodes}
+                                    </td>
+                                    <td style={{ padding: '16px 20px', color: '#64748b', fontSize: '13px' }}>
+                                        {plan.deliveryInfo ? (
+                                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: '#ecfdf5', color: '#059669', padding: '3px 8px', borderRadius: '6px', fontWeight: '600' }}>
+                                                <Truck size={14} /> {plan.deliveryInfo}
+                                            </span>
+                                        ) : (
+                                            <span style={{ color: '#94a3b8' }}>Digital Only</span>
+                                        )}
+                                    </td>
+                                    <td style={{ padding: '16px 20px' }}>
                                         <span style={{ background: plan.isActive ? '#ecfdf5' : '#fef2f2', color: plan.isActive ? '#10b981' : '#ef4444', padding: '4px 12px', borderRadius: '100px', fontSize: '12px', fontWeight: 'bold' }}>
                                             {plan.isActive ? 'ACTIVE' : 'INACTIVE'}
                                         </span>
                                     </td>
-                                    <td style={{ padding: '16px 24px', textAlign: 'right' }}>
-                                        <button onClick={() => handleEditClick(plan)} style={{ background: 'none', border: 'none', color: '#4f46e5', cursor: 'pointer', marginRight: '16px' }}><Edit2 size={18} /></button>
-                                        <button onClick={() => handleDelete(plan.id)} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}><Trash2 size={18} /></button>
+                                    <td style={{ padding: '16px 20px', textAlign: 'right' }}>
+                                        <button onClick={() => handleEditClick(plan)} title="Edit Plan & Sticker" style={{ background: 'none', border: 'none', color: '#4f46e5', cursor: 'pointer', marginRight: '16px' }}><Edit2 size={18} /></button>
+                                        <button onClick={() => handleDelete(plan.id)} title="Delete Plan" style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer' }}><Trash2 size={18} /></button>
                                     </td>
                                 </tr>
                             );
                         })}
                         {plans.length === 0 && (
                             <tr>
-                                <td colSpan={6} style={{ padding: '24px', textAlign: 'center', color: '#94a3b8' }}>No subscription plans found.</td>
+                                <td colSpan={7} style={{ padding: '32px', textAlign: 'center', color: '#94a3b8' }}>No subscription plans found. Click "+ Add New Plan" to create one.</td>
                             </tr>
                         )}
                     </tbody>
@@ -239,4 +442,3 @@ const SubscriptionsTab: React.FC = () => {
 };
 
 export default SubscriptionsTab;
-

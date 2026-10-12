@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { CreditCard, CheckCircle, ShieldCheck, Check, Smartphone } from 'lucide-react';
+import { CreditCard, CheckCircle, ShieldCheck, Check, Smartphone, Package, Truck, Sparkles } from 'lucide-react';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
@@ -363,9 +363,29 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
                           &#8377; {plan.price} <span style={{ fontSize: '16px', fontWeight: '500', color: '#64748b', letterSpacing: 'normal', marginLeft: '4px' }}>/mo</span>
                       </div>
                       
-                      <p style={{ color: '#475569', fontSize: '15px', marginBottom: '32px', lineHeight: '1.5' }}>
+                      <p style={{ color: '#475569', fontSize: '15px', marginBottom: '20px', lineHeight: '1.5' }}>
                           Up to <strong>{plan.maxQrCodes}</strong> secure QR tags. Perfect for {plan.name.toLowerCase()} usage.
                       </p>
+
+                      {plan.imageUrl && (
+                          <div style={{ marginBottom: '20px', borderRadius: '16px', overflow: 'hidden', border: '1px solid #e2e8f0', background: '#f8fafc', padding: '12px', textAlign: 'center' }}>
+                              <img 
+                                  src={plan.imageUrl.startsWith('/') ? API_BASE.replace('/api', '') + plan.imageUrl : plan.imageUrl} 
+                                  alt={`${plan.name} Sticker Kit`} 
+                                  style={{ width: '100%', height: '180px', objectFit: 'contain', borderRadius: '10px' }} 
+                              />
+                              <div style={{ marginTop: '8px', display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: '700', color: '#4338ca', background: '#e0e7ff', padding: '4px 10px', borderRadius: '100px' }}>
+                                  <Package size={14} /> Physical QR Sticker Included
+                              </div>
+                          </div>
+                      )}
+
+                      {plan.deliveryInfo && (
+                          <div style={{ marginBottom: '24px', padding: '10px 14px', borderRadius: '12px', background: '#ecfdf5', border: '1px solid #a7f3d0', display: 'flex', alignItems: 'center', gap: '8px', color: '#065f46', fontSize: '13px', fontWeight: '600' }}>
+                              <Truck size={16} color="#059669" style={{ flexShrink: 0 }} />
+                              <span>{plan.deliveryInfo}</span>
+                          </div>
+                      )}
 
                       <button 
                           onClick={() => !isCurrent && handleUpgradeClick(plan)}

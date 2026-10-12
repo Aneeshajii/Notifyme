@@ -85,6 +85,8 @@ model SubscriptionPlan {
     allowVoiceNotes   Boolean  @default(false)
     allowImageUpload  Boolean  @default(false)
     allowLocationShare Boolean @default(false)
+  imageUrl    String?
+  deliveryInfo String?
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Linking } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Linking, Image } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE, WEB_APP_URL } from '../../constants/config';
@@ -150,6 +150,27 @@ export default function SubscriptionsScreen() {
                   Up to <Text style={styles.planDescBold}>{plan.maxQrCodes}</Text> secure QR tags. Perfect for {plan.name.toLowerCase()} usage.
                 </Text>
 
+                {!!plan.imageUrl && (
+                  <View style={styles.stickerPreviewContainer}>
+                    <Image 
+                      source={{ uri: plan.imageUrl.startsWith('/') ? API_BASE.replace('/api', '') + plan.imageUrl : plan.imageUrl }}
+                      style={styles.stickerImage}
+                      resizeMode="contain"
+                    />
+                    <View style={styles.stickerTag}>
+                      <Ionicons name="cube-outline" size={13} color="#4f46e5" />
+                      <Text style={styles.stickerTagText}>Physical QR Sticker Included</Text>
+                    </View>
+                  </View>
+                )}
+
+                {!!plan.deliveryInfo && (
+                  <View style={styles.deliveryBadge}>
+                    <Ionicons name="car-outline" size={15} color="#059669" />
+                    <Text style={styles.deliveryBadgeText}>{plan.deliveryInfo}</Text>
+                  </View>
+                )}
+
                 <TouchableOpacity 
                   style={[
                     styles.upgradeBtn, 
@@ -240,6 +261,12 @@ const styles = StyleSheet.create({
   checkCircle: { backgroundColor: '#ecfdf5', borderRadius: 12, width: 20, height: 20, alignItems: 'center', justifyContent: 'center', marginRight: 10, marginTop: 1 },
   benefitText: { fontSize: 14, color: '#475569', lineHeight: 20, flex: 1 },
   manageWebBtn: { backgroundColor: '#3b82f6', flexDirection: 'row', paddingVertical: 16, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginTop: 32, gap: 8, shadowColor: '#3b82f6', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 4 },
-  manageWebBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' }
+  manageWebBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  stickerPreviewContainer: { backgroundColor: '#f8fafc', borderRadius: 14, borderWidth: 1, borderColor: '#e2e8f0', padding: 12, alignItems: 'center', marginBottom: 16 },
+  stickerImage: { width: '100%', height: 140, borderRadius: 10 },
+  stickerTag: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#e0e7ff', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, marginTop: 8 },
+  stickerTagText: { fontSize: 11, fontWeight: '700', color: '#4338ca' },
+  deliveryBadge: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#ecfdf5', borderWidth: 1, borderColor: '#a7f3d0', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, marginBottom: 16 },
+  deliveryBadgeText: { fontSize: 12, fontWeight: '600', color: '#065f46', flex: 1 }
 });
 
