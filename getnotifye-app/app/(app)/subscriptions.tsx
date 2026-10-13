@@ -43,9 +43,11 @@ export default function SubscriptionsScreen() {
       } else {
         Alert.alert('Error', "Don't know how to open URI: " + url);
       }
-    } catch (error) {
-      console.error(error);
-      Alert.alert('Error', 'Failed to securely redirect to billing. Please try again.');
+    } catch (error: any) {
+      console.error('Handoff error:', error?.response?.status || error?.message);
+      if (error?.response?.status === 401) {
+        Alert.alert('Session Expired', 'Please log in again to continue to your subscription.');
+      }
       // Fallback: open subscriptions page without auto-login
       Linking.openURL(`${WEB_APP_URL}?tab=subscriptions`);
     } finally {

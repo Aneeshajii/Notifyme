@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { DeviceEventEmitter } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { io, Socket } from 'socket.io-client';
 import api from '../services/api';
@@ -93,12 +94,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         await SecureStore.deleteItemAsync('userToken');
         await SecureStore.deleteItemAsync('refreshToken');
+        setUser(null);
+        setIsAuthenticated(false);
       } finally {
         setIsLoading(false);
       }
     };
     checkSession();
-    return () => { socketRef.current?.disconnect(); };
+    const sessionSub = DeviceEventEmitter.addListener('session-expired', () => {
+      setUser(null);
+      setIsAuthenticated(false);
+      setTags([]);
+      setMessages([]);
+    });
+    return () => {
+      sessionSub.remove();
+      socketRef.current?.disconnect();
+    };
   }, []);
 
   const login = async (email: string, password: string) => {
