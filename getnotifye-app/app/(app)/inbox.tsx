@@ -61,8 +61,9 @@ export default function InboxScreen() {
       if (!convMap[key]) {
         convMap[key] = {
           id: key,
+          conversationId: m.conversationId || (m.conversation ? m.conversation.id : (key !== m.tagId ? key : undefined)),
           tagId: m.tagId,
-          tagName: tags.find((t: any) => t.id === m.tagId)?.name || 'Unknown Tag',
+          tagName: tags.find((t: any) => t.id === m.tagId || t.tagId === m.tagId)?.name || 'Unknown Tag',
           lastMessage: m,
           unread: 0,
           messages: [],
@@ -143,7 +144,12 @@ export default function InboxScreen() {
       }
     } catch (err: any) {
       console.error('Failed to send message:', err);
-      Alert.alert('Error', err.response?.data?.error || err.response?.data?.message || err.message || 'Failed to send message');
+      const errMsg = err.response?.data?.error || err.response?.data?.message || err.message || 'Failed to send message';
+      if (typeof Alert !== 'undefined' && Alert?.alert) {
+        Alert.alert('Error', errMsg);
+      } else if (typeof alert === 'function') {
+        alert(errMsg);
+      }
       setReplyText(textToSend);
     } finally {
       setSending(false);
