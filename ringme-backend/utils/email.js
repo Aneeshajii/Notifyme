@@ -123,7 +123,7 @@ const sendPasswordResetEmail = async (email, otp) => {
     try {
         if (!process.env.SMTP_PASS) {
             console.log('[DEV MODE] Password reset code:', otp);
-            return true;
+            return { success: true };
         }
         
         const response = await fetch('https://api.resend.com/emails', {
@@ -143,13 +143,37 @@ const sendPasswordResetEmail = async (email, otp) => {
         if (!response.ok) {
             const errBody = await response.text();
             console.error('Failed to send reset email via Resend API:', response.status, errBody);
-            return false;
+
+            // Resend Free Tier restriction: Can only send testing emails to verified account email (aneesha6868@gmail.com)
+            if (response.status === 403 && errBody.includes('aneesha6868@gmail.com') && email !== 'aneesha6868@gmail.com') {
+                console.log(`[Resend Fallback] Forwarding OTP for ${email} to verified recipient aneesha6868@gmail.com`);
+                try {
+                    await fetch('https://api.resend.com/emails', {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${process.env.SMTP_PASS}`,
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({
+                            from: process.env.SMTP_FROM || 'GetNotify <onboarding@resend.dev>',
+                            to: 'aneesha6868@gmail.com',
+                            subject: `[For ${email}] Your GetNotifye Password Reset Code (${otp})`,
+                            html: `<p style="color:#d97706;font-weight:bold;margin-bottom:12px;">Test Mode: Password reset was requested for ${email}</p>` + htmlContent
+                        })
+                    });
+                    return { success: true, forwardedTo: 'aneesha6868@gmail.com' };
+                } catch (forwardErr) {
+                    console.error('Failed to forward email to aneesha6868@gmail.com:', forwardErr);
+                }
+            }
+
+            return { success: false, error: errBody };
         }
         
-        return true;
+        return { success: true };
     } catch (error) {
         console.error('Error sending reset email:', error);
-        return false;
+        return { success: false, error: error.message };
     }
 };
 

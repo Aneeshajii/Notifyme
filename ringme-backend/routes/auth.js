@@ -418,14 +418,20 @@ router.post('/forgot-password', async (req, res) => {
         });
 
         // Send password reset email via Resend
+        let emailResult = { success: true };
         try {
-            await sendPasswordResetEmail(email, otp);
+            emailResult = await sendPasswordResetEmail(email, otp);
             console.log(`[Password Reset] Code sent to ${email}: ${otp}`);
         } catch (e) {
             console.error('[Password Reset] Failed to send email via Resend:', e);
         }
 
-        res.json({ message: 'If that email is registered, a reset code has been sent.' });
+        let message = 'If that email is registered, a reset code has been sent.';
+        if (emailResult && emailResult.forwardedTo) {
+            message = `Reset code sent! (Delivered to verified test email ${emailResult.forwardedTo}). Please check your inbox.`;
+        }
+
+        res.json({ message });
     } catch (error) {
         console.error("Forgot Password Error:", error);
         res.status(500).json({ error: 'Failed to process request.' });

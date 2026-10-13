@@ -12,6 +12,8 @@ import * as Google from 'expo-auth-session/providers/google';
 import * as AppleAuthentication from 'expo-apple-authentication';
 
 import * as AuthSession from 'expo-auth-session';
+import api from '../../services/api';
+import * as SecureStore from 'expo-secure-store';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -86,12 +88,11 @@ export default function LoginScreen() {
     if (!cleanEmail) return Alert.alert('Error', 'Please enter your email address');
     setIsLoading(true);
     try {
-      const apiModule = (await import('../../services/api')).default;
-      const res = await apiModule.post('/auth/forgot-password', { email: cleanEmail });
+      const res = await api.post('/auth/forgot-password', { email: cleanEmail });
       Alert.alert('Code Sent', res.data.message || 'A 6-digit reset code has been sent to your email.');
       setIsResetOtp(true);
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.error || err.response?.data?.message || 'Failed to send reset code');
+      Alert.alert('Error', err.response?.data?.error || err.response?.data?.message || err.message || 'Failed to send reset code');
     } finally {
       setIsLoading(false);
     }
@@ -104,8 +105,7 @@ export default function LoginScreen() {
     if (cleanOtp.length !== 6) return Alert.alert('Error', 'Please enter a valid 6-digit code');
     setIsLoading(true);
     try {
-      const apiModule = (await import('../../services/api')).default;
-      const res = await apiModule.post('/auth/reset-password', {
+      const res = await api.post('/auth/reset-password', {
         email: cleanEmail,
         otp: cleanOtp,
         newPassword
@@ -119,7 +119,7 @@ export default function LoginScreen() {
         setPassword(newPassword);
       }
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.error || err.response?.data?.message || 'Invalid or expired reset code');
+      Alert.alert('Error', err.response?.data?.error || err.response?.data?.message || err.message || 'Invalid or expired reset code');
     } finally {
       setIsLoading(false);
     }
@@ -131,9 +131,7 @@ export default function LoginScreen() {
     setIsLoading(true);
     try {
       if (isRegister) {
-        const apiModule = (await import('../../services/api')).default;
-        const res = await apiModule.post('/auth/register', { email: cleanEmail, password, name, lastName });
-        const SecureStore = await import('expo-secure-store');
+        const res = await api.post('/auth/register', { email: cleanEmail, password, name, lastName });
         await SecureStore.setItemAsync('userToken', res.data.accessToken);
         await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
         await login(cleanEmail, password);
@@ -141,7 +139,7 @@ export default function LoginScreen() {
         await login(cleanEmail, password);
       }
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.message || 'Authentication failed');
+      Alert.alert('Error', err.response?.data?.message || err.message || 'Authentication failed');
     } finally {
       setIsLoading(false);
     }

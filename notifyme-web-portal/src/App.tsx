@@ -641,7 +641,7 @@ function urlBase64ToUint8Array(base64String: string) {
       setForgotMessage(res.data.message || 'If that email is registered, a 6-digit reset code has been sent.');
       setAuthMode('reset');
     } catch (err: any) {
-      alert(err.response?.data?.error || err.response?.data?.message || 'Failed to send reset code.');
+      alert(err.response?.data?.error || err.response?.data?.message || err.message || 'Failed to send reset code.');
     } finally {
       setForgotLoading(false);
     }
@@ -663,7 +663,7 @@ function urlBase64ToUint8Array(base64String: string) {
       setNewPassword('');
       setAuthMode('login');
     } catch (err: any) {
-      alert(err.response?.data?.error || err.response?.data?.message || 'Failed to reset password. Please check the 6-digit code.');
+      alert(err.response?.data?.error || err.response?.data?.message || err.message || 'Failed to reset password. Please check the 6-digit code.');
     } finally {
       setForgotLoading(false);
     }
