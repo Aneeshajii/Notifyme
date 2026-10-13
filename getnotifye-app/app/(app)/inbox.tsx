@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, FlatList,
-  TextInput, KeyboardAvoidingView, Platform, RefreshControl, Animated, Image, Linking
+  TextInput, KeyboardAvoidingView, Platform, RefreshControl, Animated, Image, Linking, Modal
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
@@ -263,137 +263,138 @@ export default function InboxScreen() {
     setRefreshing(false);
   }, [user]);
 
-  // --- Conversation List View ---
-  if (!selectedConv) {
-    return (
-      <SafeAreaView style={styles.container} edges={['top']}>
-        {conversations.length === 0 ? (
-          <View style={styles.emptyBox}>
-            <Text style={styles.emptyEmoji}>ÃƒÂ°Ã…Â¸Ã¢â‚¬â„¢Ã‚Â¬</Text>
-            <Text style={styles.emptyTitle}>No messages yet</Text>
-            <Text style={styles.emptySubtitle}>When someone scans your QR and messages you, it will appear here.</Text>
-          </View>
-        ) : (
-          <FlatList
-            data={conversations}
-            keyExtractor={(item) => item.id}
-            contentContainerStyle={{ paddingBottom: 120, paddingTop: 10 }}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
-            renderItem={({ item }) => (
-              <AnimatedTouchable onPress={() => openConversation(item)}>
-                <View style={styles.convRow}>
-
-
-                  <View style={styles.unreadIndicatorContainer}>
-                    {item.unread > 0 && <View style={styles.unreadDot} />}
-                  </View>
-                  
-
-
-                  <View style={styles.convAvatar}>
-                    <Ionicons name="person" size={24} color="#6366f1" />
-                  </View>
-                  
-
-
-                  <View style={styles.convInfo}>
-                    <View style={styles.convTop}>
-                      <Text style={styles.convName} numberOfLines={1}>
-                        {item.lastMessage.senderInfo || 'Anonymous'}
-                      </Text>
-                      <Text style={[styles.convTime, item.unread > 0 && { color: '#007AFF', fontWeight: '600' }]}>
-                        {getRelativeTime(item.lastMessage.createdAt)}
-                      </Text>
-                    </View>
-                    <Text style={styles.convPreview} numberOfLines={2}>
-                      {item.lastMessage.content}
-                    </Text>
-                  </View>
-                </View>
-              </AnimatedTouchable>
-            )}
-          />
-        )}
-      </SafeAreaView>
-    );
-  }
-
-  // --- Chat View ---
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.chatHeader}>
-        <TouchableOpacity onPress={() => setSelectedConv(null)} style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={28} color="#007AFF" />
-          <Text style={styles.backBtnText}>Back</Text>
-        </TouchableOpacity>
-        <View style={styles.chatHeaderInfo}>
-          <Text style={styles.chatName}>{selectedConv.lastMessage.senderInfo || 'Anonymous'}</Text>
-          <Text style={styles.chatTag}>Tag: {selectedConv.tagName}</Text>
+      {conversations.length === 0 ? (
+        <View style={styles.emptyBox}>
+          <Text style={styles.emptyEmoji}>💬</Text>
+          <Text style={styles.emptyTitle}>No messages yet</Text>
+          <Text style={styles.emptySubtitle}>When someone scans your QR and messages you, it will appear here.</Text>
         </View>
-      </View>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={90}>
+      ) : (
         <FlatList
-          ref={flatListRef}
-          data={convMessages}
+          data={conversations}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.chatContent}
-          renderItem={({ item }) => {
-            const isOwner = item.senderRole === 'owner';
-            const hasLocation = item.latitude && item.longitude;
-            return (
-              <View style={[styles.bubble, isOwner ? styles.bubbleOwner : styles.bubbleScanner]}>
-                {item.mediaType === 'image' && !!item.mediaUrl && (
-                  <Image source={{ uri: item.mediaUrl }} style={styles.bubbleImage} />
-                )}
-                {hasLocation && (
-                  <TouchableOpacity onPress={() => Linking.openURL(Platform.OS === 'ios' ? `maps:0,0?q=${item.latitude},${item.longitude}` : `geo:0,0?q=${item.latitude},${item.longitude}`)}>
-                    <View style={styles.locationBubble}>
-                      <Ionicons name="location" size={20} color="#007AFF" />
-                      <Text style={styles.locationText}>View Location</Text>
-                    </View>
-                  </TouchableOpacity>
-                )}
-                {!!item.content && (
-                  <Text style={[styles.bubbleText, isOwner && styles.bubbleTextOwner]}>{item.content}</Text>
-                )}
+          contentContainerStyle={{ paddingBottom: 120, paddingTop: 10 }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
+          renderItem={({ item }) => (
+            <AnimatedTouchable onPress={() => openConversation(item)}>
+              <View style={styles.convRow}>
+                <View style={styles.unreadIndicatorContainer}>
+                  {item.unread > 0 && <View style={styles.unreadDot} />}
+                </View>
+                <View style={styles.convAvatar}>
+                  <Ionicons name="person" size={24} color="#6366f1" />
+                </View>
+                <View style={styles.convInfo}>
+                  <View style={styles.convTop}>
+                    <Text style={styles.convName} numberOfLines={1}>
+                      {item.lastMessage.senderInfo || 'Anonymous'}
+                    </Text>
+                    <Text style={[styles.convTime, item.unread > 0 && { color: '#007AFF', fontWeight: '600' }]}>
+                      {getRelativeTime(item.lastMessage.createdAt)}
+                    </Text>
+                  </View>
+                  <Text style={styles.convPreview} numberOfLines={2}>
+                    {item.lastMessage.content}
+                  </Text>
+                </View>
               </View>
-            );
-          }}
+            </AnimatedTouchable>
+          )}
         />
-        <View style={styles.inputBar}>
-          <TouchableOpacity style={styles.iconBtn} onPress={recording ? stopRecording : startRecording}>
-            <Ionicons name="mic" size={24} color="#8e8e93" />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.iconBtn} onPress={pickImage}>
-            <Ionicons name="image" size={24} color="#8e8e93" />
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.iconBtn} onPress={shareLocation}>
-            <Ionicons name="location" size={24} color="#8e8e93" />
-          </TouchableOpacity>
-          <TextInput
-            style={styles.chatInput}
-            placeholder="Type a message..."
-            placeholderTextColor="#94a3b8"
-            value={replyText}
-            onChangeText={setReplyText}
-            multiline
-            maxLength={1000}
-          />
-          <TouchableOpacity
-            style={[styles.sendBtn, !replyText.trim() && styles.sendBtnDisabled]}
-            onPress={() => sendReply(replyText)}
-            disabled={!replyText.trim() || sending}
-          >
-            <Ionicons name="arrow-up" size={20} color="white" />
-          </TouchableOpacity>
-        </View>
-      </KeyboardAvoidingView>
+      )}
+
+      {/* Full-screen Chat Modal: Prevents bottom Tab Bar from blocking input bar & keyboard */}
+      <Modal
+        visible={!!selectedConv}
+        animationType="slide"
+        onRequestClose={() => setSelectedConv(null)}
+      >
+        {selectedConv && (
+          <SafeAreaView style={styles.chatContainer} edges={['top', 'bottom']}>
+            <View style={styles.chatHeader}>
+              <TouchableOpacity onPress={() => setSelectedConv(null)} style={styles.backBtn}>
+                <Ionicons name="chevron-back" size={28} color="#007AFF" />
+                <Text style={styles.backBtnText}>Back</Text>
+              </TouchableOpacity>
+              <View style={styles.chatHeaderInfo}>
+                <Text style={styles.chatName}>{selectedConv.lastMessage.senderInfo || 'Anonymous'}</Text>
+                <Text style={styles.chatTag}>Tag: {selectedConv.tagName}</Text>
+              </View>
+            </View>
+            <KeyboardAvoidingView 
+              style={{ flex: 1 }} 
+              behavior={Platform.OS === 'ios' ? 'padding' : undefined} 
+              keyboardVerticalOffset={Platform.OS === 'ios' ? 10 : 0}
+            >
+              <FlatList
+                ref={flatListRef}
+                data={convMessages}
+                keyExtractor={(item) => item.id}
+                contentContainerStyle={styles.chatContent}
+                keyboardShouldPersistTaps="handled"
+                renderItem={({ item }) => {
+                  const isOwner = item.senderRole === 'owner';
+                  const hasLocation = item.latitude && item.longitude;
+                  return (
+                    <View style={[styles.bubble, isOwner ? styles.bubbleOwner : styles.bubbleScanner]}>
+                      {item.mediaType === 'image' && !!item.mediaUrl && (
+                        <Image source={{ uri: item.mediaUrl }} style={styles.bubbleImage} />
+                      )}
+                      {hasLocation && (
+                        <TouchableOpacity onPress={() => Linking.openURL(Platform.OS === 'ios' ? `maps:0,0?q=${item.latitude},${item.longitude}` : `geo:0,0?q=${item.latitude},${item.longitude}`)}>
+                          <View style={styles.locationBubble}>
+                            <Ionicons name="location" size={20} color="#007AFF" />
+                            <Text style={styles.locationText}>View Location</Text>
+                          </View>
+                        </TouchableOpacity>
+                      )}
+                      {!!item.content && (
+                        <Text style={[styles.bubbleText, isOwner && styles.bubbleTextOwner]}>{item.content}</Text>
+                      )}
+                    </View>
+                  );
+                }}
+              />
+              <View style={styles.inputBar}>
+                <TouchableOpacity style={styles.iconBtn} onPress={recording ? stopRecording : startRecording}>
+                  <Ionicons name="mic" size={24} color="#8e8e93" />
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.iconBtn} onPress={pickImage}>
+                  <Ionicons name="image" size={24} color="#8e8e93" />
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.iconBtn} onPress={shareLocation}>
+                  <Ionicons name="location" size={24} color="#8e8e93" />
+                </TouchableOpacity>
+                <TextInput
+                  style={styles.chatInput}
+                  placeholder="Type a message..."
+                  placeholderTextColor="#94a3b8"
+                  value={replyText}
+                  onChangeText={setReplyText}
+                  multiline
+                  maxLength={1000}
+                />
+                <TouchableOpacity
+                  style={[styles.sendBtn, !replyText.trim() && styles.sendBtnDisabled]}
+                  onPress={() => sendReply(replyText)}
+                  disabled={!replyText.trim() || sending}
+                >
+                  <Ionicons name="arrow-up" size={20} color="white" />
+                </TouchableOpacity>
+              </View>
+            </KeyboardAvoidingView>
+          </SafeAreaView>
+        )}
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#ffffff' }, // Clean white background for iOS lists
+  chatContainer: { flex: 1, backgroundColor: '#ffffff' },
   emptyBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 40 },
   emptyEmoji: { fontSize: 56, marginBottom: 16 },
   emptyTitle: { fontSize: 20, fontWeight: '700', color: '#000', marginBottom: 8 },
@@ -456,7 +457,7 @@ const styles = StyleSheet.create({
   locationBubble: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.2)', padding: 8, borderRadius: 8, gap: 6, marginBottom: 4 },
   locationText: { fontSize: 14, fontWeight: '600', color: '#007AFF' },
   
-  inputBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f2f2f7', paddingHorizontal: 12, paddingVertical: 10, paddingBottom: 24, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#c6c6c8', gap: 8 },
+  inputBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f2f2f7', paddingHorizontal: 12, paddingVertical: 10, paddingBottom: Platform.OS === 'ios' ? 12 : 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#c6c6c8', gap: 8 },
   iconBtn: { padding: 4 },
   chatInput: { flex: 1, backgroundColor: '#ffffff', borderRadius: 20, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10, fontSize: 16, color: '#000', maxHeight: 100, borderWidth: 1, borderColor: '#e5e5ea' },
   sendBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#007AFF', justifyContent: 'center', alignItems: 'center' },
