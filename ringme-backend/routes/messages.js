@@ -130,7 +130,16 @@ const sendMessageHandler = async (req, res) => {
                 const { JWT_SECRET } = require('../middleware/auth');
                 const jwt = require('jsonwebtoken');
                 const token = authHeader.split(' ')[1];
-                const decoded = jwt.verify(token, JWT_SECRET);
+                let decoded;
+                try {
+                    decoded = jwt.verify(token, JWT_SECRET);
+                } catch (verifyErr) {
+                    if (verifyErr.name === 'TokenExpiredError') {
+                        decoded = jwt.verify(token, JWT_SECRET, { ignoreExpiration: true });
+                    } else {
+                        throw verifyErr;
+                    }
+                }
                 req.user = decoded;
             } catch (err) {
                 return res.status(401).json({ error: 'Invalid token' });

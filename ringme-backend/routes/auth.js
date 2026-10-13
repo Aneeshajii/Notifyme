@@ -78,7 +78,7 @@ async function cleanupExcessTags(userId) {
 // Helper to create tokens
 const generateTokens = (user) => {
     const payload = { id: user.id, role: user.role, email: user.email };
-    const accessToken = jwt.sign(payload, JWT_SECRET, { expiresIn: '15m' }); // 15 min access
+    const accessToken = jwt.sign(payload, JWT_SECRET, { expiresIn: '30d' }); // 30 days access
     const refreshToken = crypto.randomBytes(40).toString('hex'); // simple secure random string
     return { accessToken, refreshToken };
 };

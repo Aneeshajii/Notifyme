@@ -144,7 +144,10 @@ export default function InboxScreen() {
       }
     } catch (err: any) {
       console.error('Failed to send message:', err);
-      const errMsg = err.response?.data?.error || err.response?.data?.message || err.message || 'Failed to send message';
+      let errMsg = err.response?.data?.error || err.response?.data?.message || err.message || 'Failed to send message';
+      if (err.response?.status === 401) {
+        errMsg = 'Your session has expired. Please log out and log back in.';
+      }
       if (typeof Alert !== 'undefined' && Alert?.alert) {
         Alert.alert('Error', errMsg);
       } else if (typeof alert === 'function') {
