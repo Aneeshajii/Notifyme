@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, FlatList,
-  TextInput, KeyboardAvoidingView, Platform, RefreshControl, Animated, Image, Linking, Modal
+  TextInput, KeyboardAvoidingView, Platform, RefreshControl, Animated, Image, Linking, Modal, Alert
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
@@ -84,8 +84,9 @@ export default function InboxScreen() {
   // Real-time: listen for new messages on socket
   useEffect(() => {
     if (!socket || !selectedConv) return;
+    const convId = selectedConv.conversationId || selectedConv.id;
     const handler = (msg: any) => {
-      if (msg.conversationId === selectedConv.id || msg.tagId === selectedConv.tagId) {
+      if (msg.conversationId === selectedConv.id || msg.conversationId === selectedConv.conversationId || msg.tagId === selectedConv.tagId) {
         setConvMessages((prev) => {
           if (prev.find((m) => m.id === msg.id)) return prev;
           return [...prev, msg];
@@ -94,7 +95,11 @@ export default function InboxScreen() {
       }
     };
     socket.on(`user-${user?.id}-new-message`, handler);
-    return () => { socket.off(`user-${user?.id}-new-message`, handler); };
+    if (convId) socket.on(`conversation-${convId}`, handler);
+    return () => {
+      socket.off(`user-${user?.id}-new-message`, handler);
+      if (convId) socket.off(`conversation-${convId}`, handler);
+    };
   }, [socket, selectedConv, user]);
 
   const openConversation = async (conv: any) => {
@@ -112,8 +117,9 @@ export default function InboxScreen() {
     setSending(true);
     setReplyText('');
     try {
-      const res = await api.post('/messages/reply', {
-        conversationId: selectedConv.id,
+      const convId = selectedConv.conversationId || (selectedConv.id !== selectedConv.tagId ? selectedConv.id : undefined);
+      const res = await api.post('/messages/send', {
+        conversationId: convId,
         tagId: selectedConv.tagId,
         content: textToSend,
         senderRole: 'owner',
@@ -123,9 +129,21 @@ export default function InboxScreen() {
         latitude: lat,
         longitude: lng
       });
-      setConvMessages((prev) => [...prev, res.data]);
-      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
-    } catch {
+
+      const newMsg = res.data.messageData || res.data;
+      if (newMsg && newMsg.id) {
+        setConvMessages((prev) => {
+          if (prev.find((m) => m.id === newMsg.id)) return prev;
+          return [...prev, newMsg];
+        });
+        setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
+      }
+      if (user) {
+        fetchTagsAndMessages(user.id);
+      }
+    } catch (err: any) {
+      console.error('Failed to send message:', err);
+      Alert.alert('Error', err.response?.data?.error || err.response?.data?.message || err.message || 'Failed to send message');
       setReplyText(textToSend);
     } finally {
       setSending(false);

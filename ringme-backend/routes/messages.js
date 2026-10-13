@@ -118,36 +118,50 @@ router.post('/upload', upload.single('media'), async (req, res) => {
 });
 
 // POST /api/messages/send
-router.post('/send', messageRateLimiter, async (req, res) => {
+const sendMessageHandler = async (req, res) => {
     try {
         const { tagId, content, senderInfo, scannerId, senderRole } = req.body;
+        let conversationId = req.body.conversationId;
         
         if (senderRole === 'owner') {
             const authHeader = req.headers.authorization;
             if (!authHeader) return res.status(401).json({ error: 'Unauthorized to send as owner' });
             try {
+                const { JWT_SECRET } = require('../middleware/auth');
                 const jwt = require('jsonwebtoken');
                 const token = authHeader.split(' ')[1];
-                const decoded = jwt.verify(token, process.env.JWT_SECRET || 'your_super_secret_key_change_in_production');
+                const decoded = jwt.verify(token, JWT_SECRET);
                 req.user = decoded;
             } catch (err) {
                 return res.status(401).json({ error: 'Invalid token' });
             }
         }
 
-        let tag = await prisma.tag.findUnique({ 
-            where: { tagId: tagId },
-            include: { owner: true }
-        });
-        if (!tag) {
+        let tag = null;
+        if (tagId) {
             tag = await prisma.tag.findUnique({ 
-                where: { id: tagId },
+                where: { tagId: tagId },
                 include: { owner: true }
             });
+            if (!tag) {
+                tag = await prisma.tag.findUnique({ 
+                    where: { id: tagId },
+                    include: { owner: true }
+                });
+            }
+        }
+        if (!tag && conversationId) {
+            const existingConv = await prisma.conversation.findUnique({
+                where: { id: conversationId },
+                include: { tag: { include: { owner: true } } }
+            });
+            if (existingConv && existingConv.tag) {
+                tag = existingConv.tag;
+            }
         }
         if (!tag) return res.status(404).json({ message: 'Tag not found' });
         
-        if (senderRole === 'owner' && req.user.id !== tag.ownerId) {
+        if (senderRole === 'owner' && req.user && req.user.id !== tag.ownerId) {
             return res.status(403).json({ error: 'Forbidden. You do not own this tag.' });
         }
 
@@ -163,7 +177,6 @@ router.post('/send', messageRateLimiter, async (req, res) => {
              return res.status(403).json({ error: 'The owner has disabled image/media sharing.' });
         }
         
-        let conversationId = req.body.conversationId;
         let conv = null;
         
         if (senderRole !== 'owner') {
@@ -177,10 +190,17 @@ router.post('/send', messageRateLimiter, async (req, res) => {
 
         if (conversationId) {
             conv = await prisma.conversation.findUnique({ where: { id: conversationId } });
-        } else {
+        }
+        if (!conv) {
             conv = await prisma.conversation.findFirst({
                 where: { tagId: tag.id, scannerId: scannerId || "anonymous" }
             });
+            if (!conv) {
+                conv = await prisma.conversation.findFirst({
+                    where: { tagId: tag.id },
+                    orderBy: { startedAt: 'desc' }
+                });
+            }
             if (!conv) {
                 conv = await prisma.conversation.create({
                     data: { tagId: tag.id, scannerId: scannerId || "anonymous" }
@@ -206,7 +226,7 @@ router.post('/send', messageRateLimiter, async (req, res) => {
                 content: req.body.content || "",
                 senderInfo: senderInfo || "Anonymous",
                 senderRole: senderRole || "scanner",
-                conversationId,
+                conversationId: conv.id,
                 mediaUrl: req.body.mediaUrl || null,
                 mediaType: req.body.mediaType || null,
                 latitude: req.body.latitude || null,
@@ -217,7 +237,7 @@ router.post('/send', messageRateLimiter, async (req, res) => {
 
         const io = req.app.get('io');
         if (io) {
-            io.emit(`conversation-${conversationId}`, msg);
+            io.emit(`conversation-${conv.id}`, msg);
             io.emit(`user-${tag.ownerId}-new-message`, msg);
         }
 
@@ -229,9 +249,6 @@ router.post('/send', messageRateLimiter, async (req, res) => {
             let recipientId = null;
             if (senderRole === 'scanner') {
                 recipientId = tag.ownerId; // Message sent to owner
-            } else if (senderRole === 'owner') {
-                // Future: Push to scanner if they have registered
-                // For now, only owners have guaranteed accounts
             }
             
             if (recipientId) {
@@ -268,11 +285,15 @@ router.post('/send', messageRateLimiter, async (req, res) => {
             console.error("Failed to send push notification for message:", pushErr);
         }
 
-        res.status(201).json({ message: 'Message sent successfully!', messageData: msg, conversationId });
+        res.status(201).json({ message: 'Message sent successfully!', messageData: msg, ...msg, conversationId: conv.id });
     } catch (error) {
+        console.error("Send message error:", error);
         res.status(500).json({ error: error.message });
     }
-});
+};
+
+router.post('/send', messageRateLimiter, sendMessageHandler);
+router.post('/reply', messageRateLimiter, sendMessageHandler);
 
 // GET /api/messages/conversations/user/:userId
 router.get('/conversations/user/:userId', async (req, res) => {
