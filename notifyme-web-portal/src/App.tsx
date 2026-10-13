@@ -308,7 +308,11 @@ function App() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
-  const [authMode, setAuthMode] = useState<'login' | 'register' | 'otp'>('login');
+  const [authMode, setAuthMode] = useState<'login' | 'register' | 'otp' | 'forgot' | 'reset'>('login');
+  const [resetOtp, setResetOtp] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotMessage, setForgotMessage] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [registrationToken, setRegistrationToken] = useState('');
 
@@ -627,6 +631,43 @@ function urlBase64ToUint8Array(base64String: string) {
     },
     onError: () => setAuthError('Google login window closed or failed.')
   });
+
+  const handleForgotPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email) return alert('Please enter your email address.');
+    setForgotLoading(true);
+    try {
+      const res = await axios.post(`${API_BASE}/auth/forgot-password`, { email: email.trim().toLowerCase() });
+      setForgotMessage(res.data.message || 'If that email is registered, a 6-digit reset code has been sent.');
+      setAuthMode('reset');
+    } catch (err: any) {
+      alert(err.response?.data?.error || err.response?.data?.message || 'Failed to send reset code.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email || !resetOtp || !newPassword) return alert('Please fill in all fields.');
+    setForgotLoading(true);
+    try {
+      const res = await axios.post(`${API_BASE}/auth/reset-password`, {
+        email: email.trim().toLowerCase(),
+        otp: resetOtp.trim(),
+        newPassword
+      });
+      alert(res.data.message || 'Password reset successful! Please sign in with your new password.');
+      setPassword(newPassword);
+      setResetOtp('');
+      setNewPassword('');
+      setAuthMode('login');
+    } catch (err: any) {
+      alert(err.response?.data?.error || err.response?.data?.message || 'Failed to reset password. Please check the 6-digit code.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1394,8 +1435,12 @@ function urlBase64ToUint8Array(base64String: string) {
             <div className="brand login-brand" style={{ justifyContent: 'center', marginBottom: '16px' }}>
               <Shield size={32} color="#4f46e5" />
             </div>
-            <h2 style={{ fontSize: '24px', color: '#0f172a', marginBottom: '8px' }}>Login to continue</h2>
-            <p style={{ color: '#64748b', marginBottom: '20px', fontSize: '14px' }}>Please log in to use this feature and manage your GetNotifye account.</p>
+            <h2 style={{ fontSize: '24px', color: '#0f172a', marginBottom: '8px' }}>
+              {authMode === 'forgot' ? 'Reset Password' : authMode === 'reset' ? 'Set New Password' : authMode === 'register' ? 'Create Account' : authMode === 'otp' ? 'Verify Email' : 'Login to continue'}
+            </h2>
+            <p style={{ color: '#64748b', marginBottom: '20px', fontSize: '14px' }}>
+              {authMode === 'forgot' ? 'Enter your email address to receive a 6-digit reset code.' : authMode === 'reset' ? `Enter the 6-digit code sent to ${email} and your new password.` : authMode === 'register' ? 'Join GetNotifye today.' : authMode === 'otp' ? `We sent a 6-digit code to ${email}` : 'Please log in to use this feature and manage your GetNotifye account.'}
+            </p>
             
             {authMode === 'login' ? (
               <>
@@ -1413,6 +1458,11 @@ function urlBase64ToUint8Array(base64String: string) {
                   <form onSubmit={handleEmailAuth} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                       <input type="email" placeholder="Email Address" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required style={{ padding: '12px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '16px', outline: 'none' }} />
                       <input type="password" placeholder="Password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} required style={{ padding: '12px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '16px', outline: 'none' }} />
+                      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '-4px' }}>
+                          <button type="button" onClick={() => { setAuthMode('forgot'); setForgotMessage(''); }} style={{ background: 'none', border: 'none', color: '#4f46e5', fontSize: '13px', fontWeight: '600', cursor: 'pointer', padding: 0 }}>
+                              Forgot Password?
+                          </button>
+                      </div>
                       <button type="submit" style={{ padding: '12px', background: '#0f172a', color: 'white', border: 'none', borderRadius: '12px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer' }}>Sign In</button>
                   </form>
                   <div style={{ textAlign: 'center', marginTop: '12px' }}>
@@ -1420,6 +1470,35 @@ function urlBase64ToUint8Array(base64String: string) {
                       <button onClick={() => setAuthMode('register')} style={{ background: 'none', border: 'none', color: '#4f46e5', fontWeight: 'bold', cursor: 'pointer' }}>Sign Up</button>
                   </div>
               </>
+            ) : authMode === 'forgot' ? (
+              <form onSubmit={handleForgotPassword} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <input type="email" placeholder="Email Address" value={email} onChange={e => setEmail(e.target.value)} required style={{ padding: '12px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '16px', outline: 'none' }} />
+                  <button type="submit" disabled={forgotLoading} style={{ padding: '12px', background: '#4f46e5', color: 'white', border: 'none', borderRadius: '12px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer' }}>
+                      {forgotLoading ? 'Sending Reset Code...' : 'Send Reset Code'}
+                  </button>
+                  <div style={{ textAlign: 'center', marginTop: '12px' }}>
+                      <button type="button" onClick={() => setAuthMode('login')} style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '14px', cursor: 'pointer' }}>
+                          Back to Sign In
+                      </button>
+                  </div>
+              </form>
+            ) : authMode === 'reset' ? (
+              <form onSubmit={handleResetPassword} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  {forgotMessage ? <p style={{ color: '#16a34a', fontSize: '13px', margin: '0 0 4px', fontWeight: '500' }}>{forgotMessage}</p> : null}
+                  <input type="text" placeholder="Enter 6-digit Code" value={resetOtp} onChange={e => setResetOtp(e.target.value)} maxLength={6} required style={{ padding: '14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '18px', letterSpacing: '4px', textAlign: 'center', outline: 'none' }} />
+                  <input type="password" placeholder="New Password" value={newPassword} onChange={e => setNewPassword(e.target.value)} required style={{ padding: '12px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '16px', outline: 'none' }} />
+                  <button type="submit" disabled={forgotLoading || resetOtp.length !== 6 || !newPassword} style={{ padding: '12px', background: (resetOtp.length === 6 && newPassword) ? '#4f46e5' : '#94a3b8', color: 'white', border: 'none', borderRadius: '12px', fontSize: '16px', fontWeight: 'bold', cursor: (resetOtp.length === 6 && newPassword) ? 'pointer' : 'not-allowed' }}>
+                      {forgotLoading ? 'Resetting Password...' : 'Reset Password'}
+                  </button>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '12px' }}>
+                      <button type="button" onClick={() => setAuthMode('forgot')} style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '13px', cursor: 'pointer' }}>
+                          Resend Code
+                      </button>
+                      <button type="button" onClick={() => setAuthMode('login')} style={{ background: 'none', border: 'none', color: '#4f46e5', fontSize: '14px', fontWeight: 'bold', cursor: 'pointer' }}>
+                          Back to Sign In
+                      </button>
+                  </div>
+              </form>
             ) : (
               <>
                   {authMode === 'otp' ? (

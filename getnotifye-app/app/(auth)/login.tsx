@@ -6,6 +6,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuth } from '../../context/AuthContext';
+import { WEB_APP_URL } from '../../constants/config';
 import * as WebBrowser from 'expo-web-browser';
 import * as Google from 'expo-auth-session/providers/google';
 import * as AppleAuthentication from 'expo-apple-authentication';
@@ -15,7 +16,7 @@ import * as AuthSession from 'expo-auth-session';
 WebBrowser.maybeCompleteAuthSession();
 
 export default function LoginScreen() {
-  const { login, loginWithGoogle, loginWithApple } = useAuth();
+  const { login, loginWithGoogle, loginWithApple, setAuthenticatedSession } = useAuth();
   const [isRegister, setIsRegister] = useState(false);
   const [isOtp, setIsOtp] = useState(false);
   const [otpCode, setOtpCode] = useState('');
@@ -25,35 +26,46 @@ export default function LoginScreen() {
   const [name, setName] = useState('');
   const [lastName, setLastName] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-
-  const [request, response, promptAsync] = Google.useAuthRequest({
-    webClientId: '908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com',
-    androidClientId: '908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com',
-    iosClientId: '908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com',
-  });
-
-  useEffect(() => {
-    if (response?.type === 'success') {
-      const { authentication } = response;
-      if (authentication?.idToken || authentication?.accessToken) {
-        handleGoogleLoginWithBackend(authentication.idToken || authentication.accessToken || '');
-      }
-    } else if (response?.type === 'error') {
-      Alert.alert('Authentication Error', response.error?.message || 'Google Sign-In failed');
-    }
-  }, [response]);
+  const [isForgotPassword, setIsForgotPassword] = useState(false);
+  const [isResetOtp, setIsResetOtp] = useState(false);
+  const [resetOtp, setResetOtp] = useState('');
+  const [newPassword, setNewPassword] = useState('');
 
   const onGoogleBtnPress = async () => {
+    setIsLoading(true);
     try {
-      if (promptAsync) {
-        const res = await promptAsync();
-        if (res?.type === 'success' && res.authentication) {
-          await handleGoogleLoginWithBackend(res.authentication.idToken || res.authentication.accessToken || '');
+      const redirectUri = AuthSession.makeRedirectUri({
+        scheme: 'getnotifye',
+        path: 'auth'
+      });
+
+      const authUrl = `${WEB_APP_URL}/auth-mobile.html?redirect=${encodeURIComponent(redirectUri)}`;
+      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUri);
+
+      if (result.type === 'success' && result.url) {
+        const extractParam = (url: string, param: string) => {
+          const match = url.match(new RegExp(`[?&]${param}=([^&]+)`));
+          return match ? decodeURIComponent(match[1]) : null;
+        };
+
+        const token = extractParam(result.url, 'token');
+        const refreshToken = extractParam(result.url, 'refreshToken');
+        const userStr = extractParam(result.url, 'user');
+
+        if (token && userStr) {
+          const userData = JSON.parse(userStr);
+          await setAuthenticatedSession(userData, token, refreshToken || undefined);
+          return;
+        } else if (token) {
+          await handleGoogleLoginWithBackend(token);
           return;
         }
       }
     } catch (e: any) {
-      console.warn('Google prompt exception:', e);
+      console.error('Google Sign-In Error:', e);
+      Alert.alert('Sign-In Error', e.message || 'Google Sign-In could not be completed.');
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -64,6 +76,50 @@ export default function LoginScreen() {
     } catch (err: any) {
       console.error(err);
       Alert.alert('Error', err.response?.data?.message || 'Google Sign-In failed on backend');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleSendResetCode = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail) return Alert.alert('Error', 'Please enter your email address');
+    setIsLoading(true);
+    try {
+      const apiModule = (await import('../../services/api')).default;
+      const res = await apiModule.post('/auth/forgot-password', { email: cleanEmail });
+      Alert.alert('Code Sent', res.data.message || 'A 6-digit reset code has been sent to your email.');
+      setIsResetOtp(true);
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.error || err.response?.data?.message || 'Failed to send reset code');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanOtp = resetOtp.trim();
+    if (!cleanEmail || !cleanOtp || !newPassword) return Alert.alert('Error', 'Please fill in all fields');
+    if (cleanOtp.length !== 6) return Alert.alert('Error', 'Please enter a valid 6-digit code');
+    setIsLoading(true);
+    try {
+      const apiModule = (await import('../../services/api')).default;
+      const res = await apiModule.post('/auth/reset-password', {
+        email: cleanEmail,
+        otp: cleanOtp,
+        newPassword
+      });
+      Alert.alert('Success', res.data.message || 'Password has been successfully reset! Logging in...');
+      try {
+        await login(cleanEmail, newPassword);
+      } catch (loginErr) {
+        setIsForgotPassword(false);
+        setIsResetOtp(false);
+        setPassword(newPassword);
+      }
+    } catch (err: any) {
+      Alert.alert('Error', err.response?.data?.error || err.response?.data?.message || 'Invalid or expired reset code');
     } finally {
       setIsLoading(false);
     }
@@ -110,87 +166,184 @@ export default function LoginScreen() {
             <View style={styles.cardHeader}>
               <Ionicons name="shield" size={32} color="#4f46e5" />
             </View>
-            <Text style={styles.cardTitle}>{isOtp ? 'Verify Email' : isRegister ? 'Create Account' : 'Login to continue'}</Text>
+            <Text style={styles.cardTitle}>
+              {isForgotPassword ? (isResetOtp ? 'New Password' : 'Reset Password') : isOtp ? 'Verify Email' : isRegister ? 'Create Account' : 'Login to continue'}
+            </Text>
             <Text style={styles.cardSubtitle}>
-              {isOtp ? 'We sent a 6-digit code to your email' : isRegister ? 'Join GetNotifye today' : 'Please log in to use this feature and manage your GetNotifye account.'}
+              {isForgotPassword ? (isResetOtp ? `Enter the 6-digit code sent to ${email} and choose your new password.` : 'Enter your email address to receive a 6-digit verification code.') : isOtp ? 'We sent a 6-digit code to your email' : isRegister ? 'Join GetNotifye today' : 'Please log in to use this feature and manage your GetNotifye account.'}
             </Text>
 
-            {isRegister && (
+            {isForgotPassword ? (
+              isResetOtp ? (
+                <>
+                  <TextInput
+                    style={[styles.input, { letterSpacing: 4, textAlign: 'center', fontSize: 18, fontWeight: '700' }]}
+                    placeholder="6-digit Code"
+                    placeholderTextColor="#cbd5e1"
+                    value={resetOtp}
+                    onChangeText={setResetOtp}
+                    keyboardType="number-pad"
+                    maxLength={6}
+                  />
+
+                  <TextInput
+                    style={styles.input}
+                    placeholder="New Password"
+                    placeholderTextColor="#cbd5e1"
+                    value={newPassword}
+                    onChangeText={setNewPassword}
+                    secureTextEntry
+                  />
+
+                  <TouchableOpacity 
+                    style={[styles.primaryBtn, { backgroundColor: '#4f46e5' }]} 
+                    onPress={handleResetPassword} 
+                    disabled={isLoading}
+                  >
+                    {isLoading ? (
+                      <ActivityIndicator color="white" />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>Reset Password</Text>
+                    )}
+                  </TouchableOpacity>
+
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', width: '100%', marginTop: 14 }}>
+                    <TouchableOpacity onPress={handleSendResetCode} disabled={isLoading}>
+                      <Text style={{ color: '#64748b', fontSize: 13 }}>Resend Code</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity onPress={() => { setIsForgotPassword(false); setIsResetOtp(false); }}>
+                      <Text style={{ color: '#4f46e5', fontSize: 13, fontWeight: '700' }}>Back to Sign In</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Email Address"
+                    placeholderTextColor="#cbd5e1"
+                    value={email}
+                    onChangeText={setEmail}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                  />
+
+                  <TouchableOpacity 
+                    style={[styles.primaryBtn, { backgroundColor: '#4f46e5' }]} 
+                    onPress={handleSendResetCode} 
+                    disabled={isLoading}
+                  >
+                    {isLoading ? (
+                      <ActivityIndicator color="white" />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>Send Reset Code</Text>
+                    )}
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.switchBtn}
+                    onPress={() => { setIsForgotPassword(false); setIsResetOtp(false); }}
+                  >
+                    <Text style={styles.switchText}>
+                      Remember your password? <Text style={styles.switchLink}>Sign In</Text>
+                    </Text>
+                  </TouchableOpacity>
+                </>
+              )
+            ) : (
               <>
+                {isRegister && (
+                  <>
+                    <TextInput
+                      style={styles.input}
+                      placeholder="First Name"
+                      placeholderTextColor="#cbd5e1"
+                      value={name}
+                      onChangeText={setName}
+                      autoCapitalize="words"
+                    />
+                    <TextInput
+                      style={styles.input}
+                      placeholder="Last Name"
+                      placeholderTextColor="#cbd5e1"
+                      value={lastName}
+                      onChangeText={setLastName}
+                      autoCapitalize="words"
+                    />
+                  </>
+                )}
+
                 <TextInput
                   style={styles.input}
-                  placeholder="First Name"
+                  placeholder="Email Address"
                   placeholderTextColor="#cbd5e1"
-                  value={name}
-                  onChangeText={setName}
-                  autoCapitalize="words"
+                  value={email}
+                  onChangeText={setEmail}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
                 />
+
                 <TextInput
                   style={styles.input}
-                  placeholder="Last Name"
+                  placeholder="Password"
                   placeholderTextColor="#cbd5e1"
-                  value={lastName}
-                  onChangeText={setLastName}
-                  autoCapitalize="words"
+                  value={password}
+                  onChangeText={setPassword}
+                  secureTextEntry
                 />
+
+                {!isRegister && (
+                  <TouchableOpacity
+                    style={{ alignSelf: 'flex-end', marginTop: -4, marginBottom: 12 }}
+                    onPress={() => {
+                      setIsForgotPassword(true);
+                      setIsResetOtp(false);
+                      setIsRegister(false);
+                    }}
+                  >
+                    <Text style={{ color: '#4f46e5', fontSize: 13, fontWeight: '600' }}>Forgot Password?</Text>
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity 
+                  style={[styles.primaryBtn, { backgroundColor: isRegister ? '#4f46e5' : '#0f172a' }]} 
+                  onPress={handleEmailAuth} 
+                  disabled={isLoading}
+                >
+                  {isLoading ? (
+                    <ActivityIndicator color="white" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>{isRegister ? 'Create Account' : 'Sign In'}</Text>
+                  )}
+                </TouchableOpacity>
+
+                <View style={styles.divider}>
+                  <View style={styles.dividerLine} />
+                  <Text style={styles.dividerText}>OR</Text>
+                  <View style={styles.dividerLine} />
+                </View>
+
+                <TouchableOpacity 
+                  style={styles.googleBtn} 
+                  onPress={onGoogleBtnPress}
+                  disabled={isLoading}
+                >
+                  <Ionicons name="logo-google" size={20} color="#0f172a" />
+                  <Text style={styles.googleBtnText}>Continue with Google</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.switchBtn}
+                  onPress={() => setIsRegister(!isRegister)}
+                >
+                  <Text style={styles.switchText}>
+                    {isRegister ? 'Already have an account? ' : "Don't have an account? "}
+                    <Text style={styles.switchLink}>{isRegister ? 'Sign In' : 'Sign Up'}</Text>
+                  </Text>
+                </TouchableOpacity>
               </>
             )}
-
-            <TextInput
-              style={styles.input}
-              placeholder="Email Address"
-              placeholderTextColor="#cbd5e1"
-              value={email}
-              onChangeText={setEmail}
-              keyboardType="email-address"
-              autoCapitalize="none"
-            />
-
-            <TextInput
-              style={styles.input}
-              placeholder="Password"
-              placeholderTextColor="#cbd5e1"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry
-            />
-
-            <TouchableOpacity 
-              style={[styles.primaryBtn, { backgroundColor: isRegister ? '#4f46e5' : '#0f172a' }]} 
-              onPress={handleEmailAuth} 
-              disabled={isLoading}
-            >
-              {isLoading ? (
-                <ActivityIndicator color="white" />
-              ) : (
-                <Text style={styles.primaryBtnText}>{isRegister ? 'Create Account' : 'Sign In'}</Text>
-              )}
-            </TouchableOpacity>
-
-            <View style={styles.divider}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>OR</Text>
-              <View style={styles.dividerLine} />
-            </View>
-
-            <TouchableOpacity 
-              style={styles.googleBtn} 
-              onPress={onGoogleBtnPress}
-              disabled={isLoading}
-            >
-              <Ionicons name="logo-google" size={20} color="#0f172a" />
-              <Text style={styles.googleBtnText}>Continue with Google</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.switchBtn}
-              onPress={() => setIsRegister(!isRegister)}
-            >
-              <Text style={styles.switchText}>
-                {isRegister ? 'Already have an account? ' : "Don't have an account? "}
-                <Text style={styles.switchLink}>{isRegister ? 'Sign In' : 'Sign Up'}</Text>
-              </Text>
-            </TouchableOpacity>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

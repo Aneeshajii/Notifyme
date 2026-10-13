@@ -31,6 +31,7 @@ interface AuthContextType {
   login: (email: string, password: string) => Promise<void>;
   loginWithGoogle: (idToken: string) => Promise<void>;
     loginWithApple: (identityToken: string) => Promise<void>;
+  setAuthenticatedSession: (user: User, accessToken: string, refreshToken?: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUserData: () => Promise<void>;
   fetchTagsAndMessages: (userId: string) => Promise<void>;
@@ -130,6 +131,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     connectSocket(res.data.user.id, res.data.accessToken);
   };
 
+  const setAuthenticatedSession = async (userData: User, accessToken: string, refreshToken?: string) => {
+    await SecureStore.setItemAsync('userToken', accessToken);
+    if (refreshToken) await SecureStore.setItemAsync('refreshToken', refreshToken);
+    setUser(userData);
+    setIsAuthenticated(true);
+    await fetchTagsAndMessages(userData.id);
+    connectSocket(userData.id, accessToken);
+  };
+
   const logout = async () => {
     try { await api.post('/auth/logout'); } catch {}
     await SecureStore.deleteItemAsync('userToken');
@@ -152,7 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     <AuthContext.Provider value={{
       user, tags, messages, socket: socketRef.current,
       isLoading, isAuthenticated,
-      login, loginWithGoogle, loginWithApple, logout, refreshUserData, fetchTagsAndMessages
+      login, loginWithGoogle, loginWithApple, setAuthenticatedSession, logout, refreshUserData, fetchTagsAndMessages
     }}>
       {children}
     </AuthContext.Provider>

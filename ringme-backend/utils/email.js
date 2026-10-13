@@ -106,4 +106,52 @@ const sendOTPEmail = async (email, otp) => {
     }
 };
 
-module.exports = { sendVerificationEmail, sendOTPEmail };
+const sendPasswordResetEmail = async (email, otp) => {
+    const htmlContent = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
+            <h2 style="color: #0f172a;">GetNotifye Password Reset</h2>
+            <p style="color: #334155; font-size: 16px;">We received a request to reset your password. Use the following 6-digit verification code:</p>
+            <div style="text-align: center; margin: 30px 0;">
+                <div style="background-color: #f1f5f9; color: #4f46e5; padding: 20px; border-radius: 8px; font-weight: bold; font-size: 32px; letter-spacing: 6px;">${otp}</div>
+            </div>
+            <p style="color: #64748b; font-size: 14px;">This code will expire in 15 minutes. If you did not request a password reset, you can safely ignore this email.</p>
+            <hr style="border: none; border-top: 1px solid #eee; margin: 30px 0;" />
+            <p style="color: #94a3b8; font-size: 12px; text-align: center;">GetNotifye Security Team</p>
+        </div>
+    `;
+
+    try {
+        if (!process.env.SMTP_PASS) {
+            console.log('[DEV MODE] Password reset code:', otp);
+            return true;
+        }
+        
+        const response = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${process.env.SMTP_PASS}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                from: process.env.SMTP_FROM || 'GetNotify <onboarding@resend.dev>',
+                to: email,
+                subject: 'Your GetNotifye Password Reset Code',
+                html: htmlContent
+            })
+        });
+        
+        if (!response.ok) {
+            const errBody = await response.text();
+            console.error('Failed to send reset email via Resend API:', response.status, errBody);
+            return false;
+        }
+        
+        return true;
+    } catch (error) {
+        console.error('Error sending reset email:', error);
+        return false;
+    }
+};
+
+module.exports = { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail };
+

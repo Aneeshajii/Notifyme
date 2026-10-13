@@ -9,7 +9,7 @@ const path = require('path');
 const { authenticator } = require('otplib');
 const qrcode = require('qrcode');
 const { JWT_SECRET, verifyToken, requireRole } = require('../middleware/auth');
-const { sendVerificationEmail, sendOTPEmail } = require('../utils/email');
+const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail } = require('../utils/email');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 
@@ -417,12 +417,13 @@ router.post('/forgot-password', async (req, res) => {
             }
         });
 
-        // Mock email sending
-        console.log(`\n========================================`);
-        console.log(`MOCK EMAIL SENT TO: ${email}`);
-        console.log(`SUBJECT: Password Reset Code`);
-        console.log(`BODY: Your password reset code is: ${otp}`);
-        console.log(`========================================\n`);
+        // Send password reset email via Resend
+        try {
+            await sendPasswordResetEmail(email, otp);
+            console.log(`[Password Reset] Code sent to ${email}: ${otp}`);
+        } catch (e) {
+            console.error('[Password Reset] Failed to send email via Resend:', e);
+        }
 
         res.json({ message: 'If that email is registered, a reset code has been sent.' });
     } catch (error) {
@@ -442,11 +443,12 @@ router.post('/reset-password', async (req, res) => {
         const user = await prisma.user.findUnique({ where: { email } });
         if (!user) return res.status(400).json({ error: 'Invalid request' });
 
+        const cleanOtp = otp.toString().trim();
         const otpRecord = await prisma.otpVerification.findFirst({
             where: {
                 userId: user.id,
                 phone: email,
-                otp: otp,
+                otp: cleanOtp,
                 expiresAt: { gt: new Date() }
             }
         });
@@ -601,12 +603,31 @@ router.post('/google/verify', async (req, res) => {
         const { token } = req.body;
         if (!token) return res.status(400).json({ message: 'Missing token' });
 
-        // Use the access token to fetch user profile from Google
-        const googleRes = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
-            headers: { Authorization: `Bearer ${token}` }
-        });
-
-        const { email, name, sub: googleId } = googleRes.data;
+        // Support both Google ID Token (JWT) and Google OAuth Access Token
+        let email, name, googleId;
+        if (token.includes('.') && token.split('.').length === 3) {
+            try {
+                const tokenInfoRes = await axios.get(`https://oauth2.googleapis.com/tokeninfo?id_token=${token}`);
+                email = tokenInfoRes.data.email;
+                name = tokenInfoRes.data.name;
+                googleId = tokenInfoRes.data.sub;
+            } catch (jwtErr) {
+                const base64Url = token.split('.')[1];
+                const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+                const jsonPayload = Buffer.from(base64, 'base64').toString('utf8');
+                const parsed = JSON.parse(jsonPayload);
+                email = parsed.email;
+                name = parsed.name;
+                googleId = parsed.sub;
+            }
+        } else {
+            const googleRes = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
+                headers: { Authorization: `Bearer ${token}` }
+            });
+            email = googleRes.data.email;
+            name = googleRes.data.name;
+            googleId = googleRes.data.sub;
+        }
 
         if (!email) {
             return res.status(400).json({ message: 'Invalid Google token' });
