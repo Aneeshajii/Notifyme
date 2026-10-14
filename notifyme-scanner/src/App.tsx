@@ -112,6 +112,19 @@ function ScannerProfile() {
         if (stream) stream.getTracks().forEach(t => t.stop());
         alert('The owner is currently offline and cannot answer calls right now.');
     });
+    socket.on('call-rejected', () => {
+        setIsCalling(false);
+        setCallAccepted(false);
+        if (connectionRef.current) connectionRef.current.destroy();
+        if (stream) stream.getTracks().forEach(t => t.stop());
+        alert('The owner declined the call.');
+    });
+    socket.on('call-ended', () => {
+        setIsCalling(false);
+        setCallAccepted(false);
+        if (connectionRef.current) connectionRef.current.destroy();
+        if (stream) stream.getTracks().forEach(t => t.stop());
+    });
     if (chatMessages.length > 0 && chatMessages[0].conversationId) {
         socket.on(`conversation-${chatMessages[0].conversationId}`, (data: any) => {
             if (data.action === 'status_changed') {
@@ -179,6 +192,9 @@ function ScannerProfile() {
     setCallAccepted(false);
     if (connectionRef.current) connectionRef.current.destroy();
     if (stream) stream.getTracks().forEach(track => track.stop());
+    if (tagData?.ownerId) {
+      socket.emit('end-call', { to: tagData.ownerId });
+    }
   };
 
   const handleSendMessage = async (text: string, type: 'text'|'image'|'audio'|'location' = 'text', mediaUrl: string|null = null, lat: number|null = null, lng: number|null = null) => {

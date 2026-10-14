@@ -27,6 +27,11 @@ interface AuthContextType {
   tags: any[];
   messages: any[];
   socket: Socket | null;
+  incomingCall: any | null;
+  callAccepted: boolean;
+  acceptCall: () => void;
+  rejectCall: () => void;
+  endCall: () => void;
   isLoading: boolean;
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<void>;
@@ -46,6 +51,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [messages, setMessages] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [socket, setSocketState] = useState<Socket | null>(null);
+  const [incomingCall, setIncomingCall] = useState<any | null>(null);
+  const [callAccepted, setCallAccepted] = useState(false);
   const socketRef = useRef<Socket | null>(null);
 
   // Connect socket when user logs in
@@ -63,7 +71,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return [msg, ...prev];
       });
     });
+    s.on('incoming-call', (data: any) => {
+      console.log('Incoming call received in mobile app:', data);
+      setIncomingCall(data);
+      setCallAccepted(false);
+    });
+    s.on('call-ended', () => {
+      console.log('Call ended by remote caller');
+      setIncomingCall(null);
+      setCallAccepted(false);
+    });
     socketRef.current = s;
+    setSocketState(s);
+  };
+
+  const acceptCall = () => {
+    if (incomingCall && socketRef.current) {
+      socketRef.current.emit('answer-call', {
+        callerId: incomingCall.callerId,
+        signalData: incomingCall.signal
+      });
+      setCallAccepted(true);
+    }
+  };
+
+  const rejectCall = () => {
+    if (incomingCall && socketRef.current) {
+      socketRef.current.emit('reject-call', {
+        callerId: incomingCall.callerId
+      });
+    }
+    setIncomingCall(null);
+    setCallAccepted(false);
+  };
+
+  const endCall = () => {
+    if (incomingCall && socketRef.current) {
+      socketRef.current.emit('end-call', {
+        to: incomingCall.callerId
+      });
+    }
+    setIncomingCall(null);
+    setCallAccepted(false);
   };
 
   const fetchTagsAndMessages = async (userId: string) => {
@@ -172,7 +221,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider value={{
-      user, tags, messages, socket: socketRef.current,
+      user, tags, messages, socket: socket || socketRef.current,
+      incomingCall, callAccepted, acceptCall, rejectCall, endCall,
       isLoading, isAuthenticated,
       login, loginWithGoogle, loginWithApple, setAuthenticatedSession, logout, refreshUserData, fetchTagsAndMessages
     }}>

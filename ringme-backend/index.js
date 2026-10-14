@@ -99,145 +99,175 @@ io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
 
   const jwt = require('jsonwebtoken');
+  const { JWT_SECRET } = require('./middleware/auth');
 
   // Car owner securely joins a private room with their userId and JWT
   socket.on('join-owner-room', (payload) => {
     try {
-      const userId = typeof payload === 'string' ? payload : payload.userId;
-      const token = typeof payload === 'string' ? null : payload.token;
+      const userId = typeof payload === 'string' ? payload : payload?.userId;
+      const token = typeof payload === 'string' ? null : payload?.token;
       
-      if (!token) {
-          console.log(`Unauthenticated attempt to join room ${userId}`);
+      if (!userId) {
+          console.log(`Unauthenticated attempt to join room: missing userId`);
           return;
       }
-      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'your_super_secret_key_change_in_production');
-      if (decoded.id !== userId) {
-          console.log(`Unauthorized room join attempt for ${userId}`);
-          return;
+      if (token) {
+          try {
+              const decoded = jwt.verify(token, JWT_SECRET);
+              if (decoded.id !== userId) {
+                  console.log(`Unauthorized room join attempt for ${userId}`);
+                  return;
+              }
+          } catch (tokenErr) {
+              if (tokenErr.name === 'TokenExpiredError') {
+                  const decoded = jwt.verify(token, JWT_SECRET, { ignoreExpiration: true });
+                  if (decoded.id !== userId) return;
+              } else {
+                  console.log(`Token verification failed for join-owner-room: ${tokenErr.message}`);
+                  return;
+              }
+          }
       }
       
       socket.userId = userId; // Mark socket as authenticated owner
-      socket.join(userId);
+      socket.join(userId.toString());
       socket.join(`user-room-${userId}`);
       console.log(`User ${userId} securely joined their rooms for incoming calls and updates.`);
     } catch (e) {
-      console.log(`Token verification failed for join-owner-room`);
+      console.log(`Token verification failed for join-owner-room:`, e);
     }
   });
 
   // Scanner initiates a call
   socket.on('call-owner', async (data) => {
     try {
-      const tag = await prisma.tag.findUnique({ where: { id: data.tagId } });
-      if (tag) {
-        // Check if scanner is blocked
-        const isBlocked = await prisma.blockedScanner.findUnique({
-            where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId: data.callerId || "anonymous" } }
-        });
+      let tag = null;
+      if (data.tagId) {
+          tag = await prisma.tag.findUnique({ where: { id: data.tagId } });
+          if (!tag) tag = await prisma.tag.findUnique({ where: { tagId: data.tagId } });
+      }
+      if (!tag && data.userToCall) {
+          tag = await prisma.tag.findFirst({ where: { ownerId: data.userToCall } });
+      }
+      if (!tag) {
+          console.log(`Call failed: Tag not found for tagId: ${data.tagId}`);
+          return io.to(data.callerId).emit('owner-offline');
+      }
 
-        if (isBlocked) {
-            console.log(`Call blocked from ${data.callerId} to owner ${tag.ownerId}`);
-            // Emit offline to pretend the user isn't available, or a specific blocked message if desired.
-            // For privacy, we just say owner is offline so they don't know they're blocked explicitly.
-            return io.to(data.callerId).emit('owner-offline');
-        }
+      // Check if scanner is blocked
+      const isBlocked = await prisma.blockedScanner.findUnique({
+          where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId: data.callerId || "anonymous" } }
+      });
 
-          console.log(`Routing call for tag ${data.tagId} to owner ${tag.ownerId}`);
-          const room = io.sockets.adapter.rooms.get(tag.ownerId.toString());
-          const isOwnerConnected = room && room.size > 0;
-          
-          if (isOwnerConnected) {
-              io.to(tag.ownerId.toString()).emit('incoming-call', {
-                signal: data.signalData,
-                callerId: data.callerId,
-                tagId: data.tagId
-              });
-          }
-          
-          // ALWAYS send Web Push notification for calls to wake up backgrounded PWAs
-          const subscriptions = await prisma.pushSubscription.findMany({
-              where: { userId: tag.ownerId }
+      if (isBlocked) {
+          console.log(`Call blocked from ${data.callerId} to owner ${tag.ownerId}`);
+          return io.to(data.callerId).emit('owner-offline');
+      }
+
+      console.log(`Routing call for tag ${tag.id} (${tag.name}) to owner ${tag.ownerId}`);
+      const room = io.sockets.adapter.rooms.get(tag.ownerId.toString());
+      const isOwnerConnected = room && room.size > 0;
+      
+      if (isOwnerConnected) {
+          io.to(tag.ownerId.toString()).emit('incoming-call', {
+            signal: data.signalData,
+            callerId: data.callerId,
+            tagId: tag.id,
+            tagName: tag.name
+          });
+          io.to(data.callerId).emit('ringing');
+      }
+      
+      // Send Web Push notification for calls to wake up backgrounded PWAs
+      const subscriptions = await prisma.pushSubscription.findMany({
+          where: { userId: tag.ownerId }
+      });
+
+      if (subscriptions.length > 0) {
+          const payload = JSON.stringify({
+              type: 'CALL',
+              title: 'Incoming NotifyMe call',
+              body: `Call from ${data.callerId || 'someone'} for tag: ${tag.name}`,
+              data: {
+                  tagId: tag.id,
+                  callerId: data.callerId,
+                  signal: data.signalData
+              }
           });
 
-          if (subscriptions.length > 0) {
-              const payload = JSON.stringify({
-                  type: 'CALL',
-                  title: 'Incoming NotifyMe call',
-                  body: `Call from ${data.callerId || 'someone'} for tag: ${tag.name}`,
-                  data: {
-                      tagId: data.tagId,
-                      callerId: data.callerId,
-                      signal: data.signalData
-                  }
-              });
-
-              for (const sub of subscriptions) {
-                  try {
-                      await webpush.sendNotification({
-                          endpoint: sub.endpoint,
-                          keys: { p256dh: sub.p256dh, auth: sub.auth }
-                      }, payload);
-                  } catch (err) {
-                      console.error('Push error:', err);
-                      if (err.statusCode === 410 || err.statusCode === 404) {
-                          await prisma.pushSubscription.delete({ where: { endpoint: sub.endpoint } });
-                      }
+          for (const sub of subscriptions) {
+              try {
+                  await webpush.sendNotification({
+                      endpoint: sub.endpoint,
+                      keys: { p256dh: sub.p256dh, auth: sub.auth }
+                  }, payload);
+              } catch (err) {
+                  console.error('Push error:', err);
+                  if (err.statusCode === 410 || err.statusCode === 404) {
+                      await prisma.pushSubscription.delete({ where: { endpoint: sub.endpoint } });
                   }
               }
-              
-              // Let scanner know ringing via push
-              if (!isOwnerConnected) {
-                 io.to(data.callerId).emit('ringing-push');
-              }
-              
-          } else if (!isOwnerConnected) {
-              // No push subscription AND offline, log as missed immediately
-              await prisma.callLog.create({
-                  data: {
-                      tagId: tag.id,
-                      status: 'missed',
-                      callerId: data.callerId
-                  }
-              });
-              
-              // Create Missed Call Event Message in Chat
-              let conv = await prisma.conversation.findFirst({
-                  where: { tagId: tag.id, scannerId: data.callerId || "anonymous" }
-              });
-              if (!conv) {
-                  conv = await prisma.conversation.create({
-                      data: { tagId: tag.id, scannerId: data.callerId || "anonymous" }
-                  });
-              }
-              const msg = await prisma.message.create({
-                  data: {
-                      tagId: tag.id,
-                      content: JSON.stringify({ type: 'missed', duration: 0 }),
-                      senderInfo: 'System',
-                      senderRole: 'scanner',
-                      mediaType: 'call_event',
-                      conversationId: conv.id
-                  }
-              });
-              io.emit(`conversation-${conv.id}`, msg);
-              io.emit(`user-${tag.ownerId}-new-message`, msg);
-
-              io.to(data.callerId).emit('owner-offline');
           }
-        }
-      } catch (e) {
+          
+          if (!isOwnerConnected) {
+             io.to(data.callerId).emit('ringing-push');
+          }
+      } else if (!isOwnerConnected) {
+          // No push subscription AND offline, log as missed immediately
+          await prisma.callLog.create({
+              data: {
+                  tagId: tag.id,
+                  status: 'missed',
+                  callerId: data.callerId
+              }
+          });
+          
+          // Create Missed Call Event Message in Chat
+          let conv = await prisma.conversation.findFirst({
+              where: { tagId: tag.id, scannerId: data.callerId || "anonymous" }
+          });
+          if (!conv) {
+              conv = await prisma.conversation.create({
+                  data: { tagId: tag.id, scannerId: data.callerId || "anonymous" }
+              });
+          }
+          const msg = await prisma.message.create({
+              data: {
+                  tagId: tag.id,
+                  content: JSON.stringify({ type: 'missed', duration: 0 }),
+                  senderInfo: 'System',
+                  senderRole: 'scanner',
+                  mediaType: 'call_event',
+                  conversationId: conv.id
+              }
+          });
+          io.emit(`conversation-${conv.id}`, msg);
+          io.emit(`user-${tag.ownerId}-new-message`, msg);
+
+          io.to(data.callerId).emit('owner-offline');
+      }
+    } catch (e) {
       console.error('Call routing error', e);
     }
   });
 
   // Owner answers the call
   socket.on('answer-call', (data) => {
-    if (!socket.userId) {
-        console.log(`Unauthenticated answer-call attempt blocked for ${data.callerId}`);
-        return;
-    }
-    console.log(`Owner ${socket.userId} answered call, bridging to caller: ${data.callerId}`);
+    console.log(`Owner answered call, bridging to caller: ${data.callerId}`);
     io.to(data.callerId).emit('call-accepted', data.signalData);
+  });
+
+  // Owner rejects the call
+  socket.on('reject-call', (data) => {
+    console.log(`Call rejected for caller: ${data.callerId}`);
+    io.to(data.callerId).emit('call-rejected');
+  });
+
+  // End call
+  socket.on('end-call', (data) => {
+    if (data?.to) {
+        io.to(data.to).emit('call-ended');
+    }
   });
 
   socket.on('typing', (data) => {

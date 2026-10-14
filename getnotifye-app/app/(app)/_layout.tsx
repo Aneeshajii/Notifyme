@@ -1,17 +1,81 @@
 import React, { useState, useEffect } from 'react';
 import { Tabs, useRouter } from 'expo-router';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration } from 'react-native';
 import api from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { LinearGradient } from 'expo-linear-gradient';
 
 export default function AppLayout() {
-    const { messages, user } = useAuth();
+  const { messages, user, incomingCall, callAccepted, acceptCall, rejectCall, endCall } = useAuth();
   const router = useRouter();
   const unreadCount = messages.filter((m: any) => m.status !== 'read' && m.senderRole === 'scanner').length;
 
   const [announcements, setAnnouncements] = useState<any[]>([]);
+  const [callDuration, setCallDuration] = useState(0);
+
+  // Call timer when connected
+  useEffect(() => {
+    let timer: any = null;
+    if (callAccepted) {
+      setCallDuration(0);
+      timer = setInterval(() => setCallDuration(prev => prev + 1), 1000);
+    }
+    return () => {
+      if (timer) clearInterval(timer);
+    };
+  }, [callAccepted]);
+
+  const formatDuration = (secs: number) => {
+    const m = Math.floor(secs / 60).toString().padStart(2, '0');
+    const s = (secs % 60).toString().padStart(2, '0');
+    return `${m}:${s}`;
+  };
+
+  // Ringtone & Vibration for incoming calls
+  useEffect(() => {
+    let soundObj: any = null;
+    let isCancelled = false;
+
+    if (incomingCall && !callAccepted) {
+      try {
+        Vibration.vibrate([500, 1000, 500, 1000], true);
+      } catch {}
+
+      (async () => {
+        try {
+          const av = await import('expo-av');
+          if (av && av.Audio) {
+            await av.Audio.setAudioModeAsync({
+              playsInSilentModeIOS: true,
+              allowsRecordingIOS: false,
+            });
+            const { sound } = await av.Audio.Sound.createAsync(
+              { uri: 'https://www.soundjay.com/phone/sounds/phone-calling-1.mp3' },
+              { isLooping: true, shouldPlay: true }
+            );
+            if (!isCancelled) {
+              soundObj = sound;
+            } else {
+              sound.unloadAsync();
+            }
+          }
+        } catch (e) {
+          console.log('Audio ringtone playback skipped:', e);
+        }
+      })();
+    }
+
+    return () => {
+      isCancelled = true;
+      try {
+        Vibration.cancel();
+      } catch {}
+      if (soundObj) {
+        soundObj.stopAsync().catch(() => {}).then(() => soundObj.unloadAsync().catch(() => {}));
+      }
+    };
+  }, [incomingCall, callAccepted]);
 
   useEffect(() => {
     fetchAnnouncements();
@@ -161,6 +225,62 @@ export default function AppLayout() {
         </View>
       </Modal>
     ))}
+
+    {/* Incoming Call & Active Call Modal */}
+    {(!!incomingCall || callAccepted) && (
+      <Modal visible={true} transparent={true} animationType="slide">
+        <View style={styles.callModalOverlay}>
+          <View style={styles.callModalCard}>
+            {!callAccepted ? (
+              <>
+                <View style={styles.callIconContainer}>
+                  <Ionicons name="call" size={44} color="#10b981" />
+                </View>
+                <Text style={styles.callTitle}>Incoming Anonymous Call</Text>
+                <Text style={styles.callSubtitle}>
+                  Someone scanned your QR code{incomingCall?.tagName ? ` for "${incomingCall.tagName}"` : ''} and is calling you.
+                </Text>
+                <View style={styles.callActionsRow}>
+                  <TouchableOpacity
+                    style={[styles.callBtn, styles.declineBtn]}
+                    onPress={rejectCall}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="call" size={26} color="white" style={{ transform: [{ rotate: '135deg' }] }} />
+                    <Text style={styles.callBtnText}>Decline</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.callBtn, styles.acceptBtn]}
+                    onPress={acceptCall}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="call" size={26} color="white" />
+                    <Text style={styles.callBtnText}>Accept</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            ) : (
+              <>
+                <View style={[styles.callIconContainer, { backgroundColor: '#e0e7ff' }]}>
+                  <Ionicons name="call" size={44} color="#4f46e5" />
+                </View>
+                <Text style={styles.callTitle}>Call Connected</Text>
+                <Text style={styles.callSubtitle}>Secure voice channel established</Text>
+                <Text style={styles.callTimerText}>{formatDuration(callDuration)}</Text>
+                <TouchableOpacity
+                  style={[styles.callBtn, styles.declineBtn, { width: '100%', marginTop: 20 }]}
+                  onPress={endCall}
+                  activeOpacity={0.8}
+                >
+                  <Ionicons name="call" size={26} color="white" style={{ transform: [{ rotate: '135deg' }] }} />
+                  <Text style={styles.callBtnText}>End Call</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
+    )}
     </>
   );
 }
@@ -219,6 +339,81 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.8,
     shadowRadius: 20,
+  },
+  callModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  callModalCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 28,
+    padding: 28,
+    alignItems: 'center',
+    width: '100%',
+    maxWidth: 360,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.2,
+    shadowRadius: 24,
+    elevation: 24,
+  },
+  callIconContainer: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: '#d1fae5',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  callTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: '#0f172a',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  callSubtitle: {
+    fontSize: 14,
+    color: '#64748b',
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 24,
+  },
+  callTimerText: {
+    fontSize: 32,
+    fontWeight: '800',
+    color: '#4f46e5',
+    marginBottom: 8,
+  },
+  callActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    width: '100%',
+    gap: 16,
+  },
+  callBtn: {
+    flex: 1,
+    paddingVertical: 14,
+    borderRadius: 16,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+  },
+  acceptBtn: {
+    backgroundColor: '#10b981',
+  },
+  declineBtn: {
+    backgroundColor: '#ef4444',
+  },
+  callBtnText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '700',
   },
 });
 
