@@ -265,33 +265,59 @@ function ScannerProfile() {
 
   const toggleRecording = async () => {
       if (isRecording) {
-          if (mediaRecorderRef.current) mediaRecorderRef.current.stop();
+          if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+              try {
+                  mediaRecorderRef.current.requestData();
+              } catch (e) {}
+              mediaRecorderRef.current.stop();
+          }
           setIsRecording(false);
           setRecordingTime(0);
       } else {
           try {
-              const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-              const mediaRecorder = new MediaRecorder(stream);
+              const stream = await navigator.mediaDevices.getUserMedia({
+                  audio: {
+                      echoCancellation: false,
+                      noiseSuppression: false,
+                      autoGainControl: true
+                  }
+              });
+
+              // Select best supported mime type for current device browser (iOS vs Android)
+              let mimeType = '';
+              if (typeof MediaRecorder.isTypeSupported === 'function') {
+                  if (MediaRecorder.isTypeSupported('audio/webm;codecs=opus')) {
+                      mimeType = 'audio/webm;codecs=opus';
+                  } else if (MediaRecorder.isTypeSupported('audio/mp4')) {
+                      mimeType = 'audio/mp4';
+                  } else if (MediaRecorder.isTypeSupported('audio/webm')) {
+                      mimeType = 'audio/webm';
+                  } else if (MediaRecorder.isTypeSupported('audio/ogg;codecs=opus')) {
+                      mimeType = 'audio/ogg;codecs=opus';
+                  }
+              }
+
+              const mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
               mediaRecorderRef.current = mediaRecorder;
               audioChunksRef.current = [];
               
               mediaRecorder.ondataavailable = (e) => {
-                  if (e.data.size > 0) audioChunksRef.current.push(e.data);
+                  if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data);
               };
               
               mediaRecorder.onstop = async () => {
-                  const mimeType = mediaRecorderRef.current?.mimeType || '';
+                  const finalMime = mediaRecorder.mimeType || mimeType || 'audio/webm';
                   let ext = 'webm';
-                  if (mimeType.includes('mp4') || (typeof MediaRecorder.isTypeSupported === 'function' && !MediaRecorder.isTypeSupported('audio/webm'))) {
+                  if (finalMime.includes('mp4') || finalMime.includes('m4a') || finalMime.includes('aac')) {
                       ext = 'mp4';
-                  } else if (mimeType.includes('ogg')) {
+                  } else if (finalMime.includes('ogg')) {
                       ext = 'ogg';
                   }
                   
-                  const audioBlob = new Blob(audioChunksRef.current, { type: mimeType || (ext === 'mp4' ? 'audio/mp4' : 'audio/webm') });
+                  const audioBlob = new Blob(audioChunksRef.current, { type: finalMime });
                   stream.getTracks().forEach(t => t.stop());
                   
-                  if (audioBlob.size < 500) {
+                  if (audioBlob.size < 100) {
                       alert("Audio recording was too short or failed. Please try again.");
                       return;
                   }
@@ -302,7 +328,8 @@ function ScannerProfile() {
                   setIsSendingMsg(false);
               };
               
-              mediaRecorder.start();
+              // Flush audio chunks every 250ms to prevent buffer truncation on mobile
+              mediaRecorder.start(250);
               setIsRecording(true);
               setRecordingTime(0);
           } catch (err) {
@@ -458,7 +485,7 @@ function ScannerProfile() {
                                             <div style={{ fontSize: '14px', fontWeight: 'bold' }}>View Shared Location</div>
                                         </a>
                                     )}
-                                    {msg.content && <div style={{ fontSize: '15px', lineHeight: '1.5' }}>{msg.content}</div>}
+                                    {msg.content && (msg.mediaType !== 'audio' || msg.content !== 'Voice Message') && <div style={{ fontSize: '15px', lineHeight: '1.5' }}>{msg.content}</div>}
                                 </div>
                             ))
                         )}

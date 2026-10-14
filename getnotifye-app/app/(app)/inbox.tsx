@@ -51,7 +51,19 @@ export default function InboxScreen() {
   const [sending, setSending] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [recording, setRecording] = useState<any>(null);
+  const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
+  const soundRef = useRef<any>(null);
   const flatListRef = useRef<FlatList>(null);
+
+  // Unload any active audio playback when screen unmounts
+  useEffect(() => {
+    return () => {
+      if (soundRef.current) {
+        soundRef.current.unloadAsync().catch(() => {});
+        soundRef.current = null;
+      }
+    };
+  }, []);
 
   // Group messages by conversation
   const conversations = React.useMemo(() => {
@@ -103,13 +115,84 @@ export default function InboxScreen() {
     };
   }, [socket, selectedConv, user]);
 
+  const stopCurrentAudio = async () => {
+    if (soundRef.current) {
+      try {
+        await soundRef.current.stopAsync();
+        await soundRef.current.unloadAsync();
+      } catch (e) {}
+      soundRef.current = null;
+    }
+    setPlayingAudioId(null);
+  };
+
+  const togglePlayAudio = async (msgId: string, rawUrl: string) => {
+    if (!rawUrl) {
+      Alert.alert('Notice', 'Voice message audio link is missing.');
+      return;
+    }
+
+    if (playingAudioId === msgId) {
+      await stopCurrentAudio();
+      return;
+    }
+
+    await stopCurrentAudio();
+
+    try {
+      const av = await import('expo-av');
+      const Audio = av.Audio;
+
+      await Audio.setAudioModeAsync({
+        allowsRecordingIOS: false,
+        playsInSilentModeIOS: true,
+        shouldDuckAndroid: true,
+        playThroughEarpieceAndroid: false,
+      });
+
+      const fullUrl = rawUrl.startsWith('http://') || rawUrl.startsWith('https://')
+        ? rawUrl
+        : `https://notifyme-api-px9n.onrender.com${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
+
+      setPlayingAudioId(msgId);
+
+      const { sound } = await Audio.Sound.createAsync(
+        { uri: fullUrl },
+        { shouldPlay: true }
+      );
+
+      soundRef.current = sound;
+
+      sound.setOnPlaybackStatusUpdate((status: any) => {
+        if (!status.isLoaded) {
+          if (status.error) {
+            console.error('Audio playback status error:', status.error);
+            stopCurrentAudio();
+          }
+        } else if (status.didJustFinish) {
+          stopCurrentAudio();
+        }
+      });
+    } catch (e) {
+      console.error('Audio playback failed:', e);
+      setPlayingAudioId(null);
+      Alert.alert('Audio Error', 'Could not play voice message.');
+    }
+  };
+
   const openConversation = async (conv: any) => {
+    await stopCurrentAudio();
     setSelectedConv(conv);
     const msgs = conv.messages.sort(
       (a: any, b: any) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
     );
     setConvMessages(msgs);
     setTimeout(() => flatListRef.current?.scrollToEnd({ animated: false }), 100);
+  };
+
+  const closeConversation = async () => {
+    await stopCurrentAudio();
+    setSelectedConv(null);
   };
 
   const sendReply = async (textToSend = replyText, type = 'text', mediaUrl: string | null = null, lat: number | null = null, lng: number | null = null) => {
@@ -272,18 +355,6 @@ export default function InboxScreen() {
     }
   };
 
-  const playAudio = async (url: string) => {
-    try {
-      const av = await import('expo-av');
-      const Audio = av.Audio;
-      const { sound } = await Audio.Sound.createAsync({ uri: url });
-      await sound.playAsync();
-    } catch (e) {
-      console.error(e);
-      alert('Audio playback not supported in current environment.');
-    }
-  };
-
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     if (user) await fetchTagsAndMessages(user.id);
@@ -336,12 +407,12 @@ export default function InboxScreen() {
       <Modal
         visible={!!selectedConv}
         animationType="slide"
-        onRequestClose={() => setSelectedConv(null)}
+        onRequestClose={closeConversation}
       >
         {selectedConv && (
           <SafeAreaView style={styles.chatContainer} edges={['top', 'bottom']}>
             <View style={styles.chatHeader}>
-              <TouchableOpacity onPress={() => setSelectedConv(null)} style={styles.backBtn}>
+              <TouchableOpacity onPress={closeConversation} style={styles.backBtn}>
                 <Ionicons name="chevron-back" size={28} color="#007AFF" />
                 <Text style={styles.backBtnText}>Back</Text>
               </TouchableOpacity>
@@ -364,10 +435,52 @@ export default function InboxScreen() {
                 renderItem={({ item }) => {
                   const isOwner = item.senderRole === 'owner';
                   const hasLocation = item.latitude && item.longitude;
+                  const isAudio = item.mediaType === 'audio' || (item.mediaUrl && /\.(mp3|m4a|webm|ogg|wav)(\?|$)/i.test(item.mediaUrl));
+                  const isPlayingThisAudio = playingAudioId === item.id;
                   return (
                     <View style={[styles.bubble, isOwner ? styles.bubbleOwner : styles.bubbleScanner]}>
                       {item.mediaType === 'image' && !!item.mediaUrl && (
                         <Image source={{ uri: item.mediaUrl }} style={styles.bubbleImage} />
+                      )}
+                      {isAudio && !!item.mediaUrl && (
+                        <TouchableOpacity
+                          style={[
+                            styles.audioBubble,
+                            isOwner ? styles.audioBubbleOwner : styles.audioBubbleScanner
+                          ]}
+                          onPress={() => togglePlayAudio(item.id, item.mediaUrl)}
+                          activeOpacity={0.75}
+                        >
+                          <View style={[
+                            styles.audioPlayBtn,
+                            isOwner ? styles.audioPlayBtnOwner : styles.audioPlayBtnScanner
+                          ]}>
+                            <Ionicons
+                              name={isPlayingThisAudio ? "pause" : "play"}
+                              size={18}
+                              color={isOwner ? "#007AFF" : "#ffffff"}
+                              style={{ marginLeft: isPlayingThisAudio ? 0 : 2 }}
+                            />
+                          </View>
+                          <View style={styles.audioMeta}>
+                            <View style={styles.audioWaveform}>
+                              {[10, 18, 12, 22, 14, 20, 26, 16, 22, 12, 18, 14, 20, 10].map((h, i) => (
+                                <View
+                                  key={i}
+                                  style={[
+                                    styles.audioWaveBar,
+                                    { height: h },
+                                    isOwner ? styles.audioWaveBarOwner : styles.audioWaveBarScanner,
+                                    isPlayingThisAudio && { opacity: (i % 2 === 0 ? 0.95 : 0.45) }
+                                  ]}
+                                />
+                              ))}
+                            </View>
+                            <Text style={[styles.audioLabel, isOwner ? styles.audioLabelOwner : styles.audioLabelScanner]}>
+                              {isPlayingThisAudio ? "Playing..." : "Voice Note • Tap to play"}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
                       )}
                       {hasLocation && (
                         <TouchableOpacity onPress={() => Linking.openURL(Platform.OS === 'ios' ? `maps:0,0?q=${item.latitude},${item.longitude}` : `geo:0,0?q=${item.latitude},${item.longitude}`)}>
@@ -377,8 +490,10 @@ export default function InboxScreen() {
                           </View>
                         </TouchableOpacity>
                       )}
-                      {!!item.content && (
-                        <Text style={[styles.bubbleText, isOwner && styles.bubbleTextOwner]}>{item.content}</Text>
+                      {!!item.content && (!isAudio || item.content !== 'Voice Message') && (
+                        <Text style={[styles.bubbleText, isOwner && styles.bubbleTextOwner, isAudio && { marginTop: 4 }]}>
+                          {item.content}
+                        </Text>
                       )}
                     </View>
                   );
@@ -483,6 +598,61 @@ const styles = StyleSheet.create({
   bubbleImage: { width: 200, height: 200, borderRadius: 12, marginBottom: 4, resizeMode: 'cover' },
   locationBubble: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.2)', padding: 8, borderRadius: 8, gap: 6, marginBottom: 4 },
   locationText: { fontSize: 14, fontWeight: '600', color: '#007AFF' },
+
+  audioBubble: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 4,
+    paddingHorizontal: 2,
+    gap: 10,
+    minWidth: 190,
+  },
+  audioBubbleScanner: {},
+  audioBubbleOwner: {},
+  audioPlayBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  audioPlayBtnScanner: {
+    backgroundColor: '#007AFF',
+  },
+  audioPlayBtnOwner: {
+    backgroundColor: '#ffffff',
+  },
+  audioMeta: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  audioWaveform: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    height: 24,
+  },
+  audioWaveBar: {
+    width: 3,
+    borderRadius: 2,
+  },
+  audioWaveBarScanner: {
+    backgroundColor: '#8e8e93',
+  },
+  audioWaveBarOwner: {
+    backgroundColor: 'rgba(255, 255, 255, 0.85)',
+  },
+  audioLabel: {
+    fontSize: 11,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  audioLabelScanner: {
+    color: '#636366',
+  },
+  audioLabelOwner: {
+    color: 'rgba(255, 255, 255, 0.85)',
+  },
   
   inputBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f2f2f7', paddingHorizontal: 12, paddingVertical: 10, paddingBottom: Platform.OS === 'ios' ? 12 : 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#c6c6c8', gap: 8 },
   iconBtn: { padding: 4 },
