@@ -865,7 +865,7 @@ function urlBase64ToUint8Array(base64String: string) {
         </div>
       )}
 
-        <header className="topbar">
+        <header className={`topbar ${(activeTab === 'inbox' && isChatActive) ? 'chat-hidden-topbar' : ''}`}>
           <button className="mobile-menu-btn" onClick={() => setMobileMenuOpen(!mobileMenuOpen)}>
             {mobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
           </button>
@@ -875,7 +875,7 @@ function urlBase64ToUint8Array(base64String: string) {
           </div>
         </header>
 
-        <div className="content-area">
+        <div className={`content-area ${(activeTab === 'inbox' && isChatActive) ? 'chat-active-fullscreen' : ''}`}>
           <Suspense fallback={<div style={{ padding: '2rem', textAlign: 'center', color: '#64748b' }}>Loading content...</div>}>
             <AnimatePresence mode="wait">
               <motion.div 
@@ -884,7 +884,12 @@ function urlBase64ToUint8Array(base64String: string) {
                 animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
                 exit={{ opacity: 0, y: -15, scale: 0.98, filter: 'blur(5px)' }}
                 transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-                style={{ width: '100%', height: '100%' }}
+                style={{ 
+                  width: '100%', 
+                  height: '100%',
+                  transform: (activeTab === 'inbox' && isChatActive) ? 'none' : undefined,
+                  filter: (activeTab === 'inbox' && isChatActive) ? 'none' : undefined
+                }}
               >
             {activeTab === 'home' && <PublicHomepage handleProtectedAction={handleProtectedAction} setActiveTab={setActiveTab} />}
             {activeTab === 'dashboard' && <UserDashboard tags={tags} messages={messages} setActiveTab={setActiveTab} user={user} profileData={profileData} />}
@@ -959,7 +964,9 @@ function urlBase64ToUint8Array(base64String: string) {
 
           {activeTab === 'inbox' && (
             <>
-              <div className="header-actions"><div><h1>Secure Inbox</h1><p>Read anonymous and system messages.</p></div></div>
+              {!isChatActive && (
+                <div className="header-actions"><div><h1>Secure Inbox</h1><p>Read anonymous and system messages.</p></div></div>
+              )}
               <ChatInterface messages={messages} setMessages={setMessages} user={user} fetchTagsAndMessages={fetchTagsAndMessages} onChatStateChange={setIsChatActive} />
             </>
           )}

@@ -509,20 +509,31 @@ input:focus, textarea:focus, select:focus {
   flex-direction: column;
   background: #efeae2;
   position: relative;
+  overflow: hidden;
 }
 .chat-back-btn {
   display: none;
   background: transparent;
   border: none;
   cursor: pointer;
-  padding: 8px;
+  padding: 6px;
   color: #54656f;
-  margin-right: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+  transition: background 0.15s;
+}
+.chat-back-btn:hover {
+  background: rgba(0, 0, 0, 0.05);
 }
 
 @media (max-width: 768px) {
   .privacy-grid, .security-grid {
     grid-template-columns: 1fr;
+  }
+  .chat-layout {
+    height: calc(100vh - 110px);
+    height: calc(100dvh - 110px);
+    border-radius: 16px;
   }
   .chat-sidebar {
     width: 100%;
@@ -539,6 +550,63 @@ input:focus, textarea:focus, select:focus {
     display: flex;
     align-items: center;
     justify-content: center;
+  }
+
+  .topbar.chat-hidden-topbar {
+    display: none !important;
+  }
+
+  .content-area.chat-active-fullscreen {
+    padding: 0 !important;
+    margin: 0 !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    overflow: hidden !important;
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100vw !important;
+    z-index: 99999 !important;
+  }
+
+  /* Fullscreen WhatsApp-style chat interface on mobile */
+  .chat-layout.has-active-chat {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    z-index: 999999 !important;
+    background: #efeae2 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .chat-layout.has-active-chat .chat-main {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    height: 100dvh !important;
+    z-index: 10 !important;
+    background: #efeae2 !important;
+    border: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
   }
 }
 

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { socket } from '../socket';
-import { Send, Image, Mic, Check, CheckCheck, Clock, Trash2, Ban, BadgeCheck, ShieldCheck, ChevronLeft, MicOff, Paperclip, MapPin } from 'lucide-react';
+import { Send, Image, Mic, Check, CheckCheck, Clock, Trash2, Ban, BadgeCheck, ShieldCheck, ChevronLeft, MicOff, Paperclip, MapPin, Play, Pause, Phone, PhoneOff } from 'lucide-react';
 
 const GetNotifyeLogo = ({ size = 48 }: { size?: number }) => (
     <div style={{ width: size, height: size, borderRadius: '50%', background: 'linear-gradient(135deg, #1d9bf0 0%, #005bb5 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden', boxShadow: '0 2px 4px rgba(0,0,0,0.1)' }}>
@@ -10,6 +10,163 @@ const GetNotifyeLogo = ({ size = 48 }: { size?: number }) => (
 );
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+
+function WebAudioPlayer({ url, isOwner }: { url: string; isOwner: boolean }) {
+    const audioRef = React.useRef<HTMLAudioElement | null>(null);
+    const [isPlaying, setIsPlaying] = useState(false);
+    const [duration, setDuration] = useState(0);
+    const [currentTime, setCurrentTime] = useState(0);
+    const [playbackRate, setPlaybackRate] = useState(1);
+
+    const fullUrl = url.startsWith('http') ? url : `${API_BASE.replace('/api', '')}${url}`;
+
+    useEffect(() => {
+        const audio = new Audio(fullUrl);
+        audioRef.current = audio;
+
+        const updateDuration = () => {
+            if (audio.duration && !isNaN(audio.duration) && isFinite(audio.duration)) {
+                setDuration(audio.duration);
+            }
+        };
+        const handleTimeUpdate = () => {
+            setCurrentTime(audio.currentTime);
+        };
+        const handleEnded = () => {
+            setIsPlaying(false);
+            setCurrentTime(0);
+        };
+
+        audio.addEventListener('loadedmetadata', updateDuration);
+        audio.addEventListener('durationchange', updateDuration);
+        audio.addEventListener('canplaythrough', updateDuration);
+        audio.addEventListener('timeupdate', handleTimeUpdate);
+        audio.addEventListener('ended', handleEnded);
+
+        return () => {
+            audio.pause();
+            audio.removeEventListener('loadedmetadata', updateDuration);
+            audio.removeEventListener('durationchange', updateDuration);
+            audio.removeEventListener('canplaythrough', updateDuration);
+            audio.removeEventListener('timeupdate', handleTimeUpdate);
+            audio.removeEventListener('ended', handleEnded);
+        };
+    }, [fullUrl]);
+
+    const togglePlay = () => {
+        if (!audioRef.current) return;
+        if (isPlaying) {
+            audioRef.current.pause();
+            setIsPlaying(false);
+        } else {
+            audioRef.current.playbackRate = playbackRate;
+            audioRef.current.play().then(() => {
+                setIsPlaying(true);
+            }).catch(() => {
+                setIsPlaying(false);
+            });
+        }
+    };
+
+    const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+        const newTime = parseFloat(e.target.value);
+        setCurrentTime(newTime);
+        if (audioRef.current) {
+            audioRef.current.currentTime = newTime;
+        }
+    };
+
+    const toggleSpeed = () => {
+        const speeds = [1, 1.5, 2];
+        const nextSpeed = speeds[(speeds.indexOf(playbackRate) + 1) % speeds.length];
+        setPlaybackRate(nextSpeed);
+        if (audioRef.current) {
+            audioRef.current.playbackRate = nextSpeed;
+        }
+    };
+
+    const formatTime = (secs: number) => {
+        if (!secs || isNaN(secs) || !isFinite(secs)) return '0:00';
+        const m = Math.floor(secs / 60);
+        const s = Math.floor(secs % 60);
+        return `${m}:${s < 10 ? '0' : ''}${s}`;
+    };
+
+    return (
+        <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            minWidth: '200px',
+            maxWidth: '260px',
+            padding: '2px 0'
+        }}>
+            <button
+                onClick={togglePlay}
+                type="button"
+                style={{
+                    width: '36px',
+                    height: '36px',
+                    borderRadius: '50%',
+                    background: isOwner ? '#00a884' : '#54656f',
+                    border: 'none',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                    color: 'white',
+                    boxShadow: '0 1px 2px rgba(0,0,0,0.12)'
+                }}
+            >
+                {isPlaying ? <Pause size={16} fill="white" /> : <Play size={16} fill="white" style={{ marginLeft: '2px' }} />}
+            </button>
+
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                <div style={{ width: '100%', display: 'flex', alignItems: 'center' }}>
+                    <input
+                        type="range"
+                        min="0"
+                        max={duration || 100}
+                        step="0.05"
+                        value={currentTime}
+                        onChange={handleSeek}
+                        style={{
+                            width: '100%',
+                            height: '4px',
+                            cursor: 'pointer',
+                            accentColor: isOwner ? '#00a884' : '#54656f',
+                            margin: 0
+                        }}
+                    />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: '#667781' }}>
+                    <span>{formatTime(isPlaying ? currentTime : (duration || currentTime))}</span>
+                    <button
+                        onClick={toggleSpeed}
+                        type="button"
+                        style={{
+                            background: 'rgba(0,0,0,0.06)',
+                            border: 'none',
+                            borderRadius: '10px',
+                            padding: '1px 5px',
+                            fontSize: '10px',
+                            fontWeight: '600',
+                            color: '#54656f',
+                            cursor: 'pointer'
+                        }}
+                    >
+                        {playbackRate}x
+                    </button>
+                </div>
+            </div>
+
+            <div style={{ flexShrink: 0, color: isOwner ? '#00a884' : '#8696a0' }}>
+                <Mic size={16} />
+            </div>
+        </div>
+    );
+}
 
 export default function ChatInterface({ messages, setMessages, user, fetchTagsAndMessages, onChatStateChange }: any) {
     const [selectedChat, setSelectedChat] = useState<string | null>(null);
@@ -31,6 +188,7 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
     const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
     const audioChunksRef = React.useRef<Blob[]>([]);
     const fileInputRef = React.useRef<HTMLInputElement>(null);
+    const messagesEndRef = React.useRef<HTMLDivElement>(null);
 
     const [touchStartX, setTouchStartX] = useState<number | null>(null);
     const handleTouchStart = (e: React.TouchEvent) => setTouchStartX(e.touches[0].clientX);
@@ -326,8 +484,14 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
         }
     };
 
+    useEffect(() => {
+        if (selectedChat) {
+            messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+        }
+    }, [selectedChat, activeChat?.msgs?.length]);
+
     return (
-        <div className="chat-layout">
+        <div className={`chat-layout ${selectedChat ? 'has-active-chat' : ''}`}>
             {/* Sidebar (Chat List) */}
             <div className={`chat-sidebar ${selectedChat ? 'mobile-hidden' : ''}`}>
                 <div style={{ padding: '12px 16px', background: '#f0f2f5', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid #d1d7db' }}>
@@ -349,7 +513,7 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
                             onClick={() => setSelectedChat(chat.key)}
                             style={{ 
                                 display: 'flex', 
-                                alignItems: 'center',
+                                alignItems: 'center', 
                                 padding: '12px 16px', 
                                 cursor: 'pointer', 
                                 background: selectedChat === chat.key ? '#f0f2f5' : 'white',
@@ -405,55 +569,56 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
                 {activeChat ? (
                     <>
                         {/* Chat Header */}
-                        <div style={{ padding: '10px 16px', background: '#f0f2f5', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #d1d7db' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                                <button className="chat-back-btn" onClick={() => setSelectedChat(null)}><ChevronLeft size={24} /></button>
+                        <div style={{ padding: '10px 14px', background: '#f0f2f5', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #d1d7db', flexShrink: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }}>
+                                <button className="chat-back-btn" onClick={() => setSelectedChat(null)} title="Back to conversations">
+                                    <ChevronLeft size={24} />
+                                </button>
                                 {activeChat.scanner === 'ADMIN' ? (
                                     <GetNotifyeLogo size={40} />
                                 ) : (
-                                    <div style={{ width: '40px', height: '40px', borderRadius: '50%', overflow: 'hidden' }}>
+                                    <div style={{ width: '40px', height: '40px', borderRadius: '50%', overflow: 'hidden', flexShrink: 0 }}>
                                         <img src={`https://api.dicebear.com/6.x/initials/svg?seed=${activeChat.scanner}&backgroundColor=00a884`} alt="avatar" style={{ width: '100%', height: '100%' }} />
                                     </div>
                                 )}
-                                <div>
-                                    <h3 style={{ margin: 0, fontSize: '16px', color: '#111b21', fontWeight: '500', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <div style={{ minWidth: 0, flex: 1 }}>
+                                    <h3 style={{ margin: 0, fontSize: '16px', color: '#111b21', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                         {activeChat.scanner === 'ADMIN' ? 'GetNotifye' : activeChat.scanner}
                                         {activeChat.scanner === 'ADMIN' && <BadgeCheck size={16} color="#1d9bf0" />}
                                     </h3>
-                                    <div style={{ fontSize: '13px', color: typingUsers.has(activeChat.scanner) ? '#25d366' : '#667781', fontWeight: typingUsers.has(activeChat.scanner) ? 'bold' : 'normal' }}>
+                                    <div style={{ fontSize: '12px', color: typingUsers.has(activeChat.scanner) ? '#25d366' : '#667781', fontWeight: typingUsers.has(activeChat.scanner) ? 'bold' : 'normal', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                         {typingUsers.has(activeChat.scanner) ? 'typing...' : (activeChat.scanner === 'ADMIN' ? 'Official Business Account' : `Tag: ${activeChat.tag.name}`)}
                                     </div>
                                 </div>
                             </div>
-                            <div style={{ display: 'flex', gap: '16px' }}>
-                                <button onClick={handleBlockUser} style={{ background: 'transparent', color: '#54656f', border: 'none', cursor: 'pointer' }} title="Block"><Ban size={20} /></button>
-                                <button onClick={handleDeleteChat} style={{ background: 'transparent', color: '#54656f', border: 'none', cursor: 'pointer' }} title="Delete Chat"><Trash2 size={20} /></button>
+                            <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexShrink: 0 }}>
+                                <button onClick={handleBlockUser} style={{ background: 'transparent', color: '#54656f', border: 'none', cursor: 'pointer', padding: '6px', borderRadius: '50%' }} title="Block"><Ban size={20} /></button>
+                                <button onClick={handleDeleteChat} style={{ background: 'transparent', color: '#ef4444', border: 'none', cursor: 'pointer', padding: '6px', borderRadius: '50%' }} title="Delete Chat"><Trash2 size={20} /></button>
                             </div>
                         </div>
 
                         {/* Chat Messages */}
-                        <div style={{ flex: 1, padding: '20px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', backgroundImage: 'radial-gradient(#cbd5e1 1.5px, transparent 0)', backgroundSize: '24px 24px', backgroundColor: '#f8fafc' }}>
-                            <div style={{ alignSelf: 'center', background: '#ffeecd', color: '#54656f', padding: '6px 12px', borderRadius: '8px', fontSize: '12px', marginBottom: '16px', boxShadow: '0 1px 0.5px rgba(11,20,26,.13)' }}>
+                        <div style={{ flex: 1, padding: '16px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', backgroundImage: 'radial-gradient(#cbd5e1 1.5px, transparent 0)', backgroundSize: '24px 24px', backgroundColor: '#efeae2' }}>
+                            <div style={{ alignSelf: 'center', background: '#ffeecd', color: '#54656f', padding: '6px 12px', borderRadius: '8px', fontSize: '12px', marginBottom: '12px', boxShadow: '0 1px 0.5px rgba(11,20,26,.13)' }}>
                                 Messages are end-to-end encrypted for this session.
                             </div>
                             {activeChat.msgs.map((m: any, index: number) => {
                                 const isOwner = m.senderRole === 'owner';
-                                // Simple logic to determine tail
                                 const prevMsg = index > 0 ? activeChat.msgs[index-1] : null;
                                 const isFirstInGroup = !prevMsg || prevMsg.senderRole !== m.senderRole;
                                 
                                 return (
                                     <div key={m.id} style={{ 
                                         alignSelf: isOwner ? 'flex-end' : 'flex-start', 
-                                        maxWidth: '65%', 
+                                        maxWidth: '75%', 
                                         background: isOwner ? '#d9fdd3' : (activeChat.scanner === 'ADMIN' ? '#f0f7ff' : 'white'), 
-                                        padding: '6px 12px', 
+                                        padding: '6px 10px 4px 10px', 
                                         borderRadius: '8px', 
                                         borderTopRightRadius: isOwner && isFirstInGroup ? '0' : '8px',
                                         borderTopLeftRadius: !isOwner && isFirstInGroup ? '0' : '8px',
                                         boxShadow: '0 1px 0.5px rgba(11,20,26,.13)',
                                         position: 'relative',
-                                        marginTop: isFirstInGroup ? '8px' : '0',
+                                        marginTop: isFirstInGroup ? '6px' : '0',
                                         border: (!isOwner && activeChat.scanner === 'ADMIN') ? '1px solid #cce4ff' : 'none',
                                         display: 'flex',
                                         flexDirection: 'column'
@@ -499,23 +664,23 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
                                         ) : (
                                             <>
                                                 {m.mediaType === 'image' && m.mediaUrl && (
-                                                    <div style={{ marginBottom: '8px', borderRadius: '8px', overflow: 'hidden' }}>
-                                                        <img src={m.mediaUrl.startsWith('http') ? m.mediaUrl : `${API_BASE.replace('/api', '')}${m.mediaUrl}`} alt="Attached" style={{ maxWidth: '100%', maxHeight: '200px', objectFit: 'cover' }} />
+                                                    <div style={{ marginBottom: '6px', borderRadius: '8px', overflow: 'hidden' }}>
+                                                        <img src={m.mediaUrl.startsWith('http') ? m.mediaUrl : `${API_BASE.replace('/api', '')}${m.mediaUrl}`} alt="Attached" style={{ maxWidth: '100%', maxHeight: '240px', objectFit: 'cover' }} />
                                                     </div>
                                                 )}
                                                 {m.mediaType === 'audio' && m.mediaUrl && (
-                                                    <div style={{ marginBottom: '8px' }}>
-                                                        <audio controls src={m.mediaUrl.startsWith('http') ? m.mediaUrl : `${API_BASE.replace('/api', '')}${m.mediaUrl}`} style={{ width: '200px', height: '36px' }} />
+                                                    <div style={{ marginBottom: '4px' }}>
+                                                        <WebAudioPlayer url={m.mediaUrl} isOwner={isOwner} />
                                                     </div>
                                                 )}
                                                 {m.latitude && m.longitude && (
-                                                    <a href={`https://maps.google.com/?q=${m.latitude},${m.longitude}`} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'inherit', textDecoration: 'none', background: 'rgba(0,0,0,0.05)', padding: '8px', borderRadius: '8px', marginBottom: '8px' }}>
+                                                    <a href={`https://maps.google.com/?q=${m.latitude},${m.longitude}`} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'inherit', textDecoration: 'none', background: 'rgba(0,0,0,0.05)', padding: '8px', borderRadius: '8px', marginBottom: '6px' }}>
                                                         <MapPin size={20} />
                                                         <div style={{ fontSize: '13px', fontWeight: 'bold' }}>View Location</div>
                                                     </a>
                                                 )}
-                                                {m.content && (m.mediaType !== 'audio' || m.content !== 'Voice Message') && (
-                                                    <div style={{ fontSize: '14.2px', color: '#111b21', lineHeight: '19px', wordWrap: 'break-word', paddingRight: '40px' }}>
+                                                {m.content && m.mediaType !== 'audio' && m.content !== 'Voice Message' && (
+                                                    <div style={{ fontSize: '14.2px', color: '#111b21', lineHeight: '19px', wordWrap: 'break-word', paddingRight: '46px', paddingBottom: '2px' }}>
                                                         {m.content}
                                                     </div>
                                                 )}
@@ -523,61 +688,103 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
                                         )}
                                         
                                         <div style={{ 
-                                        fontSize: '11px', 
-                                        color: '#667781', 
-                                        position: m.mediaType === 'call_event' ? 'relative' : 'absolute',
-                                        bottom: m.mediaType === 'call_event' ? 'auto' : '4px',
-                                        right: m.mediaType === 'call_event' ? 'auto' : '7px',
-                                        alignSelf: m.mediaType === 'call_event' ? 'flex-end' : 'auto',
-                                        marginTop: m.mediaType === 'call_event' ? '4px' : '0',
-                                        display: 'flex', 
-                                        alignItems: 'center', 
-                                        gap: '4px' 
-                                    }}>
-                                        {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                        {isOwner && (
-                                            m.status === 'sending' ? (
-                                                <Clock size={12} color="#8696a0" style={{ marginBottom: '-2px' }} />
-                                            ) : (
-                                                <CheckCheck size={15} color={m.status === 'read' ? '#53bdeb' : '#8696a0'} style={{ marginBottom: '-2px' }} />
-                                            )
-                                        )}
+                                            fontSize: '11px', 
+                                            color: '#667781', 
+                                            alignSelf: 'flex-end',
+                                            display: 'flex', 
+                                            alignItems: 'center', 
+                                            gap: '4px',
+                                            marginTop: '2px'
+                                        }}>
+                                            {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                            {isOwner && (
+                                                m.status === 'sending' ? (
+                                                    <Clock size={12} color="#8696a0" style={{ marginBottom: '-1px' }} />
+                                                ) : (
+                                                    <CheckCheck size={15} color={m.status === 'read' ? '#53bdeb' : '#8696a0'} style={{ marginBottom: '-1px' }} />
+                                                )
+                                            )}
+                                        </div>
                                     </div>
-                                    </div>
-                                )
+                                );
                             })}
+                            <div ref={messagesEndRef} />
                         </div>
 
                         {/* Input Area */}
-                        <div style={{ padding: '10px 16px', background: '#f0f2f5', display: 'flex', gap: '12px', alignItems: 'center' }}>
+                        <div style={{ 
+                            padding: '8px 12px', 
+                            background: '#f0f2f5', 
+                            display: 'flex', 
+                            gap: '8px', 
+                            alignItems: 'center', 
+                            borderTop: '1px solid #d1d7db',
+                            flexShrink: 0
+                        }}>
                             <input type="file" ref={fileInputRef} onChange={handleFileChange} style={{ display: 'none' }} accept="image/*,audio/*" />
-                            <button onClick={() => fileInputRef.current?.click()} style={{ background: 'transparent', border: 'none', color: '#54656f', cursor: 'pointer', padding: '8px' }}><Paperclip size={24} /></button>
-                            <button onClick={shareLocation} style={{ background: 'transparent', border: 'none', color: '#54656f', cursor: 'pointer', padding: '8px', marginLeft: '-8px' }}><MapPin size={24} /></button>
+                            <button onClick={() => fileInputRef.current?.click()} style={{ background: 'transparent', border: 'none', color: '#54656f', cursor: 'pointer', padding: '6px', display: 'flex', alignItems: 'center' }} title="Attach media"><Paperclip size={22} /></button>
+                            <button onClick={shareLocation} style={{ background: 'transparent', border: 'none', color: '#54656f', cursor: 'pointer', padding: '6px', display: 'flex', alignItems: 'center' }} title="Share Location"><MapPin size={22} /></button>
                             
                             {isRecording ? (
-                                <div style={{ flex: 1, background: 'white', borderRadius: '8px', padding: '9px 12px', display: 'flex', alignItems: 'center', gap: '8px', color: '#ef4444', fontWeight: 'bold' }}>
+                                <div style={{ flex: 1, background: 'white', borderRadius: '24px', padding: '9px 16px', display: 'flex', alignItems: 'center', gap: '8px', color: '#ef4444', fontWeight: 'bold', boxShadow: '0 1px 2px rgba(0,0,0,0.06)' }}>
                                     <div style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#ef4444', animation: 'pulse 1s infinite' }}></div>
                                     Recording {recordingTime}s
                                 </div>
                             ) : (
-                                <div style={{ flex: 1, background: 'white', borderRadius: '8px', padding: '9px 12px', display: 'flex', alignItems: 'center' }}>
+                                <div style={{ flex: 1, background: 'white', borderRadius: '24px', padding: '9px 16px', display: 'flex', alignItems: 'center', boxShadow: '0 1px 2px rgba(0,0,0,0.06)' }}>
                                     <input 
                                         type="text" 
                                         placeholder="Type a message" 
                                         value={replyText}
                                         onChange={handleReplyChange}
                                         onKeyDown={e => e.key === 'Enter' && handleSendReply()}
-                                        style={{ flex: 1, border: 'none', outline: 'none', fontSize: '15px', background: 'transparent' }} 
+                                        style={{ flex: 1, border: 'none', outline: 'none', fontSize: '15px', background: 'transparent', color: '#111b21' }} 
                                     />
                                 </div>
                             )}
                             
                             {replyText.trim() || isRecording ? (
-                                <button onClick={() => isRecording ? toggleRecording() : handleSendReply()} style={{ background: isRecording ? '#ef4444' : 'transparent', border: 'none', color: isRecording ? 'white' : '#54656f', cursor: 'pointer', padding: '8px', borderRadius: isRecording ? '50%' : '0' }}>
-                                    {isRecording ? <Send size={20} /> : <Send size={24} />}
+                                <button 
+                                    onClick={() => isRecording ? toggleRecording() : handleSendReply()} 
+                                    style={{ 
+                                        width: '42px', 
+                                        height: '42px', 
+                                        borderRadius: '50%', 
+                                        background: isRecording ? '#ef4444' : '#00a884', 
+                                        border: 'none', 
+                                        color: 'white', 
+                                        cursor: 'pointer', 
+                                        display: 'flex', 
+                                        alignItems: 'center', 
+                                        justifyContent: 'center',
+                                        flexShrink: 0,
+                                        boxShadow: '0 1px 2px rgba(0,0,0,0.15)'
+                                    }}
+                                    title={isRecording ? "Stop & Send Audio" : "Send"}
+                                >
+                                    <Send size={18} />
                                 </button>
                             ) : (
-                                <button onClick={toggleRecording} style={{ background: 'transparent', border: 'none', color: '#54656f', cursor: 'pointer', padding: '8px' }}><Mic size={24} /></button>
+                                <button 
+                                    onClick={toggleRecording} 
+                                    style={{ 
+                                        width: '42px', 
+                                        height: '42px', 
+                                        borderRadius: '50%', 
+                                        background: '#00a884', 
+                                        border: 'none', 
+                                        color: 'white', 
+                                        cursor: 'pointer', 
+                                        display: 'flex', 
+                                        alignItems: 'center', 
+                                        justifyContent: 'center',
+                                        flexShrink: 0,
+                                        boxShadow: '0 1px 2px rgba(0,0,0,0.15)'
+                                    }}
+                                    title="Record Voice Note"
+                                >
+                                    <Mic size={20} />
+                                </button>
                             )}
                         </div>
                     </>
