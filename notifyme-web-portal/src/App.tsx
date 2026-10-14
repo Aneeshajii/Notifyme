@@ -262,11 +262,13 @@ function App() {
   }, [isCheckingSession, isAuthenticated]);
 
   useEffect(() => {
-    if (isAuthenticated && pendingAction) {
-      setActiveTabState(pendingAction as any);
-      window.location.hash = pendingAction;
-      setPendingAction(null);
+    if (isAuthenticated) {
       setShowLoginModal(false);
+      if (pendingAction) {
+        setActiveTabState(pendingAction as any);
+        window.location.hash = pendingAction;
+        setPendingAction(null);
+      }
     }
   }, [isAuthenticated, pendingAction]);
 
@@ -603,33 +605,38 @@ function urlBase64ToUint8Array(base64String: string) {
         }
     };
 
+  const handleGoogleSuccessToken = async (token: string) => {
+    try {
+      setAuthError(null);
+      const res = await axios.post(`${API_BASE}/auth/google/verify`, { token });
+      const loggedInUser = res.data.user; 
+      if (loggedInUser && res.data.accessToken) {
+        const token = res.data.accessToken;
+        localStorage.setItem('userToken', token);
+        if (res.data.refreshToken) localStorage.setItem('refreshToken', res.data.refreshToken);
+        axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+
+        setUser(loggedInUser);
+        setProfileData(loggedInUser);
+        setIsAuthenticated(true);
+        setShowLoginModal(false);
+        setAuthError(null);
+        fetchTagsAndMessages(loggedInUser.id);
+      } else {
+        throw new Error("Invalid response from server");
+      }
+    } catch (err: any) {
+      console.error(err);
+      const errMsg = err?.response?.data?.message || err?.response?.data?.error || 'Google login verification failed.';
+      setAuthError(errMsg);
+    }
+  };
+
   const handleGoogleLogin = useGoogleLogin({
     onSuccess: async (tokenResponse) => {
-      try {
-        const res = await axios.post(`${API_BASE}/auth/google/verify`, { 
-          token: tokenResponse.access_token 
-        });
-        const loggedInUser = res.data.user; 
-        if (loggedInUser && res.data.accessToken) {
-          const token = res.data.accessToken;
-          localStorage.setItem('userToken', token);
-          if (res.data.refreshToken) localStorage.setItem('refreshToken', res.data.refreshToken);
-          axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-  
-          setUser(loggedInUser);
-          setProfileData(loggedInUser);
-          setIsAuthenticated(true);
-          fetchTagsAndMessages(loggedInUser.id);
-        } else {
-            throw new Error("Invalid response from server");
-        }
-      } catch (err: any) {
-        console.error(err);
-        const errMsg = err?.response?.data?.message || err?.response?.data?.error || 'Google login verification failed.';
-        setAuthError(errMsg);
-      }
+      await handleGoogleSuccessToken(tokenResponse.access_token);
     },
-    onError: () => setAuthError('Google login window closed or failed.')
+    onError: () => setAuthError('Google sign-in popup was closed or blocked. Please try again.')
   });
 
   const handleForgotPassword = async (e: React.FormEvent) => {
@@ -683,6 +690,8 @@ function urlBase64ToUint8Array(base64String: string) {
         setUser(res.data.user);
         setProfileData(res.data.user);
         setIsAuthenticated(true);
+        setShowLoginModal(false);
+        setAuthError(null);
         fetchTagsAndMessages(res.data.user.id);
       } else {
         const res = await axios.post(`${API_BASE}/auth/login`, { email, password });
@@ -694,6 +703,8 @@ function urlBase64ToUint8Array(base64String: string) {
         setUser(res.data.user);
         setProfileData(res.data.user);
         setIsAuthenticated(true);
+        setShowLoginModal(false);
+        setAuthError(null);
         fetchTagsAndMessages(res.data.user.id);
       }
     } catch (error: any) {
@@ -1444,10 +1455,35 @@ function urlBase64ToUint8Array(base64String: string) {
             
             {authMode === 'login' ? (
               <>
-                  <button type="button" onClick={() => Capacitor.isNativePlatform() ? handleNativeGoogleLogin() : handleGoogleLogin()} style={{ width: '100%', padding: '12px', background: 'white', border: '1px solid #e2e8f0', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer', marginBottom: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
-                      <img src="https://www.svgrepo.com/show/475656/google-color.svg" alt="Google" style={{ width: '24px', height: '24px' }} />
-                      Continue with Google
-                  </button>
+                  {authError && (
+                    <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', padding: '10px 14px', borderRadius: '12px', fontSize: '13px', marginBottom: '14px', textAlign: 'center' }}>
+                      {authError}
+                    </div>
+                  )}
+
+                  {Capacitor.isNativePlatform() ? (
+                    <button type="button" onClick={handleNativeGoogleLogin} style={{ width: '100%', padding: '12px', background: 'white', border: '1px solid #e2e8f0', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '12px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer', marginBottom: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
+                        <img src="https://www.svgrepo.com/show/475656/google-color.svg" alt="Google" style={{ width: '24px', height: '24px' }} />
+                        Continue with Google
+                    </button>
+                  ) : (
+                    <div style={{ display: 'flex', justifyContent: 'center', width: '100%', marginBottom: '16px' }}>
+                      <GoogleLogin
+                        onSuccess={async (credentialResponse) => {
+                          if (credentialResponse.credential) {
+                            await handleGoogleSuccessToken(credentialResponse.credential);
+                          }
+                        }}
+                        onError={() => {
+                          setAuthError('Google sign-in was cancelled or failed.');
+                        }}
+                        shape="rectangular"
+                        size="large"
+                        width="350"
+                        text="continue_with"
+                      />
+                    </div>
+                  )}
                   
                   <div style={{ display: 'flex', alignItems: 'center', gap: '16px', margin: '16px 0', color: '#cbd5e1' }}>
                       <div style={{ flex: 1, height: '1px', background: '#e2e8f0' }}></div>
