@@ -52,6 +52,14 @@ function ScannerProfile() {
   const audioChunksRef = useRef<Blob[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  const fetchMessages = async () => {
+    if (!uuid) return;
+    try {
+      const res = await axios.get(`${API_BASE}/messages/scanner/${uuid}/${scannerId.current}`);
+      setChatMessages(res.data);
+    } catch (e) {}
+  };
+
   useEffect(() => {
     localStorage.setItem('scannerId', scannerId.current);
   }, []);
@@ -59,14 +67,8 @@ function ScannerProfile() {
   useEffect(() => {
       let interval: any;
       if (uuid && showMsgInput) {
-          const fetchMsgs = async () => {
-              try {
-                  const res = await axios.get(`${API_BASE}/messages/scanner/${uuid}/${scannerId.current}`);
-                  setChatMessages(res.data);
-              } catch (e) {}
-          };
-          fetchMsgs();
-          interval = setInterval(fetchMsgs, 2000);
+          fetchMessages();
+          interval = setInterval(fetchMessages, 2000);
       }
       return () => clearInterval(interval);
   }, [uuid, showMsgInput]);
@@ -110,6 +112,7 @@ function ScannerProfile() {
     socket.on('owner-offline', () => {
         setIsCalling(false);
         if (stream) stream.getTracks().forEach(t => t.stop());
+        fetchMessages();
         alert('The owner is currently offline and cannot answer calls right now.');
     });
     socket.on('call-rejected', () => {
@@ -117,6 +120,7 @@ function ScannerProfile() {
         setCallAccepted(false);
         if (connectionRef.current) connectionRef.current.destroy();
         if (stream) stream.getTracks().forEach(t => t.stop());
+        fetchMessages();
         alert('The owner declined the call.');
     });
     socket.on('call-ended', () => {
@@ -124,7 +128,17 @@ function ScannerProfile() {
         setCallAccepted(false);
         if (connectionRef.current) connectionRef.current.destroy();
         if (stream) stream.getTracks().forEach(t => t.stop());
+        fetchMessages();
     });
+
+    const handleScannerMsg = (msg: any) => {
+      setChatMessages(prev => {
+        if (prev.find(m => m.id === msg.id)) return prev;
+        return [...prev, msg];
+      });
+    };
+    socket.on(`scanner-${scannerId.current}-new-message`, handleScannerMsg);
+
     if (chatMessages.length > 0 && chatMessages[0].conversationId) {
         socket.on(`conversation-${chatMessages[0].conversationId}`, (data: any) => {
             if (data.action === 'status_changed') {
@@ -147,11 +161,14 @@ function ScannerProfile() {
     return () => {
       socket.off('call-accepted');
       socket.off('owner-offline');
+      socket.off('call-rejected');
+      socket.off('call-ended');
+      socket.off(`scanner-${scannerId.current}-new-message`, handleScannerMsg);
       if (chatMessages.length > 0) socket.off(`conversation-${chatMessages[0].conversationId}`);
       socket.off('typing');
       socket.off('stop-typing');
     };
-  }, [stream, chatMessages]);
+  }, [stream, chatMessages, uuid]);
 
   const initiateCall = () => {
     navigator.mediaDevices.getUserMedia({ video: false, audio: true }).then((currentStream) => {
@@ -169,7 +186,8 @@ function ScannerProfile() {
             socket.emit('call-owner', {
               tagId: tagData.id,
               signalData: data,
-              callerId: socket.id
+              callerId: socket.id,
+              scannerId: scannerId.current
             });
         }
       });
@@ -193,8 +211,9 @@ function ScannerProfile() {
     if (connectionRef.current) connectionRef.current.destroy();
     if (stream) stream.getTracks().forEach(track => track.stop());
     if (tagData?.ownerId) {
-      socket.emit('end-call', { to: tagData.ownerId });
+      socket.emit('end-call', { to: tagData.ownerId, callerId: socket.id });
     }
+    fetchMessages();
   };
 
   const handleSendMessage = async (text: string, type: 'text'|'image'|'audio'|'location' = 'text', mediaUrl: string|null = null, lat: number|null = null, lng: number|null = null) => {
@@ -469,23 +488,55 @@ function ScannerProfile() {
                         ) : (
                             chatMessages.map(msg => (
                                 <div key={msg.id} style={{ alignSelf: msg.senderRole === 'scanner' ? 'flex-end' : 'flex-start', background: msg.senderRole === 'scanner' ? '#4f46e5' : '#f1f5f9', color: msg.senderRole === 'scanner' ? 'white' : '#0f172a', padding: '14px 18px', borderRadius: '20px', borderBottomRightRadius: msg.senderRole === 'scanner' ? '4px' : '20px', borderBottomLeftRadius: msg.senderRole === 'scanner' ? '20px' : '4px', maxWidth: '85%', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
-                                    {msg.mediaType === 'image' && msg.mediaUrl && (
-                                        <div style={{ marginBottom: '8px', borderRadius: '12px', overflow: 'hidden' }}>
-                                            <img src={msg.mediaUrl.startsWith('http') ? msg.mediaUrl : `${API_BASE.replace('/api', '')}${msg.mediaUrl}`} alt="Attached" style={{ maxWidth: '100%', maxHeight: '200px', objectFit: 'cover' }} />
-                                        </div>
+                                    {msg.mediaType === 'call_event' ? (
+                                        (() => {
+                                            let callData = { type: 'completed', duration: 0 };
+                                            try { callData = JSON.parse(msg.content); } catch (e) {}
+                                            const isMissed = callData.type === 'missed' || callData.type === 'rejected';
+                                            const formatDuration = (seconds: number) => {
+                                                if (!seconds) return '';
+                                                const m = Math.floor(seconds / 60);
+                                                const s = seconds % 60;
+                                                if (m > 0) return `${m} min ${s} sec`;
+                                                return `${s} sec`;
+                                            };
+                                            return (
+                                                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                                                    <div style={{ width: '38px', height: '38px', borderRadius: '50%', background: isMissed ? '#fee2e2' : '#dcfce7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                                        {isMissed ? <PhoneOff size={18} color="#ef4444" /> : <Phone size={18} color="#22c55e" />}
+                                                    </div>
+                                                    <div>
+                                                        <div style={{ fontWeight: 'bold', color: msg.senderRole === 'scanner' ? 'white' : (isMissed ? '#ef4444' : '#0f172a'), fontSize: '15px' }}>
+                                                            {isMissed ? 'Missed voice call' : 'Voice call'}
+                                                        </div>
+                                                        <div style={{ fontSize: '12px', color: msg.senderRole === 'scanner' ? 'rgba(255,255,255,0.85)' : '#64748b', marginTop: '2px' }}>
+                                                            {callData.duration > 0 ? formatDuration(callData.duration) : (isMissed ? 'No answer' : 'Voice call')}
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })()
+                                    ) : (
+                                        <>
+                                            {msg.mediaType === 'image' && msg.mediaUrl && (
+                                                <div style={{ marginBottom: '8px', borderRadius: '12px', overflow: 'hidden' }}>
+                                                    <img src={msg.mediaUrl.startsWith('http') ? msg.mediaUrl : `${API_BASE.replace('/api', '')}${msg.mediaUrl}`} alt="Attached" style={{ maxWidth: '100%', maxHeight: '200px', objectFit: 'cover' }} />
+                                                </div>
+                                            )}
+                                            {msg.mediaType === 'audio' && msg.mediaUrl && (
+                                                <div style={{ marginBottom: '8px' }}>
+                                                    <audio controls src={msg.mediaUrl.startsWith('http') ? msg.mediaUrl : `${API_BASE.replace('/api', '')}${msg.mediaUrl}`} style={{ width: '200px', height: '36px' }} />
+                                                </div>
+                                            )}
+                                            {msg.latitude && msg.longitude && (
+                                                <a href={`https://maps.google.com/?q=${msg.latitude},${msg.longitude}`} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'inherit', textDecoration: 'none', background: 'rgba(255,255,255,0.2)', padding: '12px', borderRadius: '12px', marginBottom: '8px' }}>
+                                                    <MapPin size={24} />
+                                                    <div style={{ fontSize: '14px', fontWeight: 'bold' }}>View Shared Location</div>
+                                                </a>
+                                            )}
+                                            {msg.content && (msg.mediaType !== 'audio' || msg.content !== 'Voice Message') && <div style={{ fontSize: '15px', lineHeight: '1.5' }}>{msg.content}</div>}
+                                        </>
                                     )}
-                                    {msg.mediaType === 'audio' && msg.mediaUrl && (
-                                        <div style={{ marginBottom: '8px' }}>
-                                            <audio controls src={msg.mediaUrl.startsWith('http') ? msg.mediaUrl : `${API_BASE.replace('/api', '')}${msg.mediaUrl}`} style={{ width: '200px', height: '36px' }} />
-                                        </div>
-                                    )}
-                                    {msg.latitude && msg.longitude && (
-                                        <a href={`https://maps.google.com/?q=${msg.latitude},${msg.longitude}`} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'inherit', textDecoration: 'none', background: 'rgba(255,255,255,0.2)', padding: '12px', borderRadius: '12px', marginBottom: '8px' }}>
-                                            <MapPin size={24} />
-                                            <div style={{ fontSize: '14px', fontWeight: 'bold' }}>View Shared Location</div>
-                                        </a>
-                                    )}
-                                    {msg.content && (msg.mediaType !== 'audio' || msg.content !== 'Voice Message') && <div style={{ fontSize: '15px', lineHeight: '1.5' }}>{msg.content}</div>}
                                 </div>
                             ))
                         )}

@@ -138,6 +138,73 @@ io.on('connection', (socket) => {
     }
   });
 
+// In-memory active calls map:
+// Key: callerSocketId -> { callerSocketId, scannerId, tagId, ownerId, tagName, status, startedAt, ringingTimer, logged }
+const activeCalls = new Map();
+
+async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0 }) {
+  try {
+    let tag = null;
+    if (tagId) {
+      tag = await prisma.tag.findUnique({ where: { id: tagId } });
+      if (!tag) tag = await prisma.tag.findUnique({ where: { tagId: tagId } });
+    }
+    if (!tag && ownerId) {
+      tag = await prisma.tag.findFirst({ where: { ownerId } });
+    }
+    if (!tag) {
+      console.log(`Cannot record call event: Tag not found for tagId=${tagId}, ownerId=${ownerId}`);
+      return null;
+    }
+
+    const finalScannerId = scannerId || 'anonymous';
+
+    // 1. Find or create conversation for this scanner and tag
+    let conv = await prisma.conversation.findFirst({
+      where: { tagId: tag.id, scannerId: finalScannerId }
+    });
+    if (!conv) {
+      conv = await prisma.conversation.create({
+        data: { tagId: tag.id, scannerId: finalScannerId }
+      });
+    }
+
+    // 2. Create call log in DB
+    const callLog = await prisma.callLog.create({
+      data: {
+        tagId: tag.id,
+        status: status || 'completed',
+        duration: duration || 0,
+        callerId: finalScannerId
+      }
+    });
+
+    // 3. Create call_event message in chat with tag and conversation included
+    const msg = await prisma.message.create({
+      data: {
+        tagId: tag.id,
+        content: JSON.stringify({ type: status, duration: duration || 0 }),
+        senderInfo: 'Anonymous Scanner',
+        senderRole: 'scanner',
+        mediaType: 'call_event',
+        conversationId: conv.id
+      },
+      include: { tag: true, conversation: true }
+    });
+
+    // 4. Real-time broadcast
+    io.emit(`conversation-${conv.id}`, msg);
+    io.emit(`user-${tag.ownerId}-new-message`, msg);
+    io.emit(`scanner-${finalScannerId}-new-message`, msg);
+
+    console.log(`Recorded call event [${status}, ${duration}s] for tag ${tag.name} (conv: ${conv.id})`);
+    return { callLog, msg, conv };
+  } catch (err) {
+    console.error('Error recording call event:', err);
+    return null;
+  }
+}
+
   // Scanner initiates a call
   socket.on('call-owner', async (data) => {
     try {
@@ -151,31 +218,53 @@ io.on('connection', (socket) => {
       }
       if (!tag) {
           console.log(`Call failed: Tag not found for tagId: ${data.tagId}`);
-          return io.to(data.callerId).emit('owner-offline');
+          return io.to(data.callerId || socket.id).emit('owner-offline');
       }
+
+      const callerScannerId = data.scannerId || data.callerId || "anonymous";
 
       // Check if scanner is blocked
       const isBlocked = await prisma.blockedScanner.findUnique({
-          where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId: data.callerId || "anonymous" } }
+          where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId: callerScannerId } }
       });
 
       if (isBlocked) {
-          console.log(`Call blocked from ${data.callerId} to owner ${tag.ownerId}`);
-          return io.to(data.callerId).emit('owner-offline');
+          console.log(`Call blocked from ${callerScannerId} to owner ${tag.ownerId}`);
+          return io.to(data.callerId || socket.id).emit('owner-offline');
       }
 
       console.log(`Routing call for tag ${tag.id} (${tag.name}) to owner ${tag.ownerId}`);
       const room = io.sockets.adapter.rooms.get(tag.ownerId.toString());
       const isOwnerConnected = room && room.size > 0;
-      
+
+      // Clean up previous call session from this socket if any
+      if (activeCalls.has(socket.id)) {
+        const prev = activeCalls.get(socket.id);
+        if (prev.ringingTimer) clearTimeout(prev.ringingTimer);
+        activeCalls.delete(socket.id);
+      }
+
+      const session = {
+        callerSocketId: socket.id,
+        scannerId: callerScannerId,
+        tagId: tag.id,
+        ownerId: tag.ownerId,
+        tagName: tag.name,
+        status: 'ringing',
+        startedAt: null,
+        ringingTimer: null,
+        logged: false
+      };
+
       if (isOwnerConnected) {
           io.to(tag.ownerId.toString()).emit('incoming-call', {
             signal: data.signalData,
-            callerId: data.callerId,
+            callerId: socket.id,
+            scannerId: callerScannerId,
             tagId: tag.id,
             tagName: tag.name
           });
-          io.to(data.callerId).emit('ringing');
+          io.to(socket.id).emit('ringing');
       }
       
       // Send Web Push notification for calls to wake up backgrounded PWAs
@@ -187,10 +276,11 @@ io.on('connection', (socket) => {
           const payload = JSON.stringify({
               type: 'CALL',
               title: 'Incoming NotifyMe call',
-              body: `Call from ${data.callerId || 'someone'} for tag: ${tag.name}`,
+              body: `Call for tag: ${tag.name}`,
               data: {
                   tagId: tag.id,
-                  callerId: data.callerId,
+                  callerId: socket.id,
+                  scannerId: callerScannerId,
                   signal: data.signalData
               }
           });
@@ -210,42 +300,40 @@ io.on('connection', (socket) => {
           }
           
           if (!isOwnerConnected) {
-             io.to(data.callerId).emit('ringing-push');
+             io.to(socket.id).emit('ringing-push');
           }
       } else if (!isOwnerConnected) {
           // No push subscription AND offline, log as missed immediately
-          await prisma.callLog.create({
-              data: {
-                  tagId: tag.id,
-                  status: 'missed',
-                  callerId: data.callerId
-              }
+          await recordCallEvent({
+            tagId: tag.id,
+            ownerId: tag.ownerId,
+            scannerId: callerScannerId,
+            status: 'missed',
+            duration: 0
           });
-          
-          // Create Missed Call Event Message in Chat
-          let conv = await prisma.conversation.findFirst({
-              where: { tagId: tag.id, scannerId: data.callerId || "anonymous" }
-          });
-          if (!conv) {
-              conv = await prisma.conversation.create({
-                  data: { tagId: tag.id, scannerId: data.callerId || "anonymous" }
-              });
-          }
-          const msg = await prisma.message.create({
-              data: {
-                  tagId: tag.id,
-                  content: JSON.stringify({ type: 'missed', duration: 0 }),
-                  senderInfo: 'System',
-                  senderRole: 'scanner',
-                  mediaType: 'call_event',
-                  conversationId: conv.id
-              }
-          });
-          io.emit(`conversation-${conv.id}`, msg);
-          io.emit(`user-${tag.ownerId}-new-message`, msg);
-
-          io.to(data.callerId).emit('owner-offline');
+          session.logged = true;
+          return io.to(socket.id).emit('owner-offline');
       }
+
+      // Ringing timeout: 45 seconds if owner doesn't answer
+      session.ringingTimer = setTimeout(async () => {
+        const cur = activeCalls.get(socket.id);
+        if (cur && cur.status === 'ringing' && !cur.logged) {
+          cur.logged = true;
+          await recordCallEvent({
+            tagId: cur.tagId,
+            ownerId: cur.ownerId,
+            scannerId: cur.scannerId,
+            status: 'missed',
+            duration: 0
+          });
+          io.to(cur.callerSocketId).emit('owner-offline');
+          io.to(cur.ownerId.toString()).emit('call-ended');
+          activeCalls.delete(cur.callerSocketId);
+        }
+      }, 45000);
+
+      activeCalls.set(socket.id, session);
     } catch (e) {
       console.error('Call routing error', e);
     }
@@ -254,19 +342,66 @@ io.on('connection', (socket) => {
   // Owner answers the call
   socket.on('answer-call', (data) => {
     console.log(`Owner answered call, bridging to caller: ${data.callerId}`);
+    const session = activeCalls.get(data.callerId);
+    if (session) {
+      if (session.ringingTimer) clearTimeout(session.ringingTimer);
+      session.status = 'connected';
+      session.startedAt = Date.now();
+    }
     io.to(data.callerId).emit('call-accepted', data.signalData);
   });
 
   // Owner rejects the call
-  socket.on('reject-call', (data) => {
+  socket.on('reject-call', async (data) => {
     console.log(`Call rejected for caller: ${data.callerId}`);
+    const session = activeCalls.get(data.callerId);
+    if (session && !session.logged) {
+      if (session.ringingTimer) clearTimeout(session.ringingTimer);
+      session.logged = true;
+      await recordCallEvent({
+        tagId: session.tagId,
+        ownerId: session.ownerId,
+        scannerId: session.scannerId,
+        status: 'rejected',
+        duration: 0
+      });
+      activeCalls.delete(data.callerId);
+    }
     io.to(data.callerId).emit('call-rejected');
   });
 
   // End call
-  socket.on('end-call', (data) => {
+  socket.on('end-call', async (data) => {
+    let session = activeCalls.get(socket.id) || activeCalls.get(data?.to) || activeCalls.get(data?.callerId);
+    if (!session && socket.userId) {
+      session = [...activeCalls.values()].find(c => c.ownerId.toString() === socket.userId.toString());
+    }
+
+    if (session && !session.logged) {
+      if (session.ringingTimer) clearTimeout(session.ringingTimer);
+      session.logged = true;
+      let status = 'missed';
+      let duration = 0;
+      if (session.status === 'connected' && session.startedAt) {
+        status = 'completed';
+        duration = Math.max(1, Math.floor((Date.now() - session.startedAt) / 1000));
+      }
+      await recordCallEvent({
+        tagId: session.tagId,
+        ownerId: session.ownerId,
+        scannerId: session.scannerId,
+        status,
+        duration
+      });
+      activeCalls.delete(session.callerSocketId);
+    }
+
     if (data?.to) {
         io.to(data.to).emit('call-ended');
+    }
+    if (session) {
+      if (session.callerSocketId !== socket.id) io.to(session.callerSocketId).emit('call-ended');
+      if (session.ownerId) io.to(session.ownerId.toString()).emit('call-ended');
     }
   });
 
@@ -286,8 +421,56 @@ io.on('connection', (socket) => {
     io.to(data.to).emit('message-read', { messageId: data.messageId, tagId: data.tagId });
   });
 
-  socket.on('disconnect', () => {
+  socket.on('disconnect', async () => {
     console.log('Client disconnected:', socket.id);
+
+    // If disconnected socket was a caller in an active call
+    const callerSession = activeCalls.get(socket.id);
+    if (callerSession && !callerSession.logged) {
+      if (callerSession.ringingTimer) clearTimeout(callerSession.ringingTimer);
+      callerSession.logged = true;
+      let status = 'missed';
+      let duration = 0;
+      if (callerSession.status === 'connected' && callerSession.startedAt) {
+        status = 'completed';
+        duration = Math.max(1, Math.floor((Date.now() - callerSession.startedAt) / 1000));
+      }
+      await recordCallEvent({
+        tagId: callerSession.tagId,
+        ownerId: callerSession.ownerId,
+        scannerId: callerSession.scannerId,
+        status,
+        duration
+      });
+      io.to(callerSession.ownerId.toString()).emit('call-ended');
+      activeCalls.delete(socket.id);
+    }
+
+    // If disconnected socket was an owner
+    if (socket.userId) {
+      const ownerSessions = [...activeCalls.values()].filter(c => c.ownerId.toString() === socket.userId.toString());
+      for (const s of ownerSessions) {
+        if (!s.logged) {
+          if (s.ringingTimer) clearTimeout(s.ringingTimer);
+          s.logged = true;
+          let status = 'missed';
+          let duration = 0;
+          if (s.status === 'connected' && s.startedAt) {
+            status = 'completed';
+            duration = Math.max(1, Math.floor((Date.now() - s.startedAt) / 1000));
+          }
+          await recordCallEvent({
+            tagId: s.tagId,
+            ownerId: s.ownerId,
+            scannerId: s.scannerId,
+            status,
+            duration
+          });
+          io.to(s.callerSocketId).emit('call-ended');
+          activeCalls.delete(s.callerSocketId);
+        }
+      }
+    }
   });
 });
 

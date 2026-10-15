@@ -335,10 +335,10 @@ function App() {
   const toggleCamera = () => { if (stream) { stream.getVideoTracks()[0].enabled = !isCameraOn; setIsCameraOn(!isCameraOn); } };
   const toggleSpeaker = () => setIsSpeaker(!isSpeaker);
 
-  const logCall = async (tagId: string, status: string, duration?: number) => {
+  const logCall = async (tagId: string, status: string, duration?: number, callerId?: string) => {
     try {
         await axios.post(`${API_BASE}/calls/log`, {
-            tagId, status, duration
+            tagId, status, duration, callerId
         });
     } catch (e) {
         console.error("Failed to log call");
@@ -425,14 +425,15 @@ function urlBase64ToUint8Array(base64String: string) {
       setIncomingCall({
         signal: data.signal,
         callerId: data.callerId,
-        tagId: data.tagId
+        tagId: data.tagId,
+        scannerId: data.scannerId
       });
     });
 
     const handleSwMessage = (event: MessageEvent) => {
       if (event.data && event.data.type === 'incoming-call-action') {
           const { action, data } = event.data;
-          setIncomingCall({ signal: data.signal, callerId: data.callerId, tagId: data.tagId });
+          setIncomingCall({ signal: data.signal, callerId: data.callerId, tagId: data.tagId, scannerId: data.scannerId });
           // If action was 'decline', we can reject immediately
           // If 'answer', we show the UI and let the user click accept (due to browser autoplay policies)
       }
@@ -491,15 +492,19 @@ function urlBase64ToUint8Array(base64String: string) {
 
   const rejectCall = () => {
     if (incomingCall) {
-        logCall(incomingCall.tagId, 'rejected');
+        socket.emit('reject-call', { callerId: incomingCall.callerId });
+        logCall(incomingCall.tagId, 'rejected', 0, incomingCall.scannerId || incomingCall.callerId);
     }
     setIncomingCall(null);
   };
 
   const endCall = () => {
-    if (incomingCall && callStartTime) {
-        const duration = Math.floor((Date.now() - callStartTime) / 1000);
-        logCall(incomingCall.tagId, 'completed', duration);
+    if (incomingCall) {
+        socket.emit('end-call', { to: incomingCall.callerId, callerId: incomingCall.callerId });
+        if (callStartTime) {
+            const duration = Math.floor((Date.now() - callStartTime) / 1000);
+            logCall(incomingCall.tagId, 'completed', duration, incomingCall.scannerId || incomingCall.callerId);
+        }
     }
     setCallAccepted(false);
     setIncomingCall(null);

@@ -15,39 +15,55 @@ router.post('/log', async (req, res) => {
         }
         if (!tag) return res.status(404).json({ message: 'Tag not found' });
 
+        const finalCallerId = callerId || 'anonymous';
+
+        // Check if recent call_event for this conversation was logged in the last 5 seconds to avoid duplicate
+        let conv = await prisma.conversation.findFirst({
+            where: { tagId: tag.id, scannerId: finalCallerId }
+        });
+        if (!conv) {
+            conv = await prisma.conversation.create({
+                data: { tagId: tag.id, scannerId: finalCallerId }
+            });
+        }
+
+        const recentCall = await prisma.message.findFirst({
+            where: {
+                conversationId: conv.id,
+                mediaType: 'call_event',
+                createdAt: { gte: new Date(Date.now() - 5000) }
+            }
+        });
+        if (recentCall) {
+            return res.status(200).json({ message: 'Call already recorded recently', log: recentCall });
+        }
+
         const log = await prisma.callLog.create({
             data: {
                 tagId: tag.id,
                 status: status || 'completed',
                 duration: duration || null,
-                callerId: callerId || 'anonymous'
+                callerId: finalCallerId
             }
         });
 
-        // Inject Call Event into Chat
-        let conv = await prisma.conversation.findFirst({
-            where: { tagId: tag.id, scannerId: callerId || "anonymous" }
-        });
-        if (!conv) {
-            conv = await prisma.conversation.create({
-                data: { tagId: tag.id, scannerId: callerId || "anonymous" }
-            });
-        }
         const msg = await prisma.message.create({
             data: {
                 tagId: tag.id,
                 content: JSON.stringify({ type: status, duration: duration || 0 }),
-                senderInfo: 'System',
+                senderInfo: 'Anonymous Scanner',
                 senderRole: 'scanner',
                 mediaType: 'call_event',
                 conversationId: conv.id
-            }
+            },
+            include: { tag: true, conversation: true }
         });
         
         const io = req.app.get('io');
         if (io) {
             io.emit(`conversation-${conv.id}`, msg);
             io.emit(`user-${tag.ownerId}-new-message`, msg);
+            io.emit(`scanner-${finalCallerId}-new-message`, msg);
         }
 
         res.status(201).json({ message: 'Call logged successfully', log });

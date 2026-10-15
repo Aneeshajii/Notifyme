@@ -548,7 +548,20 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
                                                 <CheckCheck size={16} color={chat.lastMsg.status === 'read' ? '#53bdeb' : '#8696a0'} />
                                             )}
                                             <span style={{ fontSize: '14px', color: '#667781', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                                {chat.lastMsg.content}
+                                                {(() => {
+                                                    if (chat.lastMsg.mediaType === 'call_event') {
+                                                        try {
+                                                            const d = JSON.parse(chat.lastMsg.content);
+                                                            return (d.type === 'missed' || d.type === 'rejected') ? '📞 Missed voice call' : '📞 Voice call';
+                                                        } catch {
+                                                            return '📞 Voice call';
+                                                        }
+                                                    }
+                                                    if (chat.lastMsg.mediaType === 'audio') return '🎵 Voice message';
+                                                    if (chat.lastMsg.mediaType === 'image') return '📷 Photo';
+                                                    if (chat.lastMsg.latitude && chat.lastMsg.longitude) return '📍 Location';
+                                                    return chat.lastMsg.content || 'Attachment';
+                                                })()}
                                             </span>
                                         </>
                                     )}

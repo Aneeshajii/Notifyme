@@ -478,7 +478,20 @@ export default function InboxScreen() {
                     </Text>
                   </View>
                   <Text style={styles.convPreview} numberOfLines={2}>
-                    {item.lastMessage.content}
+                    {(() => {
+                      if (item.lastMessage.mediaType === 'call_event') {
+                        try {
+                          const d = JSON.parse(item.lastMessage.content);
+                          return (d.type === 'missed' || d.type === 'rejected') ? '📞 Missed voice call' : '📞 Voice call';
+                        } catch {
+                          return '📞 Voice call';
+                        }
+                      }
+                      if (item.lastMessage.mediaType === 'audio') return '🎵 Voice message';
+                      if (item.lastMessage.mediaType === 'image') return '📷 Photo';
+                      if (item.lastMessage.latitude && item.lastMessage.longitude) return '📍 Location';
+                      return item.lastMessage.content || 'Attachment';
+                    })()}
                   </Text>
                 </View>
               </View>
@@ -523,61 +536,103 @@ export default function InboxScreen() {
                   const isPlayingThisAudio = playingAudioId === item.id;
                   return (
                     <View style={[styles.bubble, isOwner ? styles.bubbleOwner : styles.bubbleScanner]}>
-                      {item.mediaType === 'image' && !!item.mediaUrl && (
-                        <Image source={{ uri: item.mediaUrl }} style={styles.bubbleImage} />
-                      )}
-                      {isAudio && !!item.mediaUrl && (
-                        <TouchableOpacity
-                          style={[
-                            styles.audioBubble,
-                            isOwner ? styles.audioBubbleOwner : styles.audioBubbleScanner
-                          ]}
-                          onPress={() => togglePlayAudio(item.id, item.mediaUrl)}
-                          activeOpacity={0.75}
-                        >
-                          <View style={[
-                            styles.audioPlayBtn,
-                            isOwner ? styles.audioPlayBtnOwner : styles.audioPlayBtnScanner
-                          ]}>
-                            <Ionicons
-                              name={isPlayingThisAudio ? "pause" : "play"}
-                              size={18}
-                              color={isOwner ? "#007AFF" : "#ffffff"}
-                              style={{ marginLeft: isPlayingThisAudio ? 0 : 2 }}
-                            />
-                          </View>
-                          <View style={styles.audioMeta}>
-                            <View style={styles.audioWaveform}>
-                              {[10, 18, 12, 22, 14, 20, 26, 16, 22, 12, 18, 14, 20, 10].map((h, i) => (
-                                <View
-                                  key={i}
-                                  style={[
-                                    styles.audioWaveBar,
-                                    { height: h },
-                                    isOwner ? styles.audioWaveBarOwner : styles.audioWaveBarScanner,
-                                    isPlayingThisAudio && { opacity: (i % 2 === 0 ? 0.95 : 0.45) }
-                                  ]}
+                      {item.mediaType === 'call_event' ? (
+                        (() => {
+                          let callData = { type: 'completed', duration: 0 };
+                          try { callData = JSON.parse(item.content); } catch (e) {}
+                          const isMissed = callData.type === 'missed' || callData.type === 'rejected';
+
+                          const formatDuration = (seconds: number) => {
+                            if (!seconds) return '';
+                            const m = Math.floor(seconds / 60);
+                            const s = seconds % 60;
+                            if (m > 0) return `${m} min ${s} sec`;
+                            return `${s} sec`;
+                          };
+
+                          return (
+                            <View style={styles.callEventRow}>
+                              <View style={[
+                                styles.callEventIconCircle,
+                                isMissed ? styles.callEventMissedCircle : styles.callEventCompletedCircle
+                              ]}>
+                                <Ionicons
+                                  name={isMissed ? "call-outline" : "call"}
+                                  size={18}
+                                  color={isMissed ? "#ef4444" : "#22c55e"}
+                                  style={isMissed ? { transform: [{ rotate: '135deg' }] } : undefined}
                                 />
-                              ))}
+                              </View>
+                              <View style={styles.callEventTextContainer}>
+                                <Text style={[styles.callEventTitle, isMissed && styles.callEventTitleMissed, isOwner && styles.callEventTitleOwner]}>
+                                  {isMissed ? 'Missed voice call' : 'Voice call'}
+                                </Text>
+                                <Text style={[styles.callEventSub, isOwner && styles.callEventSubOwner]}>
+                                  {callData.duration > 0 ? formatDuration(callData.duration) : (isMissed ? 'No answer' : 'Voice call')}
+                                </Text>
+                              </View>
                             </View>
-                            <Text style={[styles.audioLabel, isOwner ? styles.audioLabelOwner : styles.audioLabelScanner]}>
-                              {isPlayingThisAudio ? "Playing..." : "Voice Note • Tap to play"}
+                          );
+                        })()
+                      ) : (
+                        <>
+                          {item.mediaType === 'image' && !!item.mediaUrl && (
+                            <Image source={{ uri: item.mediaUrl }} style={styles.bubbleImage} />
+                          )}
+                          {isAudio && !!item.mediaUrl && (
+                            <TouchableOpacity
+                              style={[
+                                styles.audioBubble,
+                                isOwner ? styles.audioBubbleOwner : styles.audioBubbleScanner
+                              ]}
+                              onPress={() => togglePlayAudio(item.id, item.mediaUrl)}
+                              activeOpacity={0.75}
+                            >
+                              <View style={[
+                                styles.audioPlayBtn,
+                                isOwner ? styles.audioPlayBtnOwner : styles.audioPlayBtnScanner
+                              ]}>
+                                <Ionicons
+                                  name={isPlayingThisAudio ? "pause" : "play"}
+                                  size={18}
+                                  color={isOwner ? "#007AFF" : "#ffffff"}
+                                  style={{ marginLeft: isPlayingThisAudio ? 0 : 2 }}
+                                />
+                              </View>
+                              <View style={styles.audioMeta}>
+                                <View style={styles.audioWaveform}>
+                                  {[10, 18, 12, 22, 14, 20, 26, 16, 22, 12, 18, 14, 20, 10].map((h, i) => (
+                                    <View
+                                      key={i}
+                                      style={[
+                                        styles.audioWaveBar,
+                                        { height: h },
+                                        isOwner ? styles.audioWaveBarOwner : styles.audioWaveBarScanner,
+                                        isPlayingThisAudio && { opacity: (i % 2 === 0 ? 0.95 : 0.45) }
+                                      ]}
+                                    />
+                                  ))}
+                                </View>
+                                <Text style={[styles.audioLabel, isOwner ? styles.audioLabelOwner : styles.audioLabelScanner]}>
+                                  {isPlayingThisAudio ? "Playing..." : "Voice Note • Tap to play"}
+                                </Text>
+                              </View>
+                            </TouchableOpacity>
+                          )}
+                          {hasLocation && (
+                            <TouchableOpacity onPress={() => Linking.openURL(Platform.OS === 'ios' ? `maps:0,0?q=${item.latitude},${item.longitude}` : `geo:0,0?q=${item.latitude},${item.longitude}`)}>
+                              <View style={styles.locationBubble}>
+                                <Ionicons name="location" size={20} color="#007AFF" />
+                                <Text style={styles.locationText}>View Location</Text>
+                              </View>
+                            </TouchableOpacity>
+                          )}
+                          {!!item.content && (!isAudio || item.content !== 'Voice Message') && (
+                            <Text style={[styles.bubbleText, isOwner && styles.bubbleTextOwner, isAudio && { marginTop: 4 }]}>
+                              {item.content}
                             </Text>
-                          </View>
-                        </TouchableOpacity>
-                      )}
-                      {hasLocation && (
-                        <TouchableOpacity onPress={() => Linking.openURL(Platform.OS === 'ios' ? `maps:0,0?q=${item.latitude},${item.longitude}` : `geo:0,0?q=${item.latitude},${item.longitude}`)}>
-                          <View style={styles.locationBubble}>
-                            <Ionicons name="location" size={20} color="#007AFF" />
-                            <Text style={styles.locationText}>View Location</Text>
-                          </View>
-                        </TouchableOpacity>
-                      )}
-                      {!!item.content && (!isAudio || item.content !== 'Voice Message') && (
-                        <Text style={[styles.bubbleText, isOwner && styles.bubbleTextOwner, isAudio && { marginTop: 4 }]}>
-                          {item.content}
-                        </Text>
+                          )}
+                        </>
                       )}
                     </View>
                   );
@@ -735,6 +790,49 @@ const styles = StyleSheet.create({
     color: '#636366',
   },
   audioLabelOwner: {
+    color: 'rgba(255, 255, 255, 0.85)',
+  },
+
+  callEventRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 2,
+    minWidth: 170,
+  },
+  callEventIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  callEventMissedCircle: {
+    backgroundColor: '#fee2e2',
+  },
+  callEventCompletedCircle: {
+    backgroundColor: '#dcfce7',
+  },
+  callEventTextContainer: {
+    flex: 1,
+  },
+  callEventTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  callEventTitleMissed: {
+    color: '#ef4444',
+  },
+  callEventTitleOwner: {
+    color: '#ffffff',
+  },
+  callEventSub: {
+    fontSize: 12,
+    color: '#64748b',
+    marginTop: 2,
+  },
+  callEventSubOwner: {
     color: 'rgba(255, 255, 255, 0.85)',
   },
   
