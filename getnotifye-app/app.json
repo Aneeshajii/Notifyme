@@ -73,6 +73,12 @@
         {
           "locationAlwaysAndWhenInUsePermission": "GetNotifye needs location access to share your location in chat."
         }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "GetNotifye needs microphone access for voice notes and voice calls."
+        }
       ]
     ],
     "scheme": "getnotifye",

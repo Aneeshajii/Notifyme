@@ -44,21 +44,18 @@ export default function AppLayout() {
 
       (async () => {
         try {
-          const av = await import('expo-av');
-          if (av && av.Audio) {
-            await av.Audio.setAudioModeAsync({
-              playsInSilentModeIOS: true,
-              allowsRecordingIOS: false,
-            });
-            const { sound } = await av.Audio.Sound.createAsync(
-              { uri: 'https://www.soundjay.com/phone/sounds/phone-calling-1.mp3' },
-              { isLooping: true, shouldPlay: true }
-            );
-            if (!isCancelled) {
-              soundObj = sound;
-            } else {
-              sound.unloadAsync();
-            }
+          const { createAudioPlayer, setAudioModeAsync } = await import('expo-audio');
+          await setAudioModeAsync({
+            playsInSilentMode: true,
+            allowsRecording: false,
+          });
+          const player = createAudioPlayer('https://www.soundjay.com/phone/sounds/phone-calling-1.mp3');
+          player.loop = true;
+          player.play();
+          if (!isCancelled) {
+            soundObj = player;
+          } else {
+            player.remove();
           }
         } catch (e) {
           console.log('Audio ringtone playback skipped:', e);
@@ -72,7 +69,11 @@ export default function AppLayout() {
         Vibration.cancel();
       } catch {}
       if (soundObj) {
-        soundObj.stopAsync().catch(() => {}).then(() => soundObj.unloadAsync().catch(() => {}));
+        try {
+          if (typeof soundObj.pause === 'function') soundObj.pause();
+          if (typeof soundObj.remove === 'function') soundObj.remove();
+          else if (typeof soundObj.stopAsync === 'function') soundObj.stopAsync().catch(() => {}).then(() => soundObj.unloadAsync().catch(() => {}));
+        } catch {}
       }
     };
   }, [incomingCall, callAccepted]);

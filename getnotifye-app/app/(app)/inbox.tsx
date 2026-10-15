@@ -59,7 +59,11 @@ export default function InboxScreen() {
   useEffect(() => {
     return () => {
       if (soundRef.current) {
-        soundRef.current.unloadAsync().catch(() => {});
+        try {
+          if (typeof soundRef.current.pause === 'function') soundRef.current.pause();
+          if (typeof soundRef.current.remove === 'function') soundRef.current.remove();
+          else if (typeof soundRef.current.unloadAsync === 'function') soundRef.current.unloadAsync().catch(() => {});
+        } catch {}
         soundRef.current = null;
       }
     };
@@ -118,8 +122,15 @@ export default function InboxScreen() {
   const stopCurrentAudio = async () => {
     if (soundRef.current) {
       try {
-        await soundRef.current.stopAsync();
-        await soundRef.current.unloadAsync();
+        if (typeof soundRef.current.pause === 'function') {
+          soundRef.current.pause();
+        }
+        if (typeof soundRef.current.remove === 'function') {
+          soundRef.current.remove();
+        } else if (typeof soundRef.current.stopAsync === 'function') {
+          await soundRef.current.stopAsync().catch(() => {});
+          await soundRef.current.unloadAsync().catch(() => {});
+        }
       } catch (e) {}
       soundRef.current = null;
     }
@@ -140,39 +151,75 @@ export default function InboxScreen() {
     await stopCurrentAudio();
 
     try {
-      const av = await import('expo-av');
-      const Audio = av.Audio;
-
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: false,
-        playsInSilentModeIOS: true,
-        shouldDuckAndroid: true,
-        playThroughEarpieceAndroid: false,
-      });
-
       const fullUrl = rawUrl.startsWith('http://') || rawUrl.startsWith('https://')
         ? rawUrl
         : `https://notifyme-api-px9n.onrender.com${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`;
 
       setPlayingAudioId(msgId);
 
-      const { sound } = await Audio.Sound.createAsync(
-        { uri: fullUrl },
-        { shouldPlay: true }
-      );
+      // 1. Try modern expo-audio (SDK 57 native standard)
+      try {
+        const { createAudioPlayer, setAudioModeAsync } = await import('expo-audio');
+        await setAudioModeAsync({
+          playsInSilentMode: true,
+          allowsRecording: false,
+        });
 
-      soundRef.current = sound;
+        const player = createAudioPlayer(fullUrl);
+        soundRef.current = player;
 
-      sound.setOnPlaybackStatusUpdate((status: any) => {
-        if (!status.isLoaded) {
+        const sub = player.addListener('playbackStatusUpdate', (status: any) => {
           if (status.error) {
-            console.error('Audio playback status error:', status.error);
+            console.error('Audio status error:', status.error);
+            sub?.remove?.();
+            stopCurrentAudio();
+          } else if (status.didJustFinish) {
+            sub?.remove?.();
             stopCurrentAudio();
           }
-        } else if (status.didJustFinish) {
-          stopCurrentAudio();
+        });
+
+        player.play();
+        return;
+      } catch (expoAudioErr) {
+        console.warn('expo-audio playback skipped:', expoAudioErr);
+      }
+
+      // 2. Legacy fallback for custom builds where expo-av is compiled
+      try {
+        const av = await import('expo-av');
+        if (av && av.Audio) {
+          await av.Audio.setAudioModeAsync({
+            allowsRecordingIOS: false,
+            playsInSilentModeIOS: true,
+            shouldDuckAndroid: true,
+            playThroughEarpieceAndroid: false,
+          });
+
+          const { sound } = await av.Audio.Sound.createAsync(
+            { uri: fullUrl },
+            { shouldPlay: true }
+          );
+
+          soundRef.current = sound;
+
+          sound.setOnPlaybackStatusUpdate((status: any) => {
+            if (!status.isLoaded) {
+              if (status.error) {
+                console.error('Audio playback status error:', status.error);
+                stopCurrentAudio();
+              }
+            } else if (status.didJustFinish) {
+              stopCurrentAudio();
+            }
+          });
+          return;
         }
-      });
+      } catch (avErr) {
+        console.warn('expo-av fallback unavailable:', avErr);
+      }
+
+      throw new Error('No compatible audio player found in this environment.');
     } catch (e) {
       console.error('Audio playback failed:', e);
       setPlayingAudioId(null);
@@ -308,33 +355,70 @@ export default function InboxScreen() {
   const startRecording = async () => {
     if (!handleFeatureCheck('allowVoiceNotes', 'Voice Notes')) return;
     try {
-      let Audio: any = null;
+      // 1. Try modern expo-audio
+      try {
+        const { AudioModule, setAudioModeAsync, requestRecordingPermissionsAsync, RecordingPresets } = await import('expo-audio');
+        const perm = await requestRecordingPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert('Microphone Permission', 'Microphone access is required to record voice notes.');
+          return;
+        }
+
+        await setAudioModeAsync({
+          allowsRecording: true,
+          playsInSilentMode: true,
+        });
+
+        const recorder = new AudioModule.AudioRecorder(RecordingPresets.HIGH_QUALITY);
+        await recorder.prepareToRecordAsync();
+        recorder.record();
+        setRecording(recorder);
+        return;
+      } catch (expoAudioErr) {
+        console.warn('expo-audio recording unavailable, falling back:', expoAudioErr);
+      }
+
+      // 2. Fallback to expo-av if present in environment
       try {
         const av = await import('expo-av');
-        Audio = av.Audio;
-      } catch (e) {
-        alert('Voice recording requires standalone app build.');
-        return;
-      }
-      const perm = await Audio.requestPermissionsAsync();
-      if (perm.status !== 'granted') return alert('Microphone permission required');
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
-      const { recording } = await Audio.Recording.createAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
-      setRecording(recording);
+        if (av && av.Audio) {
+          const perm = await av.Audio.requestPermissionsAsync();
+          if (perm.status !== 'granted') {
+            Alert.alert('Microphone Permission', 'Microphone permission required');
+            return;
+          }
+          await av.Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
+          const { recording } = await av.Audio.Recording.createAsync(av.Audio.RecordingOptionsPresets.HIGH_QUALITY);
+          setRecording(recording);
+          return;
+        }
+      } catch (avErr) {}
+
+      Alert.alert('Recording Notice', 'Audio recording is not supported in this Expo environment.');
     } catch (err) {
       console.error(err);
-      alert('Audio recording not supported in current environment.');
+      Alert.alert('Error', 'Audio recording not supported in current environment.');
     }
   };
 
   const stopRecording = async () => {
     if (!recording) return;
+    const currentRec = recording;
     setRecording(null);
     setSending(true);
     try {
-      await recording.stopAndUnloadAsync();
-      const uri = recording.getURI();
-      if (!uri) throw new Error('No audio URI');
+      let uri: string | null = null;
+      if (typeof currentRec.stopAndUnloadAsync === 'function') {
+        // legacy expo-av
+        await currentRec.stopAndUnloadAsync();
+        uri = currentRec.getURI();
+      } else if (typeof currentRec.stop === 'function') {
+        // modern expo-audio
+        await currentRec.stop();
+        uri = currentRec.uri;
+      }
+
+      if (!uri) throw new Error('No audio URI generated');
       const formData = new FormData();
       formData.append('media', {
         uri,
@@ -349,7 +433,7 @@ export default function InboxScreen() {
       }
     } catch (e) {
       console.error(e);
-      alert('Failed to send voice message');
+      Alert.alert('Error', 'Failed to send voice message');
     } finally {
       setSending(false);
     }
