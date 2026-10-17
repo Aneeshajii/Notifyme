@@ -720,12 +720,112 @@ router.post('/google/callback', async (req, res) => {
     res.json({ message: 'Google OAuth callback hit (Scaffolding)' });
 });
 
+// POST /api/auth/apple/verify
+router.post('/apple/verify', async (req, res) => {
+    try {
+        const { identityToken, fullName, user: appleUserId } = req.body;
+        if (!identityToken) return res.status(400).json({ message: 'Missing Apple identity token' });
+
+        // Decode the Apple JWT identity token
+        let email, appleSub;
+        try {
+            const base64Url = identityToken.split('.')[1];
+            const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+            const jsonPayload = Buffer.from(base64, 'base64').toString('utf8');
+            const parsed = JSON.parse(jsonPayload);
+            email = parsed.email;
+            appleSub = parsed.sub;
+        } catch (decodeErr) {
+            return res.status(400).json({ message: 'Invalid Apple identity token format' });
+        }
+
+        const resolvedAppleId = appleSub || appleUserId;
+        if (!resolvedAppleId && !email) {
+            return res.status(400).json({ message: 'Unable to extract identity from Apple token' });
+        }
+
+        const lookupEmail = email || `${resolvedAppleId}@privaterelay.appleid.com`;
+        const displayName = fullName && (fullName.givenName || fullName.familyName)
+            ? `${fullName.givenName || ''} ${fullName.familyName || ''}`.trim()
+            : (email ? email.split('@')[0] : 'Apple User');
+
+        let user = await prisma.user.findFirst({
+            where: {
+                OR: [
+                    { email: lookupEmail },
+                    ...(email ? [{ email }] : [])
+                ]
+            },
+            include: { subscription: true, tags: true }
+        });
+
+        if (!user) {
+            let basicPlan = await prisma.subscriptionPlan.findFirst({
+                where: { name: { contains: 'Basic' }, isActive: true }
+            });
+            if (!basicPlan) {
+                basicPlan = await prisma.subscriptionPlan.findFirst({
+                    where: { isActive: true },
+                    orderBy: { price: 'asc' }
+                });
+            }
+
+            user = await prisma.user.create({
+                data: {
+                    email: email || lookupEmail,
+                    name: displayName,
+                    isPremium: false,
+                    subscriptionId: basicPlan ? basicPlan.id : null,
+                    premiumGrantType: basicPlan ? basicPlan.name : null
+                },
+                include: { subscription: true, tags: true }
+            });
+        }
+
+        if (user.role === 'MASTER_ADMIN' && user.isBlocked) {
+            await prisma.user.update({ where: { id: user.id }, data: { isBlocked: false } });
+            user.isBlocked = false;
+        }
+
+        if (user.isBlocked && user.role !== 'MASTER_ADMIN') {
+            return res.status(403).json({ message: 'Account suspended. Contact support.' });
+        }
+
+        const tokens = generateTokens(user);
+        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+
+        await prisma.session.create({
+            data: {
+                userId: user.id,
+                token: tokens.refreshToken,
+                deviceInfo: req.headers['user-agent'] || 'Unknown iOS Device via Apple Sign-In',
+                ipAddress: req.ip || req.socket.remoteAddress,
+                expiresAt
+            }
+        });
+
+        await prisma.auditLog.create({
+            data: {
+                adminId: user.id,
+                action: 'USER_LOGIN_APPLE',
+                entityId: user.id,
+                ipAddress: req.ip || req.socket.remoteAddress
+            }
+        });
+
+        res.json({ message: 'Apple login successful', user, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
+    } catch (error) {
+        console.error('Apple Auth Error:', error);
+        res.status(500).json({ error: error.message || 'Apple authentication failed' });
+    }
+});
+
 router.get('/apple', (req, res) => {
-    res.json({ message: 'Apple OAuth flow started (Scaffolding)' });
+    res.json({ message: 'Apple OAuth flow started' });
 });
 
 router.post('/apple/callback', async (req, res) => {
-    res.json({ message: 'Apple OAuth callback hit (Scaffolding)' });
+    res.json({ message: 'Apple OAuth callback hit' });
 });
 
 router.post('/phone/request-otp', (req, res) => {
@@ -1221,6 +1321,46 @@ router.delete('/users/:id/terminate', verifyToken, requireRole('MASTER_ADMIN'), 
   }
 });
 
+// DELETE /api/auth/me - Self-service account deletion (App Store & Google Play compliance)
+router.delete('/me', verifyToken, async (req, res) => {
+  try {
+    const userId = req.user.id;
+    
+    // 1. Delete all non-tag user dependencies
+    await prisma.otpVerification.deleteMany({ where: { userId } });
+    await prisma.blockedScanner.deleteMany({ where: { ownerId: userId } });
+    await prisma.session.deleteMany({ where: { userId } });
+    await prisma.payment.deleteMany({ where: { userId } });
+    await prisma.pushSubscription.deleteMany({ where: { userId } });
+    await prisma.securityAlert.deleteMany({ where: { userId } });
+    await prisma.notification.deleteMany({ where: { userId } });
+    await prisma.familyShare.deleteMany({ where: { ownerId: userId } });
+    
+    // 2. Delete all tags (and their messages/scans/calls/conversations)
+    const userTags = await prisma.tag.findMany({ where: { ownerId: userId } });
+    for (const tag of userTags) {
+        await prisma.message.deleteMany({ where: { tagId: tag.id } });
+        await prisma.scanHistory.deleteMany({ where: { tagId: tag.id } });
+        await prisma.callLog.deleteMany({ where: { tagId: tag.id } });
+        await prisma.conversation.deleteMany({ where: { tagId: tag.id } });
+        await prisma.tag.delete({ where: { id: tag.id } });
+    }
+    
+    // 3. Delete user record
+    await prisma.user.delete({
+      where: { id: userId }
+    });
+    
+    const io = req.app.get('io');
+    if (io) io.to(`user-room-${userId}`).emit('account-deleted');
+    
+    res.json({ message: 'Your account and all associated data have been permanently deleted.' });
+  } catch (error) {
+    console.error('Self-service account deletion error:', error);
+    res.status(500).json({ error: error.message || 'Failed to delete account' });
+  }
+});
+
 // POST /api/auth/users/:id/grant-premium
 router.post('/users/:id/grant-premium', verifyToken, requireRole('MASTER_ADMIN'), async (req, res) => {
     try {
@@ -1425,6 +1565,48 @@ router.delete('/blocked/:scannerId', verifyToken, async (req, res) => {
             where: { ownerId: req.user.id, scannerId: req.params.scannerId }
         });
         res.json({ message: 'User unblocked' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// POST /api/auth/blocked - Block a scanner/sender (Store UGC compliance)
+router.post('/blocked', verifyToken, async (req, res) => {
+    try {
+        const { scannerId } = req.body;
+        if (!scannerId) return res.status(400).json({ error: 'Missing scannerId' });
+
+        const existing = await prisma.blockedScanner.findFirst({
+            where: { ownerId: req.user.id, scannerId }
+        });
+
+        if (!existing) {
+            await prisma.blockedScanner.create({
+                data: {
+                    ownerId: req.user.id,
+                    scannerId
+                }
+            });
+        }
+        res.json({ message: 'User blocked successfully' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// POST /api/auth/report-abuse - Report abusive content/user (Store UGC compliance)
+router.post('/report-abuse', verifyToken, async (req, res) => {
+    try {
+        const { messageId, senderId, reason, details } = req.body;
+        await prisma.auditLog.create({
+            data: {
+                adminId: req.user.id,
+                action: 'REPORT_ABUSE_UGC',
+                entityId: messageId || senderId || 'UNKNOWN',
+                details: JSON.stringify({ senderId, reason, details, reportedBy: req.user.email })
+            }
+        });
+        res.json({ message: 'Report received. Our moderation team reviews all flagged content within 24 hours.' });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }

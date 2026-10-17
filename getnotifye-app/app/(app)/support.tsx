@@ -1,10 +1,38 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import api from '../../services/api';
 
 export default function SupportScreen() {
+  const [tickets, setTickets] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    fetchMyTickets();
+  }, []);
+
+  const fetchMyTickets = async () => {
+    try {
+      setLoading(true);
+      const res = await api.get('/tickets/my');
+      setTickets(res.data || []);
+    } catch (e) {
+      console.log('Error fetching tickets:', e);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleViewArticles = () => {
+    Alert.alert(
+      'GetNotifye Help Topics',
+      '1. Setting Up QR Tags: Scan sticker, register in app.\n2. Audio/Video Calls: Callers connect through web/app securely.\n3. Privacy & Safety: Block senders or report abuse directly in chat.\n4. Subscriptions: Manage plan in Profile settings.',
+      [{ text: 'Close' }]
+    );
+  };
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
@@ -23,9 +51,9 @@ export default function SupportScreen() {
             <Ionicons name="book" size={24} color="#4f46e5" />
           </View>
           <Text style={styles.cardTitle}>Knowledge Base</Text>
-          <Text style={styles.cardDesc}>Browse articles and guides to learn how to use GetNotifye.</Text>
-          <TouchableOpacity style={styles.btnOutline}>
-            <Text style={styles.btnOutlineText}>View Articles</Text>
+          <Text style={styles.cardDesc}>Browse quick guides and learn how to use GetNotifye.</Text>
+          <TouchableOpacity style={styles.btnOutline} onPress={handleViewArticles}>
+            <Text style={styles.btnOutlineText}>View Help Topics</Text>
           </TouchableOpacity>
         </View>
 
@@ -45,15 +73,31 @@ export default function SupportScreen() {
             <Ionicons name="alert-circle" size={24} color="#ef4444" />
           </View>
           <Text style={styles.cardTitle}>Report Abuse</Text>
-          <Text style={styles.cardDesc}>Report suspicious activity or spam messages.</Text>
-          <TouchableOpacity style={styles.btnDanger}>
+          <Text style={styles.cardDesc}>Report suspicious activity, scam, or abusive messages.</Text>
+          <TouchableOpacity style={styles.btnDanger} onPress={() => router.push('/(app)/contact')}>
             <Text style={styles.btnDangerText}>Report Issue</Text>
           </TouchableOpacity>
         </View>
 
         <View style={styles.recentBox}>
           <Text style={styles.recentTitle}>Your Recent Support Tickets</Text>
-          <Text style={styles.emptyText}>You haven't submitted any support tickets yet.</Text>
+          {loading ? (
+            <ActivityIndicator color="#4f46e5" style={{ padding: 20 }} />
+          ) : tickets.length === 0 ? (
+            <Text style={styles.emptyText}>You haven't submitted any support tickets yet.</Text>
+          ) : (
+            tickets.map((t) => (
+              <View key={t.id} style={styles.ticketItem}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.ticketSubject}>{t.subject || 'Support Request'}</Text>
+                  <Text style={styles.ticketDate}>{new Date(t.createdAt).toLocaleDateString()}</Text>
+                </View>
+                <View style={[styles.statusBadge, t.status === 'RESOLVED' ? styles.statusResolved : styles.statusOpen]}>
+                  <Text style={styles.statusText}>{t.status || 'OPEN'}</Text>
+                </View>
+              </View>
+            ))
+          )}
         </View>
 
       </ScrollView>
@@ -86,5 +130,12 @@ const styles = StyleSheet.create({
 
   recentBox: { backgroundColor: '#fff', padding: 24, borderRadius: 16, marginTop: 16 },
   recentTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a', marginBottom: 16 },
-  emptyText: { color: '#94a3b8', textAlign: 'center', padding: 24 }
+  emptyText: { color: '#94a3b8', textAlign: 'center', padding: 24 },
+  ticketItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  ticketSubject: { fontSize: 15, fontWeight: '600', color: '#0f172a' },
+  ticketDate: { fontSize: 12, color: '#94a3b8', marginTop: 2 },
+  statusBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
+  statusOpen: { backgroundColor: '#e0e7ff' },
+  statusResolved: { backgroundColor: '#ecfdf5' },
+  statusText: { fontSize: 11, fontWeight: '700', color: '#4f46e5' },
 });

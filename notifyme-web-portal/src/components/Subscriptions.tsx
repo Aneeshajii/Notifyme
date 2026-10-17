@@ -55,6 +55,7 @@ const getInitialPlans = () => {
 };
 
 export default function Subscriptions({ profileData, onSubscriptionUpdate }: { profileData: any, onSubscriptionUpdate?: () => void }) {
+  const isFromApp = typeof window !== 'undefined' && sessionStorage.getItem('isFromMobileApp') === 'true';
   const [plans, setPlans] = useState<any[]>(getInitialPlans);
   const [showPhoneVerification, setShowPhoneVerification] = useState(false);
   const [verifyPhone, setVerifyPhone] = useState(profileData?.phone || '');
@@ -78,8 +79,8 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
   }, [countdown]);
   
   const currentPlanId = profileData?.subscriptionId;
-    const basicPlanId = plans.find(p => p.name.toLowerCase() === 'basic' || p.price === 0)?.id;
-    const effectiveCurrentPlanId = currentPlanId || basicPlanId;
+  const basicPlanId = plans.find(p => p.name.toLowerCase() === 'basic' || p.price === 0)?.id;
+  const effectiveCurrentPlanId = currentPlanId || basicPlanId;
 
   useEffect(() => {
       const fetchPlans = async () => {
@@ -93,11 +94,13 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
       };
       fetchPlans();
 
-      // Load Razorpay script
-      const script = document.createElement('script');
-      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-      script.async = true;
-      document.body.appendChild(script);
+      // Ensure Razorpay script is present if not already loaded
+      if (!document.querySelector('script[src*="checkout.razorpay.com"]')) {
+        const script = document.createElement('script');
+        script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+        script.async = true;
+        document.body.appendChild(script);
+      }
 
       // Check if user needs phone verification from previous drop-off
       if (profileData?.requiresPhoneVerification) {
@@ -130,39 +133,72 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
       setIsProcessing(true);
       try {
           const token = localStorage.getItem('userToken');
+          const headers = token ? { Authorization: `Bearer ${token}` } : {};
           
-          // 1. Create order on backend
-          const orderRes = await axios.post(`${API_BASE}/subscriptions/create-order`, { planId: plan.id }, {
-              headers: { Authorization: `Bearer ${token}` }
-          });
-          
-          const { orderId, amount, key } = orderRes.data;
+          // Minimum amount is 100 paise (₹1)
+          const amountInPaise = Math.max(100, Math.round(plan.price * 100));
 
-          // 2. Open Razorpay Checkout
+          // 1. Create order on backend (POST /api/create-order)
+          const orderRes = await axios.post(
+            `${API_BASE}/create-order`, 
+            { 
+              planId: plan.id,
+              amount: amountInPaise,
+              currency: 'INR',
+              receipt: `rcpt_${plan.id}_${Date.now()}`
+            }, 
+            { headers }
+          );
+          
+          const { order_id, orderId, amount, key } = orderRes.data;
+          const targetOrderId = order_id || orderId;
+          const targetKey = import.meta.env.VITE_RAZORPAY_KEY_ID || key || 'rzp_test_TosNs2bOA02kTJ';
+
+          if (!targetOrderId) {
+            throw new Error("Did not receive an order_id from the server");
+          }
+
+          // 2. Open Razorpay Checkout modal
           const options = {
-              key: key,
-              amount: amount * 100,
+              key: targetKey,
+              amount: amount || amountInPaise,
               currency: "INR",
               name: "GetNotifye",
-              description: `Upgrade to ${plan.name}`,
+              description: `Subscription: ${plan.name}`,
               image: "/logo.png",
-              order_id: orderId,
-              handler: async function (response: any) {
-                  // 3. Verify Payment Signature
+              order_id: targetOrderId,
+              handler: async function (response: {
+                razorpay_payment_id: string;
+                razorpay_order_id: string;
+                razorpay_signature: string;
+              }) {
+                  // 3. Verify Payment Signature on backend (POST /api/verify-payment)
                   try {
-                      await axios.post(`${API_BASE}/subscriptions/verify-payment`, {
+                      const verifyRes = await axios.post(
+                        `${API_BASE}/verify-payment`, 
+                        {
                           razorpay_order_id: response.razorpay_order_id,
                           razorpay_payment_id: response.razorpay_payment_id,
                           razorpay_signature: response.razorpay_signature
-                      }, {
-                          headers: { Authorization: `Bearer ${token}` }
-                      });
-                          // Payment verified and subscription activated! 
-                        alert("Subscription activated successfully!");
+                        }, 
+                        { headers }
+                      );
+
+                      setIsProcessing(false);
+                      if (verifyRes.data?.success || verifyRes.status === 200) {
+                        alert("Payment verified and subscription activated successfully!");
+                        if (onSubscriptionUpdate) {
+                          onSubscriptionUpdate();
+                        }
                         window.location.reload();
-                    } catch (err) {
-                        alert("Payment verification failed. Please contact support.");
-                    }
+                      } else {
+                        alert("Payment verification failed: " + (verifyRes.data?.error || "Signature invalid"));
+                      }
+                  } catch (err: any) {
+                      setIsProcessing(false);
+                      const errMsg = err.response?.data?.error || err.response?.data?.message || err.message;
+                      alert("Payment verification error: " + errMsg);
+                  }
               },
               prefill: {
                   name: profileData?.name || "",
@@ -175,21 +211,24 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
               modal: {
                   ondismiss: function() {
                       setIsProcessing(false);
+                      console.log("Razorpay checkout modal closed by user");
                   }
               }
           };
 
           const rzp = new (window as any).Razorpay(options);
-          rzp.on('payment.failed', function (response: any){
+          rzp.on('payment.failed', function (failResp: any){
               setIsProcessing(false);
-              alert(response.error.description || "Payment failed. Please try again.");
+              const failMsg = failResp.error?.description || "Payment failed. Please try again.";
+              alert("Payment Failed: " + failMsg);
           });
           rzp.open();
 
-      } catch (err) {
+      } catch (err: any) {
           setIsProcessing(false);
-          alert("Failed to initialize payment. Please try again.");
-          console.error(err);
+          const errMsg = err.response?.data?.error || err.message || "Failed to initialize payment.";
+          alert("Payment Error: " + errMsg);
+          console.error('Order creation error:', err);
       }
   };
 
@@ -264,7 +303,6 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
         }
     };
 
-  const isFromApp = sessionStorage.getItem('isFromMobileApp') === 'true';
   const currentPlan = plans.find(p => p.id === currentPlanId);
 
   const handleReturnToApp = () => {

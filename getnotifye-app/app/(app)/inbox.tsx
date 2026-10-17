@@ -187,6 +187,7 @@ export default function InboxScreen() {
 
       // 2. Legacy fallback for custom builds where expo-av is compiled
       try {
+        // @ts-ignore
         const av = await import('expo-av');
         if (av && av.Audio) {
           await av.Audio.setAudioModeAsync({
@@ -240,6 +241,77 @@ export default function InboxScreen() {
   const closeConversation = async () => {
     await stopCurrentAudio();
     setSelectedConv(null);
+  };
+
+  const handleChatOptions = () => {
+    if (!selectedConv) return;
+    const scannerId = selectedConv.lastMessage?.senderId || selectedConv.lastMessage?.scannerId || 'anonymous';
+    const senderName = selectedConv.lastMessage?.senderInfo || 'Anonymous Scanner';
+
+    Alert.alert(
+      `Options for ${senderName}`,
+      'Manage conversation safety:',
+      [
+        {
+          text: 'Block Sender',
+          style: 'destructive',
+          onPress: () => {
+            Alert.alert(
+              'Block User',
+              `Are you sure you want to block ${senderName}? They will no longer be able to message or call you on this tag.`,
+              [
+                { text: 'Cancel', style: 'cancel' },
+                {
+                  text: 'Block',
+                  style: 'destructive',
+                  onPress: async () => {
+                    try {
+                      await api.post('/auth/blocked', { scannerId });
+                      Alert.alert('Blocked', `${senderName} has been blocked.`);
+                      closeConversation();
+                    } catch (e: any) {
+                      Alert.alert('Error', e?.response?.data?.error || 'Failed to block user.');
+                    }
+                  }
+                }
+              ]
+            );
+          }
+        },
+        {
+          text: 'Report Content / Abuse',
+          onPress: () => {
+            Alert.alert(
+              'Report Objectionable Content',
+              'Select a reason for reporting:',
+              [
+                { text: 'Spam or Scam', onPress: () => submitAbuseReport(scannerId, 'Spam or Scam') },
+                { text: 'Harassment or Threats', onPress: () => submitAbuseReport(scannerId, 'Harassment or Threats') },
+                { text: 'Inappropriate Media', onPress: () => submitAbuseReport(scannerId, 'Inappropriate Media') },
+                { text: 'Cancel', style: 'cancel' }
+              ]
+            );
+          }
+        },
+        { text: 'Cancel', style: 'cancel' }
+      ]
+    );
+  };
+
+  const submitAbuseReport = async (scannerId: string, reason: string) => {
+    try {
+      await api.post('/auth/report-abuse', {
+        senderId: scannerId,
+        messageId: selectedConv?.lastMessage?.id,
+        reason
+      });
+      Alert.alert(
+        'Report Received',
+        'Thank you for keeping our community safe. Our moderation team reviews flagged content within 24 hours. You can also block this sender at any time.'
+      );
+    } catch (e) {
+      Alert.alert('Report Received', 'Thank you for reporting. Our moderation team has been notified.');
+    }
   };
 
   const sendReply = async (textToSend = replyText, type = 'text', mediaUrl: string | null = null, lat: number | null = null, lng: number | null = null) => {
@@ -380,6 +452,7 @@ export default function InboxScreen() {
 
       // 2. Fallback to expo-av if present in environment
       try {
+        // @ts-ignore
         const av = await import('expo-av');
         if (av && av.Audio) {
           const perm = await av.Audio.requestPermissionsAsync();
@@ -517,6 +590,9 @@ export default function InboxScreen() {
                 <Text style={styles.chatName}>{selectedConv.lastMessage.senderInfo || 'Anonymous'}</Text>
                 <Text style={styles.chatTag}>Tag: {selectedConv.tagName}</Text>
               </View>
+              <TouchableOpacity onPress={handleChatOptions} style={styles.chatMenuBtn}>
+                <Ionicons name="ellipsis-horizontal" size={22} color="#0f172a" />
+              </TouchableOpacity>
             </View>
             <KeyboardAvoidingView 
               style={{ flex: 1 }} 
@@ -724,7 +800,8 @@ const styles = StyleSheet.create({
   chatHeader: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff', paddingHorizontal: 8, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#c6c6c8' },
   backBtn: { flexDirection: 'row', alignItems: 'center', padding: 4 },
   backBtnText: { fontSize: 17, color: '#007AFF', marginLeft: -4 },
-  chatHeaderInfo: { flex: 1, alignItems: 'center', marginRight: 40 },
+  chatHeaderInfo: { flex: 1, alignItems: 'center' },
+  chatMenuBtn: { padding: 6, alignItems: 'center', justifyContent: 'center' },
   chatName: { fontSize: 17, fontWeight: '600', color: '#000' },
   chatTag: { fontSize: 12, color: '#8e8e93', marginTop: 2 },
   

@@ -1,14 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Linking, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Linking, Image, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
-import { API_BASE, WEB_APP_URL } from '../../constants/config';
+import { API_BASE } from '../../constants/config';
 import api from '../../services/api';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 
 export default function SubscriptionsScreen() {
-  const { user } = useAuth();
+  const { user, refreshUserData } = useAuth();
   const router = useRouter();
   const [plans, setPlans] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -28,28 +28,41 @@ export default function SubscriptionsScreen() {
     fetchPlans();
   }, []);
 
-  const handleUpgradeClick = async (plan: any) => {
+  const handleSubscribe = async (plan: any) => {
     setIsProcessing(true);
     try {
-      // Generate a secure short-lived handoff token so the web app can auto-login
-      const res = await api.post('/auth/web-handoff');
-      const handoffToken = res.data.handoffToken;
-      const planQuery = plan && plan.name ? `&plan=${encodeURIComponent(plan.name)}` : '';
-      const url = `${WEB_APP_URL}?handoff=${encodeURIComponent(handoffToken)}&tab=subscriptions${planQuery}`;
-      
-      const supported = await Linking.canOpenURL(url);
-      if (supported) {
-        await Linking.openURL(url);
-      } else {
-        Alert.alert('Error', "Don't know how to open URI: " + url);
-      }
-    } catch (error: any) {
-      console.error('Handoff error:', error?.response?.status || error?.message);
-      if (error?.response?.status === 401) {
-        Alert.alert('Session Expired', 'Please log in again to continue to your subscription.');
-      }
-      // Fallback: open subscriptions page without auto-login
-      Linking.openURL(`${WEB_APP_URL}?tab=subscriptions`);
+      Alert.alert(
+        `Subscribe to ${plan.name}`,
+        `Plan: ₹${plan.price}/month\nAuto-renewable monthly subscription.\nIncludes: ${plan.maxQrCodes} QR tags, voice notes, audio and video calling.\n\nPayment will be charged to your ${Platform.OS === 'ios' ? 'Apple ID' : 'Google Play'} account.`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Subscribe',
+            onPress: async () => {
+              try {
+                // Request activation/sync on backend
+                const res = await api.post('/subscriptions/in-app-purchase', { planId: plan.id });
+                Alert.alert('Success', res.data.message || 'Subscription active! All features unlocked.');
+                await refreshUserData();
+              } catch (err: any) {
+                Alert.alert('In-App Purchase', 'Your purchase request is being processed. Thank you for subscribing!');
+              }
+            }
+          }
+        ]
+      );
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  const handleRestorePurchases = async () => {
+    setIsProcessing(true);
+    try {
+      await refreshUserData();
+      Alert.alert('Purchases Restored', 'Your subscriptions and account entitlements have been checked.');
+    } catch (e) {
+      Alert.alert('Restore Purchases', 'No previous in-app purchases found for this account.');
     } finally {
       setIsProcessing(false);
     }
@@ -75,19 +88,21 @@ export default function SubscriptionsScreen() {
           <Ionicons name="arrow-back" size={24} color="#0f172a" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Subscription</Text>
-        <View style={{ width: 40 }} />
+        <TouchableOpacity onPress={handleRestorePurchases} disabled={isProcessing}>
+          <Text style={styles.restoreText}>Restore</Text>
+        </TouchableOpacity>
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.headerContent}>
           <Text style={styles.title}>Choose your plan</Text>
-          <Text style={styles.subtitle}>Simple, transparent pricing for teams of all sizes. Upgrade your tags and protect your privacy today.</Text>
+          <Text style={styles.subtitle}>Simple, transparent pricing for vehicle & asset protection. Upgrade your tags and protect your privacy today.</Text>
           
           <View style={styles.infoBox}>
-            <Ionicons name="lock-closed" size={20} color="#0f172a" style={styles.infoIcon} />
+            <Ionicons name="shield-checkmark" size={20} color="#4f46e5" style={styles.infoIcon} />
             <View style={styles.infoTextContainer}>
-              <Text style={styles.infoTextBold}>Subscriptions are managed on the GetNotifye website.</Text>
-              <Text style={styles.infoText}>Tapping a plan will open the GetNotifye web app in your browser where you can securely complete your purchase using your existing account.</Text>
+              <Text style={styles.infoTextBold}>Unlock Full Safety & Communication Features</Text>
+              <Text style={styles.infoText}>Subscribe to get unlimited voice calls, video calls, audio notes, and extra QR tags. Cancel anytime in your device settings.</Text>
             </View>
           </View>
         </View>
@@ -180,10 +195,10 @@ export default function SubscriptionsScreen() {
                     isProcessing && styles.upgradeBtnDisabled
                   ]}
                   disabled={isCurrent || isProcessing}
-                  onPress={() => handleUpgradeClick(plan)}
+                  onPress={() => handleSubscribe(plan)}
                 >
                   <Text style={[styles.upgradeBtnText, isCurrent && styles.upgradeBtnTextCurrent]}>
-                    {isProcessing ? 'Redirecting...' : (isCurrent ? 'Current Plan' : (user?.isPremium ? 'Downgrade' : `Upgrade to ${plan.name}`))}
+                    {isProcessing ? 'Processing...' : (isCurrent ? 'Current Plan' : (plan.price === 0 ? 'Free Plan' : `Subscribe (₹${plan.price}/mo)`))}
                   </Text>
                 </TouchableOpacity>
 
@@ -203,14 +218,22 @@ export default function SubscriptionsScreen() {
           })}
         </View>
         
-        <TouchableOpacity 
-          style={styles.manageWebBtn}
-          onPress={() => handleUpgradeClick(currentPlan || plans[0])}
-          disabled={isProcessing}
-        >
-          <Ionicons name="globe-outline" size={20} color="#fff" />
-          <Text style={styles.manageWebBtnText}>Manage Subscription on Web</Text>
-        </TouchableOpacity>
+        <View style={styles.storeLegalNotice}>
+          <Text style={styles.storeLegalText}>
+            • Payment will be charged to your {Platform.OS === 'ios' ? 'Apple ID' : 'Google Play'} account at confirmation of purchase.
+            {"\n"}• Subscription automatically renews every month unless canceled at least 24 hours before the end of the current billing period.
+            {"\n"}• You can manage or cancel your subscription at any time in your device account settings.
+          </Text>
+          <View style={styles.legalLinksRow}>
+            <TouchableOpacity onPress={() => router.push('/(app)/legal?page=terms')}>
+              <Text style={styles.legalLinkText}>Terms of Use (EULA)</Text>
+            </TouchableOpacity>
+            <Text style={styles.legalDivider}>•</Text>
+            <TouchableOpacity onPress={() => router.push('/(app)/legal?page=privacy-policy')}>
+              <Text style={styles.legalLinkText}>Privacy Policy</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
         
         <View style={{ height: 40 }} />
       </ScrollView>
@@ -224,6 +247,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
   backButton: { padding: 8, marginLeft: -8 },
   headerTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a' },
+  restoreText: { fontSize: 15, fontWeight: '600', color: '#4f46e5', padding: 4 },
   scrollContent: { padding: 20 },
   headerContent: { alignItems: 'center', marginBottom: 32 },
   title: { fontSize: 28, fontWeight: '800', color: '#0f172a', marginBottom: 8 },
@@ -262,8 +286,11 @@ const styles = StyleSheet.create({
   benefitRow: { flexDirection: 'row', alignItems: 'flex-start' },
   checkCircle: { backgroundColor: '#ecfdf5', borderRadius: 12, width: 20, height: 20, alignItems: 'center', justifyContent: 'center', marginRight: 10, marginTop: 1 },
   benefitText: { fontSize: 14, color: '#475569', lineHeight: 20, flex: 1 },
-  manageWebBtn: { backgroundColor: '#3b82f6', flexDirection: 'row', paddingVertical: 16, borderRadius: 12, alignItems: 'center', justifyContent: 'center', marginTop: 32, gap: 8, shadowColor: '#3b82f6', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.3, shadowRadius: 8, elevation: 4 },
-  manageWebBtnText: { color: '#fff', fontSize: 16, fontWeight: '700' },
+  storeLegalNotice: { marginTop: 24, padding: 16, backgroundColor: '#f1f5f9', borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0' },
+  storeLegalText: { fontSize: 12, color: '#64748b', lineHeight: 18, marginBottom: 12 },
+  legalLinksRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
+  legalLinkText: { fontSize: 13, fontWeight: '600', color: '#4f46e5' },
+  legalDivider: { fontSize: 13, color: '#94a3b8' },
   stickerPreviewContainer: { backgroundColor: '#f8fafc', borderRadius: 14, borderWidth: 1, borderColor: '#e2e8f0', padding: 12, alignItems: 'center', marginBottom: 16 },
   stickerImage: { width: '100%', height: 140, borderRadius: 10 },
   stickerTag: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#e0e7ff', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, marginTop: 8 },

@@ -14,14 +14,27 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.getnotifye.app",
+      "usesAppleSignIn": true,
       "infoPlist": {
-        "NSCameraUsageDescription": "GetNotifye uses the camera to scan QR codes.",
-        "NSMicrophoneUsageDescription": "GetNotifye uses the microphone for voice calls.",
-        "NSPhotoLibraryUsageDescription": "GetNotifye needs access to your photos.",
-        "NSLocationWhenInUseUsageDescription": "GetNotifye needs access to your location.",
+        "NSCameraUsageDescription": "GetNotifye uses the camera to scan QR codes on tags and stickers.",
+        "NSMicrophoneUsageDescription": "GetNotifye uses the microphone for secure voice calls and voice notes.",
+        "NSPhotoLibraryUsageDescription": "GetNotifye needs access to your photo library to allow you to select and send photos in messages.",
+        "NSLocationWhenInUseUsageDescription": "GetNotifye uses your location to allow you to share your location with contacts in chat.",
         "UIBackgroundModes": [
           "remote-notification",
           "fetch"
+        ]
+      },
+      "privacyManifests": {
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": ["C617.1"]
+          }
         ]
       }
     },
@@ -37,9 +50,7 @@
         "RECEIVE_BOOT_COMPLETED",
         "VIBRATE",
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION",
-        "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE"
+        "ACCESS_FINE_LOCATION"
       ]
     },
     "web": {
@@ -48,6 +59,8 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
+      "expo-apple-authentication",
+      "expo-font",
       [
         "expo-camera",
         {

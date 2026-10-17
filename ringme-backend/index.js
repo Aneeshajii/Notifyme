@@ -491,7 +491,9 @@ const callsRoutes = require('./routes/calls');
 const aiRoutes = require('./routes/ai');
 const pushRoutes = require('./routes/push');
 const adminRoutes = require('./routes/admin'); // we will create this for admin security alerts
+const paymentRoutes = require('./routes/payment');
 
+app.use('/api', paymentRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/tickets', ticketRoutes);
 app.use('/api/tags', tagsRoutes);

@@ -71,6 +71,37 @@ export default function LoginScreen() {
     }
   };
 
+  const onAppleBtnPress = async () => {
+    try {
+      const isAvailable = await AppleAuthentication.isAvailableAsync();
+      if (!isAvailable) {
+        Alert.alert('Notice', 'Apple Sign-In is only available on iOS devices.');
+        return;
+      }
+      setIsLoading(true);
+      const credential = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+      });
+
+      if (credential.identityToken) {
+        await loginWithApple(credential.identityToken);
+      } else {
+        Alert.alert('Error', 'Apple Sign-In did not return a valid identity token.');
+      }
+    } catch (e: any) {
+      if (e.code === 'ERR_REQUEST_CANCELED') {
+        return;
+      }
+      console.error('Apple Sign-In Error:', e);
+      Alert.alert('Sign-In Error', e.message || 'Apple Sign-In could not be completed.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleGoogleLoginWithBackend = async (token: string) => {
     setIsLoading(true);
     try {
@@ -322,6 +353,16 @@ export default function LoginScreen() {
                   <View style={styles.dividerLine} />
                 </View>
 
+                {Platform.OS === 'ios' && (
+                  <AppleAuthentication.AppleAuthenticationButton
+                    buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
+                    buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                    cornerRadius={12}
+                    style={styles.appleBtn}
+                    onPress={onAppleBtnPress}
+                  />
+                )}
+
                 <TouchableOpacity 
                   style={styles.googleBtn} 
                   onPress={onGoogleBtnPress}
@@ -384,6 +425,11 @@ const styles = StyleSheet.create({
   divider: { flexDirection: 'row', alignItems: 'center', marginVertical: 16 },
   dividerLine: { flex: 1, height: 1, backgroundColor: '#e2e8f0' },
   dividerText: { marginHorizontal: 12, color: '#cbd5e1', fontSize: 14 },
+  appleBtn: {
+    width: '100%',
+    height: 48,
+    marginBottom: 12,
+  },
   googleBtn: {
     width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
     borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 12, padding: 12, marginBottom: 16

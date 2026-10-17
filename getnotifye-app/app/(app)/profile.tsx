@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { WEB_APP_URL } from '../../constants/config';
 import { useRouter } from 'expo-router';
+import api from '../../services/api';
 
 export default function ProfileScreen() {
   const { user, logout } = useAuth();
@@ -15,6 +16,29 @@ export default function ProfileScreen() {
       { text: 'Cancel', style: 'cancel' },
       { text: 'Sign Out', style: 'destructive', onPress: logout }
     ]);
+  };
+
+  const handleDeleteAccount = () => {
+    Alert.alert(
+      'Delete Account',
+      'Are you sure you want to permanently delete your account? All your tags, messages, scan history, and data will be permanently wiped. This action cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Permanently',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await api.delete('/auth/me');
+              Alert.alert('Account Deleted', 'Your account and data have been permanently removed.');
+              logout();
+            } catch (err: any) {
+              Alert.alert('Error', err?.response?.data?.error || 'Failed to delete account. Please try again.');
+            }
+          }
+        }
+      ]
+    );
   };
 
   return (
@@ -99,6 +123,11 @@ export default function ProfileScreen() {
           <Ionicons name="log-out-outline" size={20} color="#ef4444" />
           <Text style={styles.logoutText}>Log Out</Text>
         </TouchableOpacity>
+
+        <TouchableOpacity style={styles.deleteBtn} onPress={handleDeleteAccount}>
+          <Ionicons name="trash-outline" size={18} color="#94a3b8" />
+          <Text style={styles.deleteText}>Delete Account</Text>
+        </TouchableOpacity>
         <View style={{ height: 120 }} />
       </ScrollView>
     </SafeAreaView>
@@ -126,4 +155,6 @@ const styles = StyleSheet.create({
   planStatusText: { fontSize: 12, fontWeight: '700', color: '#64748b' },
   logoutBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', padding: 16, borderRadius: 16, marginTop: 16, borderWidth: 1, borderColor: '#fecaca', shadowColor: '#ef4444', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 1 },
   logoutText: { color: '#ef4444', fontSize: 16, fontWeight: '600', marginLeft: 8 },
+  deleteBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 14, marginTop: 8 },
+  deleteText: { color: '#94a3b8', fontSize: 14, fontWeight: '500', marginLeft: 6 },
 });

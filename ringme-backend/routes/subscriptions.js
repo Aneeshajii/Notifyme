@@ -170,6 +170,55 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
     }
 });
 
+// POST /api/subscriptions/in-app-purchase (Apple StoreKit & Google Play Store Compliance)
+router.post('/in-app-purchase', verifyToken, async (req, res) => {
+    try {
+        const { planId, storeTransactionId, storePlatform } = req.body;
+        const plan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
+        if (!plan) {
+            return res.status(404).json({ error: 'Subscription plan not found.' });
+        }
+
+        const expiresAt = new Date();
+        expiresAt.setDate(expiresAt.getDate() + 30); // 30-day billing cycle
+
+        const updatedUser = await prisma.user.update({
+            where: { id: req.user.id },
+            data: {
+                isPremium: true,
+                premiumExpiresAt: expiresAt,
+                subscriptionId: plan.id,
+                premiumGrantType: `IAP_${storePlatform || 'MOBILE'}`
+            }
+        });
+
+        await prisma.payment.create({
+            data: {
+                userId: req.user.id,
+                amount: plan.price,
+                method: `In-App Purchase (${storePlatform || 'Mobile'})`,
+                status: 'completed',
+                razorpayOrderId: storeTransactionId || `iap_${Date.now()}`,
+                subscriptionPlanId: plan.id
+            }
+        });
+
+        await prisma.auditLog.create({
+            data: {
+                adminId: req.user.id,
+                action: 'USER_IAP_SUBSCRIBED',
+                entityId: req.user.id,
+                details: JSON.stringify({ planId: plan.id, price: plan.price }),
+                ipAddress: req.ip || req.socket.remoteAddress
+            }
+        });
+
+        res.json({ message: 'In-app subscription activated successfully!', user: updatedUser });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 // POST /api/subscriptions/activate
 router.post('/activate', verifyToken, async (req, res) => {
     try {

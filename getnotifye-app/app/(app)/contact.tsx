@@ -1,20 +1,57 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import api from '../../services/api';
+
+const ISSUE_OPTIONS = [
+  'General Inquiry',
+  'QR Tag & Sticker Support',
+  'Calling / Messaging Issue',
+  'Billing & Subscription Help',
+  'Report Abuse or Bug'
+];
 
 export default function ContactScreen() {
+  const [issueType, setIssueType] = useState('General Inquiry');
   const [description, setDescription] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const handleSubmit = () => {
+  const handleSelectIssue = () => {
+    Alert.alert(
+      'Select Issue Type',
+      'What do you need assistance with?',
+      [
+        ...ISSUE_OPTIONS.map(opt => ({
+          text: opt,
+          onPress: () => setIssueType(opt)
+        })),
+        { text: 'Cancel', style: 'cancel' }
+      ]
+    );
+  };
+
+  const handleSubmit = async () => {
     if (!description.trim()) {
-      Alert.alert('Error', 'Please provide a description');
+      Alert.alert('Error', 'Please describe your problem before submitting.');
       return;
     }
-    Alert.alert('Success', 'Your support ticket has been submitted successfully! We will contact you soon.', [
-      { text: 'OK', onPress: () => router.back() }
-    ]);
+    setIsSubmitting(true);
+    try {
+      await api.post('/tickets', {
+        subject: issueType,
+        description: description.trim(),
+        priority: issueType.includes('Abuse') ? 'high' : 'medium'
+      });
+      Alert.alert('Success', 'Your support ticket has been submitted successfully! We will contact you soon.', [
+        { text: 'OK', onPress: () => router.back() }
+      ]);
+    } catch (err: any) {
+      Alert.alert('Submission Error', err?.response?.data?.error || 'Failed to submit support ticket. Please check your connection.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -32,10 +69,10 @@ export default function ContactScreen() {
           <Text style={styles.cardTitle}>Create Support Ticket</Text>
           
           <Text style={styles.label}>What do you need help with?</Text>
-          <View style={styles.selectBox}>
-            <Text style={styles.selectText}>Select an issue...</Text>
+          <TouchableOpacity style={styles.selectBox} onPress={handleSelectIssue}>
+            <Text style={styles.selectText}>{issueType}</Text>
             <Ionicons name="chevron-down" size={20} color="#94a3b8" />
-          </View>
+          </TouchableOpacity>
 
           <Text style={styles.label}>Please describe your problem</Text>
           <TextInput
@@ -48,8 +85,16 @@ export default function ContactScreen() {
             textAlignVertical="top"
           />
 
-          <TouchableOpacity style={styles.btnPrimary} onPress={handleSubmit}>
-            <Text style={styles.btnPrimaryText}>Submit Ticket</Text>
+          <TouchableOpacity 
+            style={[styles.btnPrimary, isSubmitting && { opacity: 0.7 }]} 
+            onPress={handleSubmit}
+            disabled={isSubmitting}
+          >
+            {isSubmitting ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Text style={styles.btnPrimaryText}>Submit Ticket</Text>
+            )}
           </TouchableOpacity>
         </View>
 
