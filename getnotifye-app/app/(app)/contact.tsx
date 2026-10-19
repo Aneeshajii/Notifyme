@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TextInput, Alert, ActivityIndicator, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import api from '../../services/api';
+import { ApplePressable } from '../../components/AppleMotion';
 
 const ISSUE_OPTIONS = [
   'General Inquiry',
@@ -57,9 +58,9 @@ export default function ContactScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <ApplePressable onPress={() => router.back()} style={styles.backBtn} activeScale={0.92}>
           <Ionicons name="arrow-back" size={24} color="#0f172a" />
-        </TouchableOpacity>
+        </ApplePressable>
         <Text style={styles.headerTitle}>Contact Us</Text>
       </View>
       
@@ -69,10 +70,10 @@ export default function ContactScreen() {
           <Text style={styles.cardTitle}>Create Support Ticket</Text>
           
           <Text style={styles.label}>What do you need help with?</Text>
-          <TouchableOpacity style={styles.selectBox} onPress={handleSelectIssue}>
+          <ApplePressable style={styles.selectBox} onPress={handleSelectIssue} activeScale={0.98}>
             <Text style={styles.selectText}>{issueType}</Text>
             <Ionicons name="chevron-down" size={20} color="#94a3b8" />
-          </TouchableOpacity>
+          </ApplePressable>
 
           <Text style={styles.label}>Please describe your problem</Text>
           <TextInput
@@ -85,17 +86,18 @@ export default function ContactScreen() {
             textAlignVertical="top"
           />
 
-          <TouchableOpacity 
+          <ApplePressable 
             style={[styles.btnPrimary, isSubmitting && { opacity: 0.7 }]} 
             onPress={handleSubmit}
             disabled={isSubmitting}
+            activeScale={0.97}
           >
             {isSubmitting ? (
               <ActivityIndicator color="#fff" />
             ) : (
               <Text style={styles.btnPrimaryText}>Submit Ticket</Text>
             )}
-          </TouchableOpacity>
+          </ApplePressable>
         </View>
 
       </ScrollView>
@@ -110,16 +112,56 @@ const styles = StyleSheet.create({
   headerTitle: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
   content: { padding: 24 },
   
-  card: { backgroundColor: '#fff', padding: 24, borderRadius: 16, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 10, elevation: 2 },
-  cardTitle: { fontSize: 20, fontWeight: '700', color: '#0f172a', marginBottom: 24 },
+  card: { 
+    backgroundColor: '#fff', 
+    padding: 24, 
+    borderRadius: 20, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    shadowColor: '#0f172a', 
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.04, 
+    shadowRadius: 14, 
+    elevation: 2,
+    borderWidth: 1,
+    borderColor: '#e2e8f0'
+  },
+  cardTitle: { fontSize: 20, fontWeight: '700', color: '#0f172a', marginBottom: 24, letterSpacing: -0.3 },
   
   label: { fontSize: 14, fontWeight: '700', color: '#475569', marginBottom: 8 },
   
-  selectBox: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', marginBottom: 20 },
+  selectBox: { 
+    flexDirection: 'row', 
+    justifyContent: 'space-between', 
+    alignItems: 'center', 
+    padding: 16, 
+    borderRadius: 14, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    borderWidth: 1, 
+    borderColor: '#cbd5e1', 
+    marginBottom: 20,
+    backgroundColor: '#ffffff'
+  },
   selectText: { fontSize: 16, color: '#0f172a' },
 
-  textArea: { padding: 16, borderRadius: 8, borderWidth: 1, borderColor: '#cbd5e1', fontSize: 16, minHeight: 120, marginBottom: 24 },
+  textArea: { 
+    padding: 16, 
+    borderRadius: 14, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    borderWidth: 1, 
+    borderColor: '#cbd5e1', 
+    fontSize: 16, 
+    minHeight: 120, 
+    marginBottom: 24,
+    backgroundColor: '#ffffff'
+  },
 
-  btnPrimary: { width: '100%', paddingVertical: 16, backgroundColor: '#4f46e5', borderRadius: 8, alignItems: 'center' },
+  btnPrimary: { 
+    width: '100%', 
+    paddingVertical: 16, 
+    backgroundColor: '#4f46e5', 
+    borderRadius: 14, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    alignItems: 'center' 
+  },
   btnPrimaryText: { color: '#fff', fontWeight: '700', fontSize: 16 }
 });

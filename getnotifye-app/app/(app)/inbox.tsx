@@ -10,6 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
+import { ApplePressable } from '../../components/AppleMotion';
 
 // Helper for relative time (e.g., "10m ago")
 const getRelativeTime = (dateStr: string) => {
@@ -20,27 +21,6 @@ const getRelativeTime = (dateStr: string) => {
   const hrs = Math.floor(mins / 60);
   if (hrs < 24) return `${hrs}h ago`;
   return `${Math.floor(hrs / 24)}d ago`;
-};
-
-// Animated Button Component for "Liquid" Press Effect
-const AnimatedTouchable = ({ onPress, style, children }: any) => {
-  const scaleAnim = useRef(new Animated.Value(1)).current;
-
-  const handlePressIn = () => {
-    Animated.spring(scaleAnim, { toValue: 0.97, useNativeDriver: true, speed: 30, bounciness: 10 }).start();
-  };
-
-  const handlePressOut = () => {
-    Animated.spring(scaleAnim, { toValue: 1, useNativeDriver: true, speed: 30, bounciness: 10 }).start();
-  };
-
-  return (
-    <Animated.View style={[style, { transform: [{ scale: scaleAnim }] }]}>
-      <TouchableOpacity activeOpacity={1} onPressIn={handlePressIn} onPressOut={handlePressOut} onPress={onPress}>
-        {children}
-      </TouchableOpacity>
-    </Animated.View>
-  );
 };
 
 export default function InboxScreen() {
@@ -533,7 +513,7 @@ export default function InboxScreen() {
           contentContainerStyle={{ paddingBottom: 120, paddingTop: 10 }}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
           renderItem={({ item }) => (
-            <AnimatedTouchable onPress={() => openConversation(item)}>
+            <ApplePressable onPress={() => openConversation(item)} activeScale={0.98} style={styles.convRowPressable}>
               <View style={styles.convRow}>
                 <View style={styles.unreadIndicatorContainer}>
                   {item.unread > 0 && <View style={styles.unreadDot} />}
@@ -568,7 +548,7 @@ export default function InboxScreen() {
                   </Text>
                 </View>
               </View>
-            </AnimatedTouchable>
+            </ApplePressable>
           )}
         />
       )}
@@ -582,17 +562,17 @@ export default function InboxScreen() {
         {selectedConv && (
           <SafeAreaView style={styles.chatContainer} edges={['top', 'bottom']}>
             <View style={styles.chatHeader}>
-              <TouchableOpacity onPress={closeConversation} style={styles.backBtn}>
+              <ApplePressable onPress={closeConversation} style={styles.backBtn} activeScale={0.94}>
                 <Ionicons name="chevron-back" size={28} color="#007AFF" />
                 <Text style={styles.backBtnText}>Back</Text>
-              </TouchableOpacity>
+              </ApplePressable>
               <View style={styles.chatHeaderInfo}>
                 <Text style={styles.chatName}>{selectedConv.lastMessage.senderInfo || 'Anonymous'}</Text>
                 <Text style={styles.chatTag}>Tag: {selectedConv.tagName}</Text>
               </View>
-              <TouchableOpacity onPress={handleChatOptions} style={styles.chatMenuBtn}>
+              <ApplePressable onPress={handleChatOptions} style={styles.chatMenuBtn} activeScale={0.9}>
                 <Ionicons name="ellipsis-horizontal" size={22} color="#0f172a" />
-              </TouchableOpacity>
+              </ApplePressable>
             </View>
             <KeyboardAvoidingView 
               style={{ flex: 1 }} 
@@ -656,13 +636,13 @@ export default function InboxScreen() {
                             <Image source={{ uri: item.mediaUrl }} style={styles.bubbleImage} />
                           )}
                           {isAudio && !!item.mediaUrl && (
-                            <TouchableOpacity
+                            <ApplePressable
                               style={[
                                 styles.audioBubble,
                                 isOwner ? styles.audioBubbleOwner : styles.audioBubbleScanner
                               ]}
                               onPress={() => togglePlayAudio(item.id, item.mediaUrl)}
-                              activeOpacity={0.75}
+                              activeScale={0.96}
                             >
                               <View style={[
                                 styles.audioPlayBtn,
@@ -693,15 +673,18 @@ export default function InboxScreen() {
                                   {isPlayingThisAudio ? "Playing..." : "Voice Note • Tap to play"}
                                 </Text>
                               </View>
-                            </TouchableOpacity>
+                            </ApplePressable>
                           )}
                           {hasLocation && (
-                            <TouchableOpacity onPress={() => Linking.openURL(Platform.OS === 'ios' ? `maps:0,0?q=${item.latitude},${item.longitude}` : `geo:0,0?q=${item.latitude},${item.longitude}`)}>
+                            <ApplePressable 
+                              onPress={() => Linking.openURL(Platform.OS === 'ios' ? `maps:0,0?q=${item.latitude},${item.longitude}` : `geo:0,0?q=${item.latitude},${item.longitude}`)}
+                              activeScale={0.96}
+                            >
                               <View style={styles.locationBubble}>
                                 <Ionicons name="location" size={20} color="#007AFF" />
                                 <Text style={styles.locationText}>View Location</Text>
                               </View>
-                            </TouchableOpacity>
+                            </ApplePressable>
                           )}
                           {!!item.content && (!isAudio || item.content !== 'Voice Message') && (
                             <Text style={[styles.bubbleText, isOwner && styles.bubbleTextOwner, isAudio && { marginTop: 4 }]}>
@@ -715,15 +698,15 @@ export default function InboxScreen() {
                 }}
               />
               <View style={styles.inputBar}>
-                <TouchableOpacity style={styles.iconBtn} onPress={recording ? stopRecording : startRecording}>
+                <ApplePressable style={styles.iconBtn} onPress={recording ? stopRecording : startRecording} activeScale={0.88}>
                   <Ionicons name="mic" size={24} color="#8e8e93" />
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.iconBtn} onPress={pickImage}>
+                </ApplePressable>
+                <ApplePressable style={styles.iconBtn} onPress={pickImage} activeScale={0.88}>
                   <Ionicons name="image" size={24} color="#8e8e93" />
-                </TouchableOpacity>
-                <TouchableOpacity style={styles.iconBtn} onPress={shareLocation}>
+                </ApplePressable>
+                <ApplePressable style={styles.iconBtn} onPress={shareLocation} activeScale={0.88}>
                   <Ionicons name="location" size={24} color="#8e8e93" />
-                </TouchableOpacity>
+                </ApplePressable>
                 <TextInput
                   style={styles.chatInput}
                   placeholder="Type a message..."
@@ -733,13 +716,14 @@ export default function InboxScreen() {
                   multiline
                   maxLength={1000}
                 />
-                <TouchableOpacity
+                <ApplePressable
                   style={[styles.sendBtn, !replyText.trim() && styles.sendBtnDisabled]}
                   onPress={() => sendReply(replyText)}
                   disabled={!replyText.trim() || sending}
+                  activeScale={0.9}
                 >
                   <Ionicons name="arrow-up" size={20} color="white" />
-                </TouchableOpacity>
+                </ApplePressable>
               </View>
             </KeyboardAvoidingView>
           </SafeAreaView>
@@ -757,6 +741,9 @@ const styles = StyleSheet.create({
   emptyTitle: { fontSize: 20, fontWeight: '700', color: '#000', marginBottom: 8 },
   emptySubtitle: { fontSize: 14, color: '#8e8e93', textAlign: 'center', lineHeight: 20 },
   
+  convRowPressable: {
+    backgroundColor: '#ffffff',
+  },
   convRow: { 
     flexDirection: 'row', 
     alignItems: 'center', 
@@ -779,6 +766,7 @@ const styles = StyleSheet.create({
     width: 52, 
     height: 52, 
     borderRadius: 16, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
     backgroundColor: '#f2f2f7', 
     justifyContent: 'center', 
     alignItems: 'center', 
@@ -806,13 +794,35 @@ const styles = StyleSheet.create({
   chatTag: { fontSize: 12, color: '#8e8e93', marginTop: 2 },
   
   chatContent: { padding: 16, gap: 12, flexGrow: 1, backgroundColor: '#f2f2f7' },
-  bubble: { maxWidth: '75%', borderRadius: 20, paddingHorizontal: 16, paddingVertical: 10 },
+  bubble: { 
+    maxWidth: '75%', 
+    borderRadius: 20, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    paddingHorizontal: 16, 
+    paddingVertical: 10 
+  },
   bubbleScanner: { backgroundColor: '#e5e5ea', alignSelf: 'flex-start', borderBottomLeftRadius: 4 },
   bubbleOwner: { backgroundColor: '#007AFF', alignSelf: 'flex-end', borderBottomRightRadius: 4 },
   bubbleText: { fontSize: 16, color: '#000', lineHeight: 22 },
   bubbleTextOwner: { color: 'white' },
-  bubbleImage: { width: 200, height: 200, borderRadius: 12, marginBottom: 4, resizeMode: 'cover' },
-  locationBubble: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(255,255,255,0.2)', padding: 8, borderRadius: 8, gap: 6, marginBottom: 4 },
+  bubbleImage: { 
+    width: 200, 
+    height: 200, 
+    borderRadius: 16, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    marginBottom: 4, 
+    resizeMode: 'cover' 
+  },
+  locationBubble: { 
+    flexDirection: 'row', 
+    alignItems: 'center', 
+    backgroundColor: 'rgba(255,255,255,0.2)', 
+    padding: 8, 
+    borderRadius: 12, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    gap: 6, 
+    marginBottom: 4 
+  },
   locationText: { fontSize: 14, fontWeight: '600', color: '#007AFF' },
 
   audioBubble: {
@@ -915,8 +925,29 @@ const styles = StyleSheet.create({
   
   inputBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f2f2f7', paddingHorizontal: 12, paddingVertical: 10, paddingBottom: Platform.OS === 'ios' ? 12 : 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#c6c6c8', gap: 8 },
   iconBtn: { padding: 4 },
-  chatInput: { flex: 1, backgroundColor: '#ffffff', borderRadius: 20, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10, fontSize: 16, color: '#000', maxHeight: 100, borderWidth: 1, borderColor: '#e5e5ea' },
-  sendBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#007AFF', justifyContent: 'center', alignItems: 'center' },
+  chatInput: { 
+    flex: 1, 
+    backgroundColor: '#ffffff', 
+    borderRadius: 20, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    paddingHorizontal: 16, 
+    paddingTop: 10, 
+    paddingBottom: 10, 
+    fontSize: 16, 
+    color: '#000', 
+    maxHeight: 100, 
+    borderWidth: 1, 
+    borderColor: '#e5e5ea' 
+  },
+  sendBtn: { 
+    width: 32, 
+    height: 32, 
+    borderRadius: 16, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    backgroundColor: '#007AFF', 
+    justifyContent: 'center', 
+    alignItems: 'center' 
+  },
   sendBtnDisabled: { backgroundColor: '#c7c7cc' },
 });
 

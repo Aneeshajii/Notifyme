@@ -1,0 +1,210 @@
+import React, { useRef } from 'react';
+import {
+  StyleSheet,
+  ViewStyle,
+  StyleProp,
+  Pressable,
+  Platform,
+  View,
+  ViewProps,
+  Animated,
+} from 'react-native';
+
+/**
+ * Apple Human Interface Guidelines (HIG) Harmonic Oscillator Spring Constants
+ * Configured for native-driver physics execution at 120 FPS
+ */
+export const ApplePhysics = {
+  // Snappy response for buttons, toggles, badges (~0.82 damping ratio)
+  snappy: {
+    damping: 24,
+    stiffness: 300,
+    mass: 1.0,
+    overshootClamping: false,
+    restDisplacementThreshold: 0.001,
+    restSpeedThreshold: 0.001,
+  },
+
+  // Instant press-down response (crisp, high stiffness)
+  pressDown: {
+    damping: 28,
+    stiffness: 450,
+    mass: 0.8,
+    overshootClamping: false,
+    restDisplacementThreshold: 0.001,
+    restSpeedThreshold: 0.001,
+  },
+
+  // Critically damped for sheets, modals, page transitions (damping ratio 1.0, 0 overshoot)
+  criticallyDamped: {
+    damping: 34,
+    stiffness: 280,
+    mass: 1.0,
+    overshootClamping: true,
+    restDisplacementThreshold: 0.001,
+    restSpeedThreshold: 0.001,
+  },
+
+  // Gentle, fluid motion for ambient elements
+  gentle: {
+    damping: 28,
+    stiffness: 180,
+    mass: 1.0,
+    overshootClamping: false,
+    restDisplacementThreshold: 0.001,
+    restSpeedThreshold: 0.001,
+  },
+};
+
+interface ApplePressableProps {
+  onPress?: () => void;
+  onLongPress?: () => void;
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+  activeScale?: number;
+  activeOpacity?: number;
+  disabled?: boolean;
+  haptic?: boolean;
+}
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+/**
+ * Apple-style fluid pressable with direct manipulation, immediate micro-compression,
+ * continuous squircle geometry, and interruptible native spring dynamics
+ */
+export const ApplePressable: React.FC<ApplePressableProps> = ({
+  onPress,
+  onLongPress,
+  children,
+  style,
+  activeScale = 0.965,
+  activeOpacity = 0.92,
+  disabled = false,
+  haptic = true,
+}) => {
+  const scaleAnim = useRef(new Animated.Value(1)).current;
+  const opacityAnim = useRef(new Animated.Value(1)).current;
+
+  const handlePressIn = () => {
+    if (disabled) return;
+
+    // Immediate micro-compression on pointer/touch down (native thread)
+    Animated.parallel([
+      Animated.spring(scaleAnim, {
+        toValue: activeScale,
+        ...ApplePhysics.pressDown,
+        useNativeDriver: true,
+      }),
+      Animated.spring(opacityAnim, {
+        toValue: activeOpacity,
+        ...ApplePhysics.pressDown,
+        useNativeDriver: true,
+      }),
+    ]).start();
+
+    if (haptic && Platform.OS !== 'web') {
+      try {
+        const Haptics = require('expo-haptics');
+        if (Haptics && Haptics.impactAsync) {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        }
+      } catch {
+        // Graceful fallback
+      }
+    }
+  };
+
+  const handlePressOut = () => {
+    if (disabled) return;
+
+    // Snappy Apple harmonic oscillator release (native thread)
+    Animated.parallel([
+      Animated.spring(scaleAnim, {
+        toValue: 1,
+        ...ApplePhysics.snappy,
+        useNativeDriver: true,
+      }),
+      Animated.spring(opacityAnim, {
+        toValue: 1,
+        ...ApplePhysics.snappy,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  };
+
+  return (
+    <AnimatedPressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      disabled={disabled}
+      style={[
+        styles.squircleContainer,
+        style,
+        {
+          transform: [{ scale: scaleAnim }],
+          opacity: opacityAnim,
+        },
+      ]}
+    >
+      {children}
+    </AnimatedPressable>
+  );
+};
+
+interface AppleCardProps extends ViewProps {
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+  glass?: boolean;
+}
+
+/**
+ * Apple-style continuous curvature squircle card with diffuse ambient lighting
+ */
+export const AppleCard: React.FC<AppleCardProps> = ({
+  children,
+  style,
+  glass = false,
+  ...props
+}) => {
+  return (
+    <View
+      style={[
+        styles.appleCard,
+        glass && styles.glassCard,
+        style,
+      ]}
+      {...props}
+    >
+      {children}
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  squircleContainer: {
+    // Continuous curvature for iOS squircle geometry
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+  },
+  appleCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 24,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    // Multi-layer ambient shadow (diffuse, low opacity, large blur)
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.04,
+    shadowRadius: 20,
+    elevation: 3,
+    borderWidth: 1,
+    borderColor: 'rgba(15, 23, 42, 0.05)',
+  },
+  glassCard: {
+    backgroundColor: 'rgba(255, 255, 255, 0.85)',
+    borderColor: 'rgba(255, 255, 255, 0.65)',
+  },
+});
+
+export default ApplePressable;

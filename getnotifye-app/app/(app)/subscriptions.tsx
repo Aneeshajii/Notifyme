@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Alert, Linking, Image, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, Linking, Image, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE } from '../../constants/config';
 import api from '../../services/api';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { ApplePressable } from '../../components/AppleMotion';
 
 export default function SubscriptionsScreen() {
   const { user, refreshUserData } = useAuth();
@@ -84,13 +85,13 @@ export default function SubscriptionsScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+        <ApplePressable onPress={() => router.back()} style={styles.backButton} activeScale={0.92}>
           <Ionicons name="arrow-back" size={24} color="#0f172a" />
-        </TouchableOpacity>
+        </ApplePressable>
         <Text style={styles.headerTitle}>Subscription</Text>
-        <TouchableOpacity onPress={handleRestorePurchases} disabled={isProcessing}>
+        <ApplePressable onPress={handleRestorePurchases} disabled={isProcessing} activeScale={0.94}>
           <Text style={styles.restoreText}>Restore</Text>
-        </TouchableOpacity>
+        </ApplePressable>
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
@@ -188,7 +189,7 @@ export default function SubscriptionsScreen() {
                   </View>
                 )}
 
-                <TouchableOpacity 
+                <ApplePressable 
                   style={[
                     styles.upgradeBtn, 
                     isCurrent && styles.upgradeBtnCurrent,
@@ -196,11 +197,12 @@ export default function SubscriptionsScreen() {
                   ]}
                   disabled={isCurrent || isProcessing}
                   onPress={() => handleSubscribe(plan)}
+                  activeScale={0.96}
                 >
                   <Text style={[styles.upgradeBtnText, isCurrent && styles.upgradeBtnTextCurrent]}>
                     {isProcessing ? 'Processing...' : (isCurrent ? 'Current Plan' : (plan.price === 0 ? 'Free Plan' : `Subscribe (₹${plan.price}/mo)`))}
                   </Text>
-                </TouchableOpacity>
+                </ApplePressable>
 
                 <Text style={styles.benefitsTitle}>WHAT'S INCLUDED</Text>
                 <View style={styles.benefitsList}>
@@ -225,13 +227,13 @@ export default function SubscriptionsScreen() {
             {"\n"}• You can manage or cancel your subscription at any time in your device account settings.
           </Text>
           <View style={styles.legalLinksRow}>
-            <TouchableOpacity onPress={() => router.push('/(app)/legal?page=terms')}>
+            <ApplePressable onPress={() => router.push('/(app)/legal?page=terms')} activeScale={0.95}>
               <Text style={styles.legalLinkText}>Terms of Use (EULA)</Text>
-            </TouchableOpacity>
+            </ApplePressable>
             <Text style={styles.legalDivider}>•</Text>
-            <TouchableOpacity onPress={() => router.push('/(app)/legal?page=privacy-policy')}>
+            <ApplePressable onPress={() => router.push('/(app)/legal?page=privacy-policy')} activeScale={0.95}>
               <Text style={styles.legalLinkText}>Privacy Policy</Text>
-            </TouchableOpacity>
+            </ApplePressable>
           </View>
         </View>
         
@@ -257,7 +259,20 @@ const styles = StyleSheet.create({
   infoTextContainer: { flex: 1 },
   infoTextBold: { fontSize: 14, fontWeight: '700', color: '#0f172a', marginBottom: 4 },
   infoText: { fontSize: 13, color: '#475569', lineHeight: 20 },
-  currentPlanCard: { backgroundColor: '#fff', padding: 20, borderRadius: 16, borderWidth: 1, borderColor: '#e2e8f0', marginBottom: 32, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
+  currentPlanCard: { 
+    backgroundColor: '#fff', 
+    padding: 20, 
+    borderRadius: 20, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    borderWidth: 1, 
+    borderColor: '#e2e8f0', 
+    marginBottom: 32, 
+    shadowColor: '#0f172a', 
+    shadowOffset: { width: 0, height: 6 }, 
+    shadowOpacity: 0.04, 
+    shadowRadius: 12, 
+    elevation: 2 
+  },
   currentPlanTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a', marginBottom: 16 },
   currentPlanRow: { flexDirection: 'row', marginBottom: 16 },
   currentPlanCol: { flex: 1 },
@@ -266,7 +281,19 @@ const styles = StyleSheet.create({
   statusRow: { flexDirection: 'row', alignItems: 'center' },
   statusText: { fontSize: 15, fontWeight: '700', marginLeft: 6 },
   plansContainer: { gap: 24 },
-  planCard: { backgroundColor: '#fff', padding: 24, borderRadius: 20, borderWidth: 1, borderColor: '#e2e8f0', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 2 },
+  planCard: { 
+    backgroundColor: '#fff', 
+    padding: 24, 
+    borderRadius: 24, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    borderWidth: 1, 
+    borderColor: '#e2e8f0', 
+    shadowColor: '#0f172a', 
+    shadowOffset: { width: 0, height: 8 }, 
+    shadowOpacity: 0.04, 
+    shadowRadius: 16, 
+    elevation: 2 
+  },
   planCardCurrent: { borderColor: '#0f172a', borderWidth: 2 },
   currentBadge: { position: 'absolute', top: -12, alignSelf: 'center', backgroundColor: '#0f172a', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12 },
   currentBadgeText: { color: '#fff', fontSize: 10, fontWeight: '700', letterSpacing: 1 },
@@ -276,7 +303,14 @@ const styles = StyleSheet.create({
   period: { fontSize: 15, fontWeight: '500', color: '#64748b', marginLeft: 4 },
   planDesc: { fontSize: 14, color: '#475569', lineHeight: 20, marginBottom: 24 },
   planDescBold: { fontWeight: '700', color: '#0f172a' },
-  upgradeBtn: { backgroundColor: '#0f172a', paddingVertical: 14, borderRadius: 10, alignItems: 'center', marginBottom: 24 },
+  upgradeBtn: { 
+    backgroundColor: '#0f172a', 
+    paddingVertical: 14, 
+    borderRadius: 14, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    alignItems: 'center', 
+    marginBottom: 24 
+  },
   upgradeBtnCurrent: { backgroundColor: '#f1f5f9' },
   upgradeBtnDisabled: { opacity: 0.7 },
   upgradeBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },

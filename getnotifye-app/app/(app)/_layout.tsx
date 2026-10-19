@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { Tabs, useRouter } from 'expo-router';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform } from 'react-native';
 import api from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { LinearGradient } from 'expo-linear-gradient';
+import { ApplePressable } from '../../components/AppleMotion';
 
 export default function AppLayout() {
   const { messages, user, incomingCall, callAccepted, acceptCall, rejectCall, endCall } = useAuth();
@@ -161,8 +162,8 @@ export default function AppLayout() {
         options={{
           title: '',
           tabBarIcon: () => (
-            <TouchableOpacity 
-              activeOpacity={0.8}
+            <ApplePressable 
+              activeScale={0.9}
               onPress={() => router.push('/(app)/scanner')}
               style={styles.floatingButtonContainer}
             >
@@ -175,7 +176,7 @@ export default function AppLayout() {
                 <Ionicons name="scan-outline" size={28} color="white" />
               </LinearGradient>
               <View style={styles.glowEffect} />
-            </TouchableOpacity>
+            </ApplePressable>
           ),
         }}
       />
@@ -195,33 +196,33 @@ export default function AppLayout() {
       />
       
 
-
       <Tabs.Screen name="subscriptions" options={{ href: null, title: 'Subscriptions' }} />
       <Tabs.Screen name="privacy" options={{ href: null, title: 'Privacy Center' }} />
       <Tabs.Screen name="about" options={{ href: null, title: 'About Us' }} />
       <Tabs.Screen name="support" options={{ href: null, title: 'Support Center' }} />
       <Tabs.Screen name="contact" options={{ href: null, title: 'Contact Us' }} />
       <Tabs.Screen name="legal" options={{ href: null, title: 'Legal' }} />
-        </Tabs>
+    </Tabs>
+
     {announcements.map(announcement => (
-      <Modal key={announcement.id} visible={true} animationType="slide" transparent={true}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.8)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
-          <View style={{ backgroundColor: 'white', width: '100%', borderRadius: 24, padding: 24, maxHeight: '80%' }}>
+      <Modal key={announcement.id} visible={true} animationType="fade" transparent={true}>
+        <View style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.75)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+          <View style={{ backgroundColor: 'white', width: '100%', borderRadius: 28, ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}), padding: 24, maxHeight: '80%', shadowColor: '#0f172a', shadowOffset: { width: 0, height: 16 }, shadowOpacity: 0.15, shadowRadius: 32 }}>
             {!!announcement.imageUrl && (
-              <Image source={{ uri: announcement.imageUrl.startsWith('/') ? api.defaults.baseURL?.replace('/api', '') + announcement.imageUrl : announcement.imageUrl }} style={{ width: '100%', height: 200, borderRadius: 16, marginBottom: 16 }} resizeMode="cover" />
+              <Image source={{ uri: announcement.imageUrl.startsWith('/') ? api.defaults.baseURL?.replace('/api', '') + announcement.imageUrl : announcement.imageUrl }} style={{ width: '100%', height: 200, borderRadius: 18, marginBottom: 16 }} resizeMode="cover" />
             )}
             <ScrollView>
-              <Text style={{ fontSize: 24, fontWeight: '800', marginBottom: 12, color: '#0f172a' }}>{announcement.title}</Text>
+              <Text style={{ fontSize: 24, fontWeight: '800', marginBottom: 12, color: '#0f172a', letterSpacing: -0.5 }}>{announcement.title}</Text>
               <Text style={{ fontSize: 16, color: '#475569', lineHeight: 24, marginBottom: 24 }}>{announcement.description}</Text>
             </ScrollView>
             {!!announcement.actionUrl && !!announcement.actionButtonText && (
-              <TouchableOpacity onPress={() => Linking.openURL(announcement.actionUrl)} style={{ backgroundColor: '#4f46e5', padding: 16, borderRadius: 12, alignItems: 'center', marginBottom: 12 }}>
+              <ApplePressable onPress={() => Linking.openURL(announcement.actionUrl)} style={{ backgroundColor: '#4f46e5', padding: 16, borderRadius: 16, alignItems: 'center', marginBottom: 12 }}>
                 <Text style={{ color: 'white', fontWeight: 'bold', fontSize: 16 }}>{announcement.actionButtonText}</Text>
-              </TouchableOpacity>
+              </ApplePressable>
             )}
-            <TouchableOpacity onPress={() => handleDismiss(announcement.id)} style={{ padding: 16, alignItems: 'center', backgroundColor: '#f1f5f9', borderRadius: 12 }}>
+            <ApplePressable onPress={() => handleDismiss(announcement.id)} style={{ padding: 16, alignItems: 'center', backgroundColor: '#f1f5f9', borderRadius: 16 }}>
               <Text style={{ color: '#64748b', fontWeight: 'bold', fontSize: 16 }}>I Understand</Text>
-            </TouchableOpacity>
+            </ApplePressable>
           </View>
         </View>
       </Modal>
@@ -229,7 +230,7 @@ export default function AppLayout() {
 
     {/* Incoming Call & Active Call Modal */}
     {(!!incomingCall || callAccepted) && (
-      <Modal visible={true} transparent={true} animationType="slide">
+      <Modal visible={true} transparent={true} animationType="fade">
         <View style={styles.callModalOverlay}>
           <View style={styles.callModalCard}>
             {!callAccepted ? (
@@ -242,22 +243,22 @@ export default function AppLayout() {
                   Someone scanned your QR code{incomingCall?.tagName ? ` for "${incomingCall.tagName}"` : ''} and is calling you.
                 </Text>
                 <View style={styles.callActionsRow}>
-                  <TouchableOpacity
+                  <ApplePressable
                     style={[styles.callBtn, styles.declineBtn]}
                     onPress={rejectCall}
-                    activeOpacity={0.8}
+                    activeScale={0.93}
                   >
                     <Ionicons name="call" size={26} color="white" style={{ transform: [{ rotate: '135deg' }] }} />
                     <Text style={styles.callBtnText}>Decline</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
+                  </ApplePressable>
+                  <ApplePressable
                     style={[styles.callBtn, styles.acceptBtn]}
                     onPress={acceptCall}
-                    activeOpacity={0.8}
+                    activeScale={0.93}
                   >
                     <Ionicons name="call" size={26} color="white" />
                     <Text style={styles.callBtnText}>Accept</Text>
-                  </TouchableOpacity>
+                  </ApplePressable>
                 </View>
               </>
             ) : (
@@ -268,14 +269,14 @@ export default function AppLayout() {
                 <Text style={styles.callTitle}>Call Connected</Text>
                 <Text style={styles.callSubtitle}>Secure voice channel established</Text>
                 <Text style={styles.callTimerText}>{formatDuration(callDuration)}</Text>
-                <TouchableOpacity
+                <ApplePressable
                   style={[styles.callBtn, styles.declineBtn, { width: '100%', marginTop: 20 }]}
                   onPress={endCall}
-                  activeOpacity={0.8}
+                  activeScale={0.95}
                 >
                   <Ionicons name="call" size={26} color="white" style={{ transform: [{ rotate: '135deg' }] }} />
                   <Text style={styles.callBtnText}>End Call</Text>
-                </TouchableOpacity>
+                </ApplePressable>
               </>
             )}
           </View>
@@ -288,8 +289,9 @@ export default function AppLayout() {
 
 const styles = StyleSheet.create({
   tabBar: {
-    backgroundColor: 'rgba(255, 255, 255, 0.95)',
-    borderTopWidth: 0,
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    borderTopWidth: 0.5,
+    borderTopColor: 'rgba(15, 23, 42, 0.06)',
     height: 90,
     paddingBottom: 28,
     paddingTop: 12,
@@ -297,13 +299,13 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -10 },
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: -8 },
     shadowOpacity: 0.03,
     shadowRadius: 20,
     elevation: 20,
   },
-  tabLabel: { fontSize: 11, fontWeight: '500', marginTop: 4 },
+  tabLabel: { fontSize: 11, fontWeight: '600', marginTop: 4 },
   badge: {
     position: 'absolute', top: -6, right: -10,
     backgroundColor: '#007AFF', borderRadius: 10,
@@ -326,6 +328,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 2,
+    shadowColor: '#6366f1',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.35,
+    shadowRadius: 16,
   },
   glowEffect: {
     position: 'absolute',
@@ -333,32 +339,33 @@ const styles = StyleSheet.create({
     height: 60,
     borderRadius: 30,
     backgroundColor: '#8E2DE2',
-    opacity: 0.4,
-    transform: [{ scale: 1.4 }],
+    opacity: 0.3,
+    transform: [{ scale: 1.3 }],
     zIndex: 1,
     shadowColor: '#8E2DE2',
     shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 20,
+    shadowOpacity: 0.6,
+    shadowRadius: 18,
   },
   callModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    backgroundColor: 'rgba(15, 23, 42, 0.8)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
   },
   callModalCard: {
     backgroundColor: '#ffffff',
-    borderRadius: 28,
+    borderRadius: 32,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
     padding: 28,
     alignItems: 'center',
     width: '100%',
     maxWidth: 360,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 12 },
-    shadowOpacity: 0.2,
-    shadowRadius: 24,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 16 },
+    shadowOpacity: 0.14,
+    shadowRadius: 36,
     elevation: 24,
   },
   callIconContainer: {
@@ -399,7 +406,8 @@ const styles = StyleSheet.create({
   callBtn: {
     flex: 1,
     paddingVertical: 14,
-    borderRadius: 16,
+    borderRadius: 18,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
@@ -407,9 +415,17 @@ const styles = StyleSheet.create({
   },
   acceptBtn: {
     backgroundColor: '#10b981',
+    shadowColor: '#10b981',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 14,
   },
   declineBtn: {
     backgroundColor: '#ef4444',
+    shadowColor: '#ef4444',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 14,
   },
   callBtnText: {
     color: '#ffffff',

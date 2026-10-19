@@ -1,11 +1,12 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Alert, Linking } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Alert, Linking, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { WEB_APP_URL } from '../../constants/config';
 import { useRouter } from 'expo-router';
 import api from '../../services/api';
+import { ApplePressable } from '../../components/AppleMotion';
 
 export default function ProfileScreen() {
   const { user, logout } = useAuth();
@@ -69,7 +70,7 @@ export default function ProfileScreen() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>BILLING & PLAN</Text>
           
-          <TouchableOpacity style={styles.menuItem} onPress={() => router.push('/(app)/subscriptions')}>
+          <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/subscriptions')} activeScale={0.98}>
             <View style={styles.menuIconBox}>
               <Ionicons name="card-outline" size={20} color="#0f172a" />
             </View>
@@ -78,56 +79,54 @@ export default function ProfileScreen() {
               <Text style={styles.planStatusText}>{user?.isPremium ? 'Pro' : 'Basic'}</Text>
             </View>
             <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
-          </TouchableOpacity>
+          </ApplePressable>
         </View>
-
-
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>SETTINGS & SUPPORT</Text>
           
-          <TouchableOpacity style={styles.menuItem} onPress={() => router.push('/(app)/privacy')}>
+          <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/privacy')} activeScale={0.98}>
             <View style={styles.menuIconBox}>
               <Ionicons name="shield-outline" size={20} color="#0f172a" />
             </View>
             <Text style={styles.menuText}>Privacy Center</Text>
             <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
-          </TouchableOpacity>
+          </ApplePressable>
 
-          <TouchableOpacity style={styles.menuItem} onPress={() => router.push('/(app)/about')}>
+          <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/about')} activeScale={0.98}>
             <View style={styles.menuIconBox}>
               <Ionicons name="information-circle-outline" size={20} color="#0f172a" />
             </View>
             <Text style={styles.menuText}>About Us</Text>
             <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
-          </TouchableOpacity>
+          </ApplePressable>
           
-          <TouchableOpacity style={styles.menuItem} onPress={() => router.push('/(app)/support')}>
+          <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/support')} activeScale={0.98}>
             <View style={styles.menuIconBox}>
               <Ionicons name="help-circle-outline" size={20} color="#0f172a" />
             </View>
             <Text style={styles.menuText}>Support Center</Text>
             <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
-          </TouchableOpacity>
+          </ApplePressable>
           
-          <TouchableOpacity style={styles.menuItem} onPress={() => router.push('/(app)/contact')}>
+          <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/contact')} activeScale={0.98}>
             <View style={styles.menuIconBox}>
               <Ionicons name="mail-outline" size={20} color="#0f172a" />
             </View>
             <Text style={styles.menuText}>Contact Us</Text>
             <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
-          </TouchableOpacity>
+          </ApplePressable>
         </View>
 
-        <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
+        <ApplePressable style={styles.logoutBtn} onPress={handleLogout} activeScale={0.97}>
           <Ionicons name="log-out-outline" size={20} color="#ef4444" />
           <Text style={styles.logoutText}>Log Out</Text>
-        </TouchableOpacity>
+        </ApplePressable>
 
-        <TouchableOpacity style={styles.deleteBtn} onPress={handleDeleteAccount}>
+        <ApplePressable style={styles.deleteBtn} onPress={handleDeleteAccount} activeScale={0.97}>
           <Ionicons name="trash-outline" size={18} color="#94a3b8" />
           <Text style={styles.deleteText}>Delete Account</Text>
-        </TouchableOpacity>
+        </ApplePressable>
         <View style={{ height: 120 }} />
       </ScrollView>
     </SafeAreaView>
@@ -139,7 +138,21 @@ const styles = StyleSheet.create({
   header: { paddingHorizontal: 24, paddingVertical: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
   headerTitle: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
   scrollContent: { padding: 24 },
-  profileCard: { alignItems: 'center', backgroundColor: '#fff', padding: 24, borderRadius: 20, borderWidth: 1, borderColor: '#e2e8f0', marginBottom: 24, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
+  profileCard: { 
+    alignItems: 'center', 
+    backgroundColor: '#fff', 
+    padding: 24, 
+    borderRadius: 24, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    borderWidth: 1, 
+    borderColor: '#e2e8f0', 
+    marginBottom: 24, 
+    shadowColor: '#0f172a', 
+    shadowOffset: { width: 0, height: 8 }, 
+    shadowOpacity: 0.04, 
+    shadowRadius: 16, 
+    elevation: 2 
+  },
   avatar: { width: 80, height: 80, borderRadius: 40, backgroundColor: '#e0e7ff', justifyContent: 'center', alignItems: 'center', marginBottom: 16 },
   avatarText: { fontSize: 32, fontWeight: '700', color: '#4f46e5' },
   name: { fontSize: 22, fontWeight: '700', color: '#0f172a', marginBottom: 4 },
@@ -148,12 +161,59 @@ const styles = StyleSheet.create({
   premiumText: { color: '#d97706', fontSize: 12, fontWeight: '700' },
   section: { marginBottom: 24 },
   sectionTitle: { fontSize: 12, fontWeight: '700', color: '#94a3b8', letterSpacing: 1, marginBottom: 12, marginLeft: 8 },
-  menuItem: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', padding: 16, borderRadius: 16, marginBottom: 8, borderWidth: 1, borderColor: '#e2e8f0' },
-  menuIconBox: { width: 40, height: 40, borderRadius: 10, backgroundColor: '#f1f5f9', justifyContent: 'center', alignItems: 'center', marginRight: 16 },
+  menuItem: { 
+    flexDirection: 'row', 
+    alignItems: 'center', 
+    backgroundColor: '#fff', 
+    padding: 16, 
+    borderRadius: 18, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    marginBottom: 8, 
+    borderWidth: 1, 
+    borderColor: '#e2e8f0',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.02,
+    shadowRadius: 8,
+    elevation: 1
+  },
+  menuIconBox: { 
+    width: 40, 
+    height: 40, 
+    borderRadius: 12, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    backgroundColor: '#f1f5f9', 
+    justifyContent: 'center', 
+    alignItems: 'center', 
+    marginRight: 16 
+  },
   menuText: { flex: 1, fontSize: 16, fontWeight: '600', color: '#0f172a' },
-  planStatusBox: { backgroundColor: '#f1f5f9', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8, marginRight: 12 },
+  planStatusBox: { 
+    backgroundColor: '#f1f5f9', 
+    paddingHorizontal: 10, 
+    paddingVertical: 4, 
+    borderRadius: 8, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    marginRight: 12 
+  },
   planStatusText: { fontSize: 12, fontWeight: '700', color: '#64748b' },
-  logoutBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', padding: 16, borderRadius: 16, marginTop: 16, borderWidth: 1, borderColor: '#fecaca', shadowColor: '#ef4444', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 1 },
+  logoutBtn: { 
+    flexDirection: 'row', 
+    alignItems: 'center', 
+    justifyContent: 'center', 
+    backgroundColor: '#fff', 
+    padding: 16, 
+    borderRadius: 18, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    marginTop: 16, 
+    borderWidth: 1, 
+    borderColor: '#fecaca', 
+    shadowColor: '#ef4444', 
+    shadowOffset: { width: 0, height: 4 }, 
+    shadowOpacity: 0.04, 
+    shadowRadius: 8, 
+    elevation: 1 
+  },
   logoutText: { color: '#ef4444', fontSize: 16, fontWeight: '600', marginLeft: 8 },
   deleteBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 14, marginTop: 8 },
   deleteText: { color: '#94a3b8', fontSize: 14, fontWeight: '500', marginLeft: 6 },

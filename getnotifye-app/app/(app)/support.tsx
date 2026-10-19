@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Alert, ActivityIndicator, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import api from '../../services/api';
+import { ApplePressable } from '../../components/AppleMotion';
 
 export default function SupportScreen() {
   const [tickets, setTickets] = useState<any[]>([]);
@@ -36,9 +37,9 @@ export default function SupportScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <ApplePressable onPress={() => router.back()} style={styles.backBtn} activeScale={0.92}>
           <Ionicons name="arrow-back" size={24} color="#0f172a" />
-        </TouchableOpacity>
+        </ApplePressable>
         <Text style={styles.headerTitle}>Support Center</Text>
       </View>
       
@@ -52,9 +53,9 @@ export default function SupportScreen() {
           </View>
           <Text style={styles.cardTitle}>Knowledge Base</Text>
           <Text style={styles.cardDesc}>Browse quick guides and learn how to use GetNotifye.</Text>
-          <TouchableOpacity style={styles.btnOutline} onPress={handleViewArticles}>
+          <ApplePressable style={styles.btnOutline} onPress={handleViewArticles} activeScale={0.97}>
             <Text style={styles.btnOutlineText}>View Help Topics</Text>
-          </TouchableOpacity>
+          </ApplePressable>
         </View>
 
         <View style={styles.card}>
@@ -63,9 +64,9 @@ export default function SupportScreen() {
           </View>
           <Text style={styles.cardTitle}>Contact Customer Care</Text>
           <Text style={styles.cardDesc}>Submit a ticket directly to our support team.</Text>
-          <TouchableOpacity style={styles.btnPrimary} onPress={() => router.push('/(app)/contact')}>
+          <ApplePressable style={styles.btnPrimary} onPress={() => router.push('/(app)/contact')} activeScale={0.97}>
             <Text style={styles.btnPrimaryText}>Create Ticket</Text>
-          </TouchableOpacity>
+          </ApplePressable>
         </View>
 
         <View style={styles.card}>
@@ -74,9 +75,9 @@ export default function SupportScreen() {
           </View>
           <Text style={styles.cardTitle}>Report Abuse</Text>
           <Text style={styles.cardDesc}>Report suspicious activity, scam, or abusive messages.</Text>
-          <TouchableOpacity style={styles.btnDanger} onPress={() => router.push('/(app)/contact')}>
+          <ApplePressable style={styles.btnDanger} onPress={() => router.push('/(app)/contact')} activeScale={0.97}>
             <Text style={styles.btnDangerText}>Report Issue</Text>
-          </TouchableOpacity>
+          </ApplePressable>
         </View>
 
         <View style={styles.recentBox}>
@@ -114,21 +115,80 @@ const styles = StyleSheet.create({
   
   subtitle: { fontSize: 16, color: '#64748b', marginBottom: 24 },
 
-  card: { backgroundColor: '#fff', padding: 24, borderRadius: 16, marginBottom: 16, alignItems: 'center', shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 10, elevation: 2 },
-  iconBox: { width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', marginBottom: 16 },
-  cardTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a', marginBottom: 8 },
+  card: { 
+    backgroundColor: '#fff', 
+    padding: 24, 
+    borderRadius: 20, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    marginBottom: 16, 
+    alignItems: 'center', 
+    shadowColor: '#0f172a', 
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.04, 
+    shadowRadius: 14, 
+    elevation: 2,
+    borderWidth: 1,
+    borderColor: '#e2e8f0'
+  },
+  iconBox: { 
+    width: 48, 
+    height: 48, 
+    borderRadius: 24, 
+    alignItems: 'center', 
+    justifyContent: 'center', 
+    marginBottom: 16 
+  },
+  cardTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a', marginBottom: 8, letterSpacing: -0.3 },
   cardDesc: { fontSize: 14, color: '#64748b', textAlign: 'center', marginBottom: 16, lineHeight: 20 },
   
-  btnOutline: { width: '100%', paddingVertical: 12, backgroundColor: '#f8fafc', borderRadius: 8, borderWidth: 1, borderColor: '#e2e8f0', alignItems: 'center' },
+  btnOutline: { 
+    width: '100%', 
+    paddingVertical: 14, 
+    backgroundColor: '#f8fafc', 
+    borderRadius: 14, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    borderWidth: 1, 
+    borderColor: '#e2e8f0', 
+    alignItems: 'center' 
+  },
   btnOutlineText: { color: '#0f172a', fontWeight: '700', fontSize: 14 },
 
-  btnPrimary: { width: '100%', paddingVertical: 12, backgroundColor: '#10b981', borderRadius: 8, alignItems: 'center' },
+  btnPrimary: { 
+    width: '100%', 
+    paddingVertical: 14, 
+    backgroundColor: '#10b981', 
+    borderRadius: 14, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    alignItems: 'center' 
+  },
   btnPrimaryText: { color: '#fff', fontWeight: '700', fontSize: 14 },
 
-  btnDanger: { width: '100%', paddingVertical: 12, backgroundColor: '#fef2f2', borderRadius: 8, borderWidth: 1, borderColor: '#fecaca', alignItems: 'center' },
+  btnDanger: { 
+    width: '100%', 
+    paddingVertical: 14, 
+    backgroundColor: '#fef2f2', 
+    borderRadius: 14, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    borderWidth: 1, 
+    borderColor: '#fecaca', 
+    alignItems: 'center' 
+  },
   btnDangerText: { color: '#ef4444', fontWeight: '700', fontSize: 14 },
 
-  recentBox: { backgroundColor: '#fff', padding: 24, borderRadius: 16, marginTop: 16 },
+  recentBox: { 
+    backgroundColor: '#fff', 
+    padding: 24, 
+    borderRadius: 20, 
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    marginTop: 16,
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.03,
+    shadowRadius: 10,
+    elevation: 1
+  },
   recentTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a', marginBottom: 16 },
   emptyText: { color: '#94a3b8', textAlign: 'center', padding: 24 },
   ticketItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },

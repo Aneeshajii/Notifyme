@@ -1,7 +1,7 @@
-import React, { useState, useCallback, useRef } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
-  View, Text, StyleSheet, TouchableOpacity, ScrollView,
-  Alert, RefreshControl, Modal, TextInput, ActivityIndicator, Share, Animated
+  View, Text, StyleSheet, ScrollView,
+  Alert, RefreshControl, Modal, TextInput, ActivityIndicator, Share, Platform
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -9,29 +9,9 @@ import QRCode from 'react-native-qrcode-svg';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import { WEB_APP_URL } from '../../constants/config';
+import { ApplePressable } from '../../components/AppleMotion';
 
 const SCANNER_BASE = 'https://notifyme-pztc.vercel.app/scan';
-
-// Animated Button Component for "Liquid" Press Effect
-const AnimatedTouchable = ({ onPress, style, children }: any) => {
-  const scaleAnim = useRef(new Animated.Value(1)).current;
-
-  const handlePressIn = () => {
-    Animated.spring(scaleAnim, { toValue: 0.97, useNativeDriver: true, speed: 30, bounciness: 10 }).start();
-  };
-
-  const handlePressOut = () => {
-    Animated.spring(scaleAnim, { toValue: 1, useNativeDriver: true, speed: 30, bounciness: 10 }).start();
-  };
-
-  return (
-    <Animated.View style={[style, { transform: [{ scale: scaleAnim }] }]}>
-      <TouchableOpacity activeOpacity={1} onPressIn={handlePressIn} onPressOut={handlePressOut} onPress={onPress}>
-        {children}
-      </TouchableOpacity>
-    </Animated.View>
-  );
-};
 
 export default function TagsScreen() {
   const { user, tags, fetchTagsAndMessages } = useAuth();
@@ -101,9 +81,9 @@ export default function TagsScreen() {
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
         <Text style={styles.title}>My QR Tags</Text>
-        <TouchableOpacity style={styles.addBtn} onPress={() => setShowCreate(true)}>
+        <ApplePressable style={styles.addBtn} activeScale={0.9} onPress={() => setShowCreate(true)}>
           <Ionicons name="add" size={24} color="#007AFF" />
-        </TouchableOpacity>
+        </ApplePressable>
       </View>
 
       <ScrollView
@@ -113,56 +93,48 @@ export default function TagsScreen() {
       >
         {tags.length === 0 ? (
           <View style={styles.emptyBox}>
-            <Text style={styles.emptyEmoji}>Ã°Å¸ÂÂ·Ã¯Â¸Â</Text>
+            <Text style={styles.emptyEmoji}>🏷️</Text>
             <Text style={styles.emptyTitle}>No QR Tags Yet</Text>
             <Text style={styles.emptySubtitle}>Create your first QR tag and place it on anything you want to protect.</Text>
-            <TouchableOpacity style={styles.createBtn} onPress={() => setShowCreate(true)}>
+            <ApplePressable style={styles.createBtn} onPress={() => setShowCreate(true)}>
               <Text style={styles.createBtnText}>+ Create QR Tag</Text>
-            </TouchableOpacity>
+            </ApplePressable>
           </View>
         ) : (
           tags.map((tag: any) => (
-            <AnimatedTouchable key={tag.id} onPress={() => setSelectedTag(tag)}>
-              <View style={styles.tagCard}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                  <View style={styles.tagLeft}>
-                    <View style={styles.qrPreview}>
-                      <QRCode value={`${SCANNER_BASE}/${tag.id}`} size={56} />
-                    </View>
-                    <View style={styles.tagInfo}>
-                      <Text style={styles.tagName}>{tag.name}</Text>
-                      <View style={[styles.statusBadge, { backgroundColor: tag.isActive ? '#dcfce7' : '#f2f2f7' }]}>
-                        <View style={[styles.statusDot, { backgroundColor: tag.isActive ? '#34C759' : '#8e8e93' }]} />
-                        <Text style={[styles.statusText, { color: tag.isActive ? '#34C759' : '#8e8e93' }]}>
-                          {tag.status === 'deleted' ? 'Deleted' : (tag.isActive ? 'Active' : 'Paused')}
-                        </Text>
-                      </View>
+            <ApplePressable key={tag.id} activeScale={0.97} onPress={() => setSelectedTag(tag)} style={styles.tagCard}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View style={styles.tagLeft}>
+                  <View style={styles.qrPreview}>
+                    <QRCode value={`${SCANNER_BASE}/${tag.id}`} size={56} />
+                  </View>
+                  <View style={styles.tagInfo}>
+                    <Text style={styles.tagName}>{tag.name}</Text>
+                    <View style={[styles.statusBadge, { backgroundColor: tag.isActive ? '#dcfce7' : '#f2f2f7' }]}>
+                      <View style={[styles.statusDot, { backgroundColor: tag.isActive ? '#34C759' : '#8e8e93' }]} />
+                      <Text style={[styles.statusText, { color: tag.isActive ? '#15803d' : '#64748b' }]}>
+                        {tag.status === 'deleted' ? 'Deleted' : (tag.isActive ? 'Active' : 'Paused')}
+                      </Text>
                     </View>
                   </View>
-
-
                 </View>
-
-                {!tag.isActive && !!tag.adminReason && (
-                  <View style={{ backgroundColor: '#fef2f2', padding: 12, borderRadius: 12, marginTop: 12, borderColor: '#fecaca', borderWidth: 1 }}>
-                    <Text style={{ color: '#991b1b', fontWeight: 'bold', fontSize: 14, marginBottom: 4 }}>Notice from Admin:</Text>
-                    <Text style={{ color: '#7f1d1d', fontSize: 14, lineHeight: 20 }}>{tag.adminReason}</Text>
-                  </View>
-                )}
               </View>
-            </AnimatedTouchable>
+
+              {!tag.isActive && !!tag.adminReason && (
+                <View style={{ backgroundColor: '#fef2f2', padding: 12, borderRadius: 12, marginTop: 12, borderColor: '#fecaca', borderWidth: 1 }}>
+                  <Text style={{ color: '#991b1b', fontWeight: 'bold', fontSize: 14, marginBottom: 4 }}>Notice from Admin:</Text>
+                  <Text style={{ color: '#7f1d1d', fontSize: 14, lineHeight: 20 }}>{tag.adminReason}</Text>
+                </View>
+              )}
+            </ApplePressable>
           ))
         )}
       </ScrollView>
 
-
-
       <Modal visible={!!selectedTag} transparent animationType="fade" onRequestClose={() => setSelectedTag(null)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
-
-
-            <View style={{ width: 48, height: 6, backgroundColor: '#e2e8f0', borderRadius: 3, marginBottom: 24 }} />
+            <View style={{ width: 44, height: 5, backgroundColor: '#cbd5e1', borderRadius: 3, marginBottom: 20 }} />
             
             <Text style={styles.modalTitle}>{selectedTag?.name}</Text>
             
@@ -180,12 +152,10 @@ export default function TagsScreen() {
             )}
 
             <Text style={styles.qrHint}>Show or print this QR code. When scanned, people can message or call you safely.</Text>
-            
-
 
             <View style={{ flexDirection: 'row', gap: 12, width: '100%', marginBottom: 16 }}>
               {selectedTag?.status !== 'deleted' && (
-                <TouchableOpacity 
+                <ApplePressable 
                   style={[styles.actionModalBtn, { flex: 1, backgroundColor: '#f1f5f9' }]} 
                   onPress={async () => {
                     await handleToggle(selectedTag);
@@ -196,10 +166,10 @@ export default function TagsScreen() {
                   <Text style={{ color: '#0f172a', fontWeight: '700', marginLeft: 8, fontSize: 16 }}>
                     {selectedTag?.isActive ? 'Pause' : 'Resume'}
                   </Text>
-                </TouchableOpacity>
+                </ApplePressable>
               )}
               
-              <TouchableOpacity 
+              <ApplePressable 
                 style={[styles.actionModalBtn, { flex: 1, backgroundColor: '#fef2f2' }]} 
                 onPress={() => {
                   handleDelete(selectedTag);
@@ -208,17 +178,15 @@ export default function TagsScreen() {
               >
                 <Ionicons name="trash-outline" size={22} color="#ef4444" />
                 <Text style={{ color: '#ef4444', fontWeight: '700', marginLeft: 8, fontSize: 16 }}>Delete</Text>
-              </TouchableOpacity>
+              </ApplePressable>
             </View>
 
-            <TouchableOpacity style={styles.closeBtn} onPress={() => setSelectedTag(null)}>
+            <ApplePressable style={styles.closeBtn} activeScale={0.97} onPress={() => setSelectedTag(null)}>
               <Text style={styles.closeBtnText}>Close</Text>
-            </TouchableOpacity>
+            </ApplePressable>
           </View>
         </View>
       </Modal>
-
-
 
       <Modal visible={showCreate} transparent animationType="fade" onRequestClose={() => setShowCreate(false)}>
         <View style={styles.modalOverlay}>
@@ -232,12 +200,12 @@ export default function TagsScreen() {
               onChangeText={setNewTagName}
               autoFocus
             />
-            <TouchableOpacity style={styles.shareFullBtn} onPress={handleCreate} disabled={creating}>
+            <ApplePressable style={styles.shareFullBtn} onPress={handleCreate} disabled={creating}>
               {creating ? <ActivityIndicator color="white" /> : <Text style={styles.shareFullBtnText}>Create Tag</Text>}
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.closeBtn} onPress={() => setShowCreate(false)}>
+            </ApplePressable>
+            <ApplePressable style={styles.closeBtn} activeScale={0.97} onPress={() => setShowCreate(false)}>
               <Text style={styles.closeBtnText}>Cancel</Text>
-            </TouchableOpacity>
+            </ApplePressable>
           </View>
         </View>
       </Modal>
@@ -248,35 +216,148 @@ export default function TagsScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f2f2f7' },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 16 },
-  title: { fontSize: 32, fontWeight: '800', color: '#000', letterSpacing: -1 },
-  addBtn: { backgroundColor: '#e5e5ea', width: 40, height: 40, borderRadius: 20, justifyContent: 'center', alignItems: 'center' },
+  title: { fontSize: 32, fontWeight: '800', color: '#0f172a', letterSpacing: -1 },
+  addBtn: {
+    backgroundColor: '#e5e5ea',
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    justifyContent: 'center',
+    alignItems: 'center',
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+  },
   
   emptyBox: { alignItems: 'center', paddingTop: 60, paddingBottom: 40 },
   emptyEmoji: { fontSize: 56, marginBottom: 16 },
-  emptyTitle: { fontSize: 20, fontWeight: '700', color: '#000', marginBottom: 8 },
-  emptySubtitle: { fontSize: 15, color: '#8e8e93', textAlign: 'center', lineHeight: 20, marginBottom: 24, paddingHorizontal: 20 },
-  createBtn: { backgroundColor: '#007AFF', borderRadius: 18, paddingHorizontal: 28, paddingVertical: 14 },
-  createBtnText: { color: 'white', fontWeight: '600', fontSize: 16 },
+  emptyTitle: { fontSize: 20, fontWeight: '700', color: '#0f172a', marginBottom: 8 },
+  emptySubtitle: { fontSize: 15, color: '#64748b', textAlign: 'center', lineHeight: 20, marginBottom: 24, paddingHorizontal: 20 },
+  createBtn: {
+    backgroundColor: '#007AFF',
+    borderRadius: 18,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    paddingHorizontal: 28,
+    paddingVertical: 14,
+    shadowColor: '#007AFF',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 14,
+  },
+  createBtnText: { color: 'white', fontWeight: '700', fontSize: 16 },
   
-  tagCard: { backgroundColor: '#ffffff', borderRadius: 24, padding: 16, marginBottom: 16, justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.04, shadowRadius: 12, elevation: 3 },
+  tagCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 24,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    padding: 18,
+    marginBottom: 16,
+    justifyContent: 'center',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.04,
+    shadowRadius: 18,
+    elevation: 3,
+    borderWidth: 1,
+    borderColor: 'rgba(15, 23, 42, 0.04)',
+  },
   tagLeft: { flexDirection: 'row', alignItems: 'center', flex: 1 },
-  qrPreview: { marginRight: 14, padding: 4, backgroundColor: '#ffffff', borderRadius: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 4, elevation: 1 },
+  qrPreview: {
+    marginRight: 14,
+    padding: 6,
+    backgroundColor: '#ffffff',
+    borderRadius: 16,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 6,
+    elevation: 2,
+    borderWidth: 1,
+    borderColor: 'rgba(15, 23, 42, 0.04)',
+  },
   tagInfo: { flex: 1 },
-  tagName: { fontSize: 18, fontWeight: '600', color: '#000', letterSpacing: -0.5 },
-  statusBadge: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, alignSelf: 'flex-start', marginTop: 8 },
+  tagName: { fontSize: 18, fontWeight: '700', color: '#0f172a', letterSpacing: -0.4 },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 20,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    alignSelf: 'flex-start',
+    marginTop: 8,
+  },
   statusDot: { width: 6, height: 6, borderRadius: 3 },
   statusText: { fontSize: 12, fontWeight: '600' },
   
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
-  modalCard: { backgroundColor: '#ffffff', borderTopLeftRadius: 32, borderTopRightRadius: 32, padding: 32, alignItems: 'center' },
-  modalTitle: { fontSize: 24, fontWeight: '700', color: '#000', marginBottom: 4, letterSpacing: -0.5 },
-  qrContainer: { padding: 16, backgroundColor: '#ffffff', borderRadius: 24, shadowColor: '#000', shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.06, shadowRadius: 16, elevation: 4, marginBottom: 24 },
-  qrHint: { fontSize: 15, color: '#8e8e93', textAlign: 'center', marginBottom: 24, lineHeight: 22 },
-  shareFullBtn: { backgroundColor: '#007AFF', borderRadius: 18, paddingVertical: 16, paddingHorizontal: 32, flexDirection: 'row', gap: 8, alignItems: 'center', width: '100%', justifyContent: 'center', marginBottom: 12 },
-  shareFullBtnText: { color: 'white', fontWeight: '600', fontSize: 16 },
-  actionModalBtn: { borderRadius: 16, paddingVertical: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.5)', justifyContent: 'flex-end' },
+  modalCard: {
+    backgroundColor: '#ffffff',
+    borderTopLeftRadius: 36,
+    borderTopRightRadius: 36,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    padding: 28,
+    alignItems: 'center',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: -10 },
+    shadowOpacity: 0.08,
+    shadowRadius: 24,
+  },
+  modalTitle: { fontSize: 24, fontWeight: '800', color: '#0f172a', marginBottom: 6, letterSpacing: -0.5 },
+  qrContainer: {
+    padding: 20,
+    backgroundColor: '#ffffff',
+    borderRadius: 28,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.06,
+    shadowRadius: 20,
+    elevation: 4,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(15, 23, 42, 0.05)',
+  },
+  qrHint: { fontSize: 15, color: '#64748b', textAlign: 'center', marginBottom: 20, lineHeight: 22 },
+  shareFullBtn: {
+    backgroundColor: '#007AFF',
+    borderRadius: 18,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    paddingVertical: 16,
+    paddingHorizontal: 32,
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+    width: '100%',
+    justifyContent: 'center',
+    marginBottom: 12,
+    shadowColor: '#007AFF',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.25,
+    shadowRadius: 14,
+  },
+  shareFullBtnText: { color: 'white', fontWeight: '700', fontSize: 16 },
+  actionModalBtn: {
+    borderRadius: 16,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    paddingVertical: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   closeBtn: { paddingVertical: 14, width: '100%', alignItems: 'center' },
-  closeBtnText: { color: '#007AFF', fontSize: 16, fontWeight: '500' },
-  modalInput: { width: '100%', borderWidth: 1, borderColor: '#e5e5ea', borderRadius: 16, padding: 16, fontSize: 16, color: '#000', backgroundColor: '#f2f2f7', marginBottom: 24 },
+  closeBtnText: { color: '#007AFF', fontSize: 16, fontWeight: '600' },
+  modalInput: {
+    width: '100%',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 16,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    padding: 16,
+    fontSize: 16,
+    color: '#0f172a',
+    backgroundColor: '#f8fafc',
+    marginBottom: 20,
+  },
 });
 
