@@ -177,5 +177,77 @@ const sendPasswordResetEmail = async (email, otp) => {
     }
 };
 
-module.exports = { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail };
+const sendAccountDeletionEmail = async (email, otp) => {
+    const htmlContent = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #fee2e2; border-radius: 10px;">
+            <h2 style="color: #dc2626;">GetNotifye Account Deletion Confirmation</h2>
+            <p style="color: #334155; font-size: 16px;">We received a request to permanently delete your GetNotifye account. If you confirm, all your QR tags, messages, scan history, and account data will be permanently wiped.</p>
+            <p style="color: #334155; font-size: 16px; font-weight: bold;">To proceed with deletion, enter this 6-digit confirmation code in the app:</p>
+            <div style="text-align: center; margin: 30px 0;">
+                <div style="background-color: #fef2f2; color: #dc2626; border: 1px solid #fecaca; padding: 20px; border-radius: 8px; font-weight: bold; font-size: 32px; letter-spacing: 6px;">${otp}</div>
+            </div>
+            <p style="color: #dc2626; font-size: 14px; font-weight: bold;">⚠️ Warning: This action is permanent and cannot be undone.</p>
+            <p style="color: #64748b; font-size: 14px;">This code will expire in 15 minutes. If you did not request account deletion, please ignore this email and secure your account immediately.</p>
+            <hr style="border: none; border-top: 1px solid #eee; margin: 30px 0;" />
+            <p style="color: #94a3b8; font-size: 12px; text-align: center;">GetNotifye Security Team</p>
+        </div>
+    `;
+
+    try {
+        if (!process.env.SMTP_PASS) {
+            console.log('[DEV MODE] Account Deletion OTP code:', otp, 'for', email);
+            return { success: true };
+        }
+        
+        const response = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${process.env.SMTP_PASS}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                from: process.env.SMTP_FROM || 'GetNotify <onboarding@resend.dev>',
+                to: email,
+                subject: 'GetNotifye Account Deletion Confirmation Code',
+                html: htmlContent
+            })
+        });
+        
+        if (!response.ok) {
+            const errBody = await response.text();
+            console.error('Failed to send account deletion email via Resend API:', response.status, errBody);
+
+            if (errBody.includes('can only send testing emails to your own email address')) {
+                try {
+                    await fetch('https://api.resend.com/emails', {
+                        method: 'POST',
+                        headers: {
+                            'Authorization': `Bearer ${process.env.SMTP_PASS}`,
+                            'Content-Type': 'application/json'
+                        },
+                        body: JSON.stringify({
+                            from: process.env.SMTP_FROM || 'GetNotify <onboarding@resend.dev>',
+                            to: 'aneesha6868@gmail.com',
+                            subject: `[For ${email}] Your GetNotifye Account Deletion Code (${otp})`,
+                            html: `<p style="color:#dc2626;font-weight:bold;margin-bottom:12px;">Test Mode: Account deletion requested for ${email}</p>` + htmlContent
+                        })
+                    });
+                    return { success: true, forwardedTo: 'aneesha6868@gmail.com' };
+                } catch (forwardErr) {
+                    console.error('Failed to forward email to aneesha6868@gmail.com:', forwardErr);
+                }
+            }
+
+            return { success: false, error: errBody };
+        }
+        
+        return { success: true };
+    } catch (error) {
+        console.error('Error sending account deletion email:', error);
+        return { success: false, error: error.message };
+    }
+};
+
+module.exports = { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccountDeletionEmail };
+
 

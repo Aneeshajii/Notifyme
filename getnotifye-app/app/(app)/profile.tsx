@@ -1,5 +1,5 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, Alert, Linking, Platform } from 'react-native';
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, Alert, Linking, Platform, Modal, TextInput, ActivityIndicator, KeyboardAvoidingView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
@@ -12,6 +12,11 @@ export default function ProfileScreen() {
   const { user, logout } = useAuth();
   const router = useRouter();
 
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteOtp, setDeleteOtp] = useState('');
+  const [isSendingOtp, setIsSendingOtp] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+
   const handleLogout = () => {
     Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
       { text: 'Cancel', style: 'cancel' },
@@ -19,27 +24,55 @@ export default function ProfileScreen() {
     ]);
   };
 
+  const requestDeleteAccountOtp = async () => {
+    setIsSendingOtp(true);
+    try {
+      const res = await api.post('/auth/delete-account/request-otp');
+      setShowDeleteModal(true);
+      setDeleteOtp('');
+      Alert.alert(
+        'Confirmation Code Sent',
+        res.data?.message || `A 6-digit confirmation code has been sent to ${user?.email}. Enter it to permanently delete your account.`
+      );
+    } catch (err: any) {
+      Alert.alert('Error', err?.response?.data?.error || 'Failed to send confirmation code. Please check your connection.');
+    } finally {
+      setIsSendingOtp(false);
+    }
+  };
+
   const handleDeleteAccount = () => {
     Alert.alert(
       'Delete Account',
-      'Are you sure you want to permanently delete your account? All your tags, messages, scan history, and data will be permanently wiped. This action cannot be undone.',
+      `Permanently delete your account? All your tags, messages, scan history, and data will be permanently wiped.\n\nTo confirm, we will email a 6-digit verification code to:\n${user?.email}`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Delete Permanently',
+          text: 'Send Code & Continue',
           style: 'destructive',
-          onPress: async () => {
-            try {
-              await api.delete('/auth/me');
-              Alert.alert('Account Deleted', 'Your account and data have been permanently removed.');
-              logout();
-            } catch (err: any) {
-              Alert.alert('Error', err?.response?.data?.error || 'Failed to delete account. Please try again.');
-            }
-          }
+          onPress: requestDeleteAccountOtp
         }
       ]
     );
+  };
+
+  const handleConfirmDeleteAccount = async () => {
+    if (!deleteOtp.trim() || deleteOtp.trim().length < 6) {
+      Alert.alert('Code Required', 'Please enter the complete 6-digit verification code sent to your email.');
+      return;
+    }
+
+    setIsDeleting(true);
+    try {
+      await api.delete('/auth/me', { data: { otp: deleteOtp.trim() } });
+      setShowDeleteModal(false);
+      Alert.alert('Account Deleted', 'Your account and all associated data have been permanently removed.');
+      logout();
+    } catch (err: any) {
+      Alert.alert('Deletion Failed', err?.response?.data?.error || 'Invalid or expired confirmation code. Please check your email and try again.');
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -129,6 +162,86 @@ export default function ProfileScreen() {
         </ApplePressable>
         <View style={{ height: 120 }} />
       </ScrollView>
+
+      {/* Account Deletion Confirmation Modal */}
+      <Modal
+        visible={showDeleteModal}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => !isDeleting && setShowDeleteModal(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.deleteModalOverlay}
+        >
+          <View style={styles.deleteModalCard}>
+            <View style={styles.deleteWarningIconBox}>
+              <Ionicons name="warning" size={32} color="#dc2626" />
+            </View>
+
+            <Text style={styles.deleteModalTitle}>Confirm Account Deletion</Text>
+            <Text style={styles.deleteModalSubtitle}>
+              To permanently delete your account, enter the 6-digit confirmation code sent to your registered email:
+            </Text>
+
+            <View style={styles.deleteEmailBadge}>
+              <Ionicons name="mail" size={14} color="#64748b" />
+              <Text style={styles.deleteEmailText}>{user?.email}</Text>
+            </View>
+
+            <TextInput
+              style={styles.deleteOtpInput}
+              placeholder="000000"
+              placeholderTextColor="#cbd5e1"
+              value={deleteOtp}
+              onChangeText={(text) => setDeleteOtp(text.replace(/[^0-9]/g, '').slice(0, 6))}
+              keyboardType="number-pad"
+              maxLength={6}
+              autoFocus
+              editable={!isDeleting}
+            />
+
+            <ApplePressable
+              style={styles.resendCodeBtn}
+              onPress={requestDeleteAccountOtp}
+              disabled={isSendingOtp || isDeleting}
+              activeScale={0.96}
+            >
+              <Text style={styles.resendCodeText}>
+                {isSendingOtp ? 'Sending new code...' : "Didn't receive code? Resend"}
+              </Text>
+            </ApplePressable>
+
+            <ApplePressable
+              style={[
+                styles.confirmDeleteBtn,
+                (deleteOtp.trim().length < 6 || isDeleting) && styles.confirmDeleteBtnDisabled
+              ]}
+              onPress={handleConfirmDeleteAccount}
+              disabled={deleteOtp.trim().length < 6 || isDeleting}
+              activeScale={0.97}
+            >
+              {isDeleting ? (
+                <ActivityIndicator color="#ffffff" />
+              ) : (
+                <>
+                  <Ionicons name="trash" size={18} color="#ffffff" style={{ marginRight: 6 }} />
+                  <Text style={styles.confirmDeleteBtnText}>Permanently Delete Account</Text>
+                </>
+              )}
+            </ApplePressable>
+
+            <ApplePressable
+              style={styles.cancelDeleteBtn}
+              onPress={() => setShowDeleteModal(false)}
+              disabled={isDeleting}
+              activeScale={0.97}
+            >
+              <Text style={styles.cancelDeleteBtnText}>Cancel</Text>
+            </ApplePressable>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -217,4 +330,128 @@ const styles = StyleSheet.create({
   logoutText: { color: '#ef4444', fontSize: 16, fontWeight: '600', marginLeft: 8 },
   deleteBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 14, marginTop: 8 },
   deleteText: { color: '#94a3b8', fontSize: 14, fontWeight: '500', marginLeft: 6 },
+
+  // Delete Account Confirmation Modal Styles
+  deleteModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    justifyContent: 'flex-end',
+  },
+  deleteModalCard: {
+    backgroundColor: '#ffffff',
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    padding: 28,
+    paddingBottom: Platform.OS === 'ios' ? 44 : 28,
+    alignItems: 'center',
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: -8 },
+    shadowOpacity: 0.1,
+    shadowRadius: 20,
+    elevation: 8,
+  },
+  deleteWarningIconBox: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: '#fee2e2',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  deleteModalTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: '#0f172a',
+    marginBottom: 8,
+    textAlign: 'center',
+    letterSpacing: -0.3,
+  },
+  deleteModalSubtitle: {
+    fontSize: 14,
+    color: '#64748b',
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 16,
+    paddingHorizontal: 8,
+  },
+  deleteEmailBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f1f5f9',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 20,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    gap: 6,
+    marginBottom: 20,
+  },
+  deleteEmailText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  deleteOtpInput: {
+    width: '100%',
+    backgroundColor: '#f8fafc',
+    borderWidth: 2,
+    borderColor: '#cbd5e1',
+    borderRadius: 16,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    paddingVertical: 14,
+    fontSize: 28,
+    fontWeight: '800',
+    letterSpacing: 10,
+    textAlign: 'center',
+    color: '#0f172a',
+    marginBottom: 12,
+  },
+  resendCodeBtn: {
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    marginBottom: 20,
+  },
+  resendCodeText: {
+    fontSize: 14,
+    color: '#4f46e5',
+    fontWeight: '600',
+  },
+  confirmDeleteBtn: {
+    width: '100%',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#dc2626',
+    paddingVertical: 16,
+    borderRadius: 16,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    marginBottom: 12,
+    shadowColor: '#dc2626',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 10,
+    elevation: 2,
+  },
+  confirmDeleteBtnDisabled: {
+    backgroundColor: '#fca5a5',
+    shadowOpacity: 0,
+  },
+  confirmDeleteBtnText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  cancelDeleteBtn: {
+    width: '100%',
+    paddingVertical: 14,
+    borderRadius: 16,
+    alignItems: 'center',
+    backgroundColor: '#f1f5f9',
+  },
+  cancelDeleteBtnText: {
+    color: '#475569',
+    fontSize: 15,
+    fontWeight: '600',
+  },
 });

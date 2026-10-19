@@ -9,7 +9,7 @@ const path = require('path');
 const { authenticator } = require('otplib');
 const qrcode = require('qrcode');
 const { JWT_SECRET, verifyToken, requireRole } = require('../middleware/auth');
-const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail } = require('../utils/email');
+const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccountDeletionEmail } = require('../utils/email');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 
@@ -1321,10 +1321,71 @@ router.delete('/users/:id/terminate', verifyToken, requireRole('MASTER_ADMIN'), 
   }
 });
 
-// DELETE /api/auth/me - Self-service account deletion (App Store & Google Play compliance)
+// POST /api/auth/delete-account/request-otp - Send OTP to user's registered email before account deletion
+router.post('/delete-account/request-otp', verifyToken, async (req, res) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
+
+    await prisma.otpVerification.deleteMany({
+      where: { userId: user.id, phone: user.email }
+    });
+
+    await prisma.otpVerification.create({
+      data: {
+        userId: user.id,
+        phone: user.email,
+        otp,
+        expiresAt
+      }
+    });
+
+    await sendAccountDeletionEmail(user.email, otp);
+    console.log(`[Account Deletion] Confirmation OTP sent to ${user.email}: ${otp}`);
+
+    res.json({
+      success: true,
+      message: `A 6-digit confirmation code has been sent to ${user.email}.`
+    });
+  } catch (error) {
+    console.error('Account deletion OTP request error:', error);
+    res.status(500).json({ error: error.message || 'Failed to send verification code' });
+  }
+});
+
+// DELETE /api/auth/me - Self-service account deletion (Requires email OTP confirmation)
 router.delete('/me', verifyToken, async (req, res) => {
   try {
     const userId = req.user.id;
+    const { otp } = req.body || req.query || {};
+
+    if (!otp) {
+      return res.status(400).json({
+        error: 'Confirmation code required. Please enter the 6-digit OTP sent to your registered email to confirm account deletion.'
+      });
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) return res.status(404).json({ error: 'User not found' });
+
+    const cleanOtp = otp.toString().trim();
+    const otpRecord = await prisma.otpVerification.findFirst({
+      where: {
+        userId: user.id,
+        phone: user.email,
+        otp: cleanOtp,
+        expiresAt: { gt: new Date() }
+      }
+    });
+
+    if (!otpRecord) {
+      return res.status(400).json({
+        error: 'Invalid or expired confirmation code. Please check your email and try again.'
+      });
+    }
     
     // 1. Delete all non-tag user dependencies
     await prisma.otpVerification.deleteMany({ where: { userId } });
