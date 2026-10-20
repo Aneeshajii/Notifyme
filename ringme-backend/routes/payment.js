@@ -4,8 +4,8 @@ const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const prisma = require('../prismaClient');
 
-const DEFAULT_KEY_ID = 'rzp_test_TosNs2bOA02kTJ';
-const DEFAULT_KEY_SECRET = 'P6QK1urHXE4h5oDpNzcUdjkU';
+const DEFAULT_KEY_ID = 'rzp_live_TqH9sW94JjVoux';
+const DEFAULT_KEY_SECRET = 'bnaQKx8K7a0O6PYbZoZ3vpQN';
 
 const sanitizeKey = (k) => {
   if (!k || typeof k !== 'string') return '';

@@ -159,7 +159,7 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
           
           const { order_id, orderId, amount, key } = orderRes.data;
           const targetOrderId = order_id || orderId;
-          const targetKey = import.meta.env.VITE_RAZORPAY_KEY_ID || key || 'rzp_test_TosNs2bOA02kTJ';
+          const targetKey = import.meta.env.VITE_RAZORPAY_KEY_ID || key || 'rzp_live_TqH9sW94JjVoux';
 
           if (!targetOrderId) {
             throw new Error("Did not receive an order_id from the server");
