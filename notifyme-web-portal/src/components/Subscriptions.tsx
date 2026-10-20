@@ -129,6 +129,13 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
           return;
       }
 
+      // Prevent manual switch back to basic plan while on an active paid subscription
+      const isBasicPlan = plan.price === 0 || plan.name.toLowerCase() === 'basic';
+      if (profileData?.isPremium && isBasicPlan) {
+          alert('You currently have an active paid subscription. Your account will automatically revert to the Basic Plan once your current billing period expires.');
+          return;
+      }
+
       setSelectedPlan(plan);
       setIsProcessing(true);
       try {
@@ -363,8 +370,29 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
           
           {plans.map((plan) => {
               const isCurrent = effectiveCurrentPlanId === plan.id;
-                const targetPlanName = new URLSearchParams(window.location.search).get('plan');
-                const isTarget = targetPlanName && plan.name.toLowerCase() === targetPlanName.toLowerCase();
+              const targetPlanName = new URLSearchParams(window.location.search).get('plan');
+              const isTarget = targetPlanName && plan.name.toLowerCase() === targetPlanName.toLowerCase();
+              const isBasic = plan.price === 0 || plan.name.toLowerCase() === 'basic';
+              const currentPrice = currentPlan?.price ?? 0;
+              const isPaidActive = Boolean(profileData?.isPremium && currentPrice > 0);
+              const isHigherPlan = plan.price > currentPrice;
+              // If user is currently on an active paid plan, disable manually reverting to Basic
+              const isBasicLocked = isPaidActive && isBasic;
+              const isBtnDisabled = isCurrent || isProcessing || isBasicLocked;
+
+              let buttonLabel = '';
+              if (isProcessing && selectedPlan?.id === plan.id) {
+                buttonLabel = 'Processing...';
+              } else if (isCurrent) {
+                buttonLabel = 'Current Plan';
+              } else if (isBasic) {
+                buttonLabel = 'Basic Plan';
+              } else if (isHigherPlan) {
+                buttonLabel = `Upgrade to ${plan.name}`;
+              } else {
+                buttonLabel = `Upgrade to ${plan.name}`;
+              }
+
               let benefits = [];
               try { benefits = JSON.parse(plan.benefits || "[]"); } catch (e) {}
               if (plan.allowAudioCall && !benefits.includes('Audio Calling')) benefits.push('Audio Calling');
@@ -426,27 +454,27 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
                       )}
 
                       <button 
-                          onClick={() => !isCurrent && handleUpgradeClick(plan)}
-                          disabled={isProcessing}
+                          onClick={() => !isBtnDisabled && handleUpgradeClick(plan)}
+                          disabled={isBtnDisabled}
                           style={{ 
                               padding: '16px', 
-                              background: isCurrent ? '#f1f5f9' : '#0f172a', 
-                              color: isCurrent ? '#64748b' : 'white', 
-                              border: 'none', 
+                              background: isBtnDisabled ? '#f1f5f9' : '#0f172a', 
+                              color: isBtnDisabled ? '#94a3b8' : 'white', 
+                              border: isBasicLocked ? '1px dashed #cbd5e1' : 'none', 
                               borderRadius: '12px', 
                               fontWeight: '600', 
                               fontSize: '15px',
                               width: '100%', 
-                              cursor: (isCurrent || isProcessing) ? 'not-allowed' : 'pointer',
+                              cursor: isBtnDisabled ? 'not-allowed' : 'pointer',
                               marginBottom: '32px',
                               transition: 'all 0.2s ease',
-                              boxShadow: isCurrent ? 'none' : '0 4px 12px rgba(15, 23, 42, 0.15)',
+                              boxShadow: isBtnDisabled ? 'none' : '0 4px 12px rgba(15, 23, 42, 0.15)',
                               opacity: isProcessing ? 0.7 : 1
                           }}
-                          onMouseOver={(e) => { if (!isCurrent && !isProcessing) e.currentTarget.style.transform = 'translateY(-1px)'; }}
-                          onMouseOut={(e) => { if (!isCurrent && !isProcessing) e.currentTarget.style.transform = 'translateY(0)'; }}
+                          onMouseOver={(e) => { if (!isBtnDisabled) e.currentTarget.style.transform = 'translateY(-1px)'; }}
+                          onMouseOut={(e) => { if (!isBtnDisabled) e.currentTarget.style.transform = 'translateY(0)'; }}
                       >
-                          {isProcessing && selectedPlan?.id === plan.id ? 'Processing...' : (isCurrent ? 'Current Plan' : (profileData?.isPremium ? 'Downgrade' : `Upgrade to ${plan.name}`))}
+                          {buttonLabel}
                       </button>
 
                       <div style={{ fontSize: '13px', fontWeight: '700', color: '#0f172a', textTransform: 'uppercase', letterSpacing: '1px', marginBottom: '16px' }}>What's included</div>

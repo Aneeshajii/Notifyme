@@ -34,6 +34,11 @@ export default function SubscriptionsScreen() {
   }, []);
 
   const handleSubscribe = async (plan: any) => {
+    const isBasic = plan.price === 0 || plan.name.toLowerCase() === 'basic';
+    if (user?.isPremium && isBasic) {
+      Alert.alert('Active Subscription', 'Your plan will automatically revert to the Basic Plan once your current billing period ends.');
+      return;
+    }
     if (plan.price === 0) {
       Alert.alert('Complimentary Plan', 'You are already eligible for the Basic Plan with 1 complimentary QR tag.');
       return;
@@ -164,6 +169,12 @@ export default function SubscriptionsScreen() {
         <View style={styles.plansContainer}>
           {plans.map((plan) => {
             const isCurrent = effectiveCurrentPlanId === plan.id;
+            const isBasic = plan.price === 0 || plan.name.toLowerCase() === 'basic';
+            const currentPrice = currentPlan?.price ?? 0;
+            const isPaidActive = Boolean(user?.isPremium && currentPrice > 0);
+            const isBasicLocked = isPaidActive && isBasic;
+            const isBtnDisabled = isCurrent || isProcessing || isBasicLocked;
+
             let benefits: string[] = [];
             try { benefits = JSON.parse(plan.benefits || "[]"); } catch (e) {}
             if (plan.allowAudioCall && !benefits.includes('Audio Calling')) benefits.push('Audio Calling');
@@ -215,20 +226,20 @@ export default function SubscriptionsScreen() {
                   style={[
                     styles.upgradeBtn, 
                     isCurrent && styles.upgradeBtnCurrent,
-                    isProcessing && styles.upgradeBtnDisabled
+                    (isProcessing || isBasicLocked) && styles.upgradeBtnDisabled
                   ]}
-                  disabled={isCurrent || isProcessing}
+                  disabled={isBtnDisabled}
                   onPress={() => handleSubscribe(plan)}
                   activeScale={0.96}
                 >
-                  <Text style={[styles.upgradeBtnText, isCurrent && styles.upgradeBtnTextCurrent]}>
+                  <Text style={[styles.upgradeBtnText, (isCurrent || isBasicLocked) && styles.upgradeBtnTextCurrent]}>
                     {isProcessing && activePlan?.id === plan.id
                       ? 'Connecting Razorpay...'
                       : isCurrent
                       ? 'Current Plan'
-                      : plan.price === 0
-                      ? 'Free Plan'
-                      : `Pay with Razorpay (₹${plan.price}/mo)`}
+                      : isBasic
+                      ? 'Basic Plan'
+                      : `Upgrade to ${plan.name} (₹${plan.price}/mo)`}
                   </Text>
                 </ApplePressable>
 
