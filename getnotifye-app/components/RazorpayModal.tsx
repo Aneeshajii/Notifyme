@@ -1,0 +1,428 @@
+import React, { useState, useRef } from 'react';
+import {
+  Modal,
+  View,
+  Text,
+  StyleSheet,
+  ActivityIndicator,
+  Linking,
+  Platform,
+  Alert,
+} from 'react-native';
+import { WebView } from 'react-native-webview';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
+import { ApplePressable } from './AppleMotion';
+import api from '../services/api';
+
+export interface RazorpayOrderInfo {
+  orderId: string;
+  amount: number; // in paise or rupees
+  key: string;
+  currency?: string;
+}
+
+export interface RazorpayModalProps {
+  visible: boolean;
+  orderInfo: RazorpayOrderInfo | null;
+  planName: string;
+  planPrice: number;
+  user: {
+    name?: string;
+    email?: string;
+    phone?: string;
+  } | null;
+  onSuccess: () => void;
+  onDismiss: () => void;
+}
+
+export const RazorpayModal: React.FC<RazorpayModalProps> = ({
+  visible,
+  orderInfo,
+  planName,
+  planPrice,
+  user,
+  onSuccess,
+  onDismiss,
+}) => {
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [webViewLoading, setWebViewLoading] = useState(true);
+  const webViewRef = useRef<WebView>(null);
+
+  if (!visible || !orderInfo) {
+    return null;
+  }
+
+  const { orderId, key, currency = 'INR' } = orderInfo;
+  // Ensure amount is in paise (e.g. ₹9 = 900 paise)
+  const amountInPaise = orderInfo.amount < 100 ? Math.round(planPrice * 100) : orderInfo.amount;
+
+  const prefillName = user?.name || 'Customer';
+  const prefillEmail = user?.email || '';
+  const prefillContact = user?.phone || '';
+
+  // Generate checkout HTML loaded directly in WebView
+  const checkoutHtml = `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>GetNotifye Checkout</title>
+  <style>
+    * { box-sizing: border-box; }
+    body, html {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #0f172a;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #ffffff;
+      overflow: hidden;
+    }
+    .loading-container {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .spinner {
+      width: 44px;
+      height: 44px;
+      border: 3.5px solid rgba(255, 255, 255, 0.15);
+      border-top-color: #38bdf8;
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    .status-text {
+      font-size: 14px;
+      font-weight: 500;
+      color: #94a3b8;
+      letter-spacing: 0.2px;
+    }
+    .brand-title {
+      font-size: 16px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+  </style>
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+</head>
+<body>
+  <div class="loading-container" id="statusBox">
+    <div class="spinner"></div>
+    <div class="brand-title">GetNotifye Secure Payment</div>
+    <div class="status-text" id="statusMessage">Connecting to Razorpay Gateway...</div>
+  </div>
+
+  <script>
+    function postBack(type, payload) {
+      if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: type, payload: payload }));
+      }
+    }
+
+    window.onload = function() {
+      try {
+        if (typeof Razorpay === 'undefined') {
+          postBack('ERROR', { message: 'Razorpay SDK failed to load. Please verify your internet connection.' });
+          return;
+        }
+
+        var options = {
+          key: ${JSON.stringify(key)},
+          amount: ${amountInPaise},
+          currency: ${JSON.stringify(currency)},
+          name: "GetNotifye",
+          description: ${JSON.stringify(planName + ' Subscription')},
+          order_id: ${JSON.stringify(orderId)},
+          prefill: {
+            name: ${JSON.stringify(prefillName)},
+            email: ${JSON.stringify(prefillEmail)},
+            contact: ${JSON.stringify(prefillContact)}
+          },
+          theme: {
+            color: "#0f172a"
+          },
+          modal: {
+            ondismiss: function() {
+              postBack('DISMISSED', {});
+            },
+            backdropclose: false,
+            escape: false
+          },
+          handler: function(response) {
+            document.getElementById('statusMessage').innerText = 'Payment received. Finalizing with server...';
+            postBack('SUCCESS', {
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_signature: response.razorpay_signature
+            });
+          }
+        };
+
+        var rzpInstance = new Razorpay(options);
+
+        rzpInstance.on('payment.failed', function(resp) {
+          postBack('FAILED', resp.error || { description: 'Payment unsuccessful' });
+        });
+
+        rzpInstance.open();
+      } catch (err) {
+        postBack('ERROR', { message: err.message || 'Razorpay initialisation error' });
+      }
+    };
+  </script>
+</body>
+</html>
+`;
+
+  const handleMessage = async (event: any) => {
+    try {
+      const data = JSON.parse(event.nativeEvent.data);
+      const { type, payload } = data;
+
+      if (type === 'SUCCESS') {
+        setIsVerifying(true);
+        try {
+          // Call backend verification
+          const verifyRes = await api.post('/verify-payment', {
+            razorpay_order_id: payload.razorpay_order_id,
+            razorpay_payment_id: payload.razorpay_payment_id,
+            razorpay_signature: payload.razorpay_signature,
+          });
+
+          setIsVerifying(false);
+          Alert.alert(
+            'Payment Successful! 🎉',
+            verifyRes.data?.message || `Your ${planName} subscription is now active! All vehicle safety features are unlocked.`,
+            [{ text: 'Continue', onPress: onSuccess }]
+          );
+        } catch (verifyErr: any) {
+          setIsVerifying(false);
+          console.error('Payment verification failed:', verifyErr);
+          Alert.alert(
+            'Verification Pending',
+            'Your payment was received by Razorpay and your subscription status is being synced. Please refresh your screen in a few moments.',
+            [{ text: 'OK', onPress: onSuccess }]
+          );
+        }
+      } else if (type === 'DISMISSED') {
+        onDismiss();
+      } else if (type === 'FAILED') {
+        Alert.alert(
+          'Payment Unsuccessful',
+          payload?.description || 'Your payment was not completed. No charges were deducted.',
+          [{ text: 'OK', onPress: onDismiss }]
+        );
+      } else if (type === 'ERROR') {
+        Alert.alert(
+          'Checkout Error',
+          payload?.message || 'Unable to load payment portal.',
+          [{ text: 'OK', onPress: onDismiss }]
+        );
+      }
+    } catch (e) {
+      console.warn('Unhandled webview message:', e);
+    }
+  };
+
+  const handleShouldStartLoad = (request: any) => {
+    const { url } = request;
+    if (!url) return false;
+
+    // Normal web traffic stays inside WebView
+    if (
+      url.startsWith('https://') ||
+      url.startsWith('http://') ||
+      url.startsWith('about:blank') ||
+      url.startsWith('data:')
+    ) {
+      return true;
+    }
+
+    // Native payment app deep links (UPI, PhonePe, GPay, Paytm, etc.)
+    Linking.canOpenURL(url)
+      .then((supported) => {
+        if (supported) {
+          Linking.openURL(url);
+        } else if (url.startsWith('intent://')) {
+          const fallback = url.match(/browser_fallback_url=([^;&]+)/);
+          if (fallback && fallback[1]) {
+            Linking.openURL(decodeURIComponent(fallback[1]));
+          }
+        }
+      })
+      .catch((err) => {
+        console.warn('Error launching payment app deep link:', err);
+      });
+
+    return false;
+  };
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={onDismiss}
+    >
+      <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
+        {/* Header Bar */}
+        <View style={styles.header}>
+          <View style={styles.headerBrand}>
+            <View style={styles.shieldBadge}>
+              <Ionicons name="shield-checkmark" size={16} color="#10b981" />
+            </View>
+            <View>
+              <Text style={styles.headerTitle}>Razorpay Secure Checkout</Text>
+              <Text style={styles.headerSubtitle}>
+                {planName} • ₹{planPrice}/mo
+              </Text>
+            </View>
+          </View>
+          <ApplePressable
+            onPress={onDismiss}
+            style={styles.closeBtn}
+            disabled={isVerifying}
+            activeScale={0.9}
+          >
+            <Ionicons name="close" size={22} color="#0f172a" />
+          </ApplePressable>
+        </View>
+
+        {/* Verification Overlay */}
+        {isVerifying ? (
+          <View style={styles.verificationBox}>
+            <ActivityIndicator size="large" color="#0f172a" />
+            <Text style={styles.verifyingTitle}>Verifying Payment...</Text>
+            <Text style={styles.verifyingSubtitle}>
+              Confirming transaction with bank and activating your plan.
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.webViewWrapper}>
+            {webViewLoading && (
+              <View style={styles.loaderOverlay}>
+                <ActivityIndicator size="large" color="#38bdf8" />
+                <Text style={styles.loaderText}>Loading payment options...</Text>
+              </View>
+            )}
+            <WebView
+              ref={webViewRef}
+              originWhitelist={['*']}
+              source={{ html: checkoutHtml }}
+              onMessage={handleMessage}
+              onShouldStartLoadWithRequest={handleShouldStartLoad}
+              onLoadEnd={() => setWebViewLoading(false)}
+              javaScriptEnabled={true}
+              domStorageEnabled={true}
+              mixedContentMode="always"
+              allowsInlineMediaPlayback={true}
+              style={styles.webView}
+            />
+          </View>
+        )}
+      </SafeAreaView>
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#0f172a',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    backgroundColor: '#ffffff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e2e8f0',
+  },
+  headerBrand: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  shieldBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#ecfdf5',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0f172a',
+  },
+  headerSubtitle: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: '#64748b',
+    marginTop: 1,
+  },
+  closeBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#f1f5f9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webViewWrapper: {
+    flex: 1,
+    position: 'relative',
+    backgroundColor: '#0f172a',
+  },
+  webView: {
+    flex: 1,
+    backgroundColor: '#0f172a',
+  },
+  loaderOverlay: {
+    ...(StyleSheet.absoluteFill as any),
+    backgroundColor: '#0f172a',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 10,
+    gap: 12,
+  },
+  loaderText: {
+    color: '#94a3b8',
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  verificationBox: {
+    flex: 1,
+    backgroundColor: '#ffffff',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 24,
+    gap: 12,
+  },
+  verifyingTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#0f172a',
+    marginTop: 8,
+  },
+  verifyingSubtitle: {
+    fontSize: 14,
+    color: '#64748b',
+    textAlign: 'center',
+    maxWidth: 280,
+  },
+});

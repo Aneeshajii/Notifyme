@@ -15,7 +15,6 @@ export default function PrivacyScreen() {
     hidePhone: true,
     allowAnonymousMsg: true,
     allowAudioCalls: true,
-    allowVideoCalls: true,
     allowImageSharing: true,
   });
 
@@ -94,12 +93,6 @@ export default function PrivacyScreen() {
           onChange={() => toggleSetting('allowAudioCalls')} 
         />
         <SeniorToggle 
-          title="Allow Video Calls" 
-          description="Allow people to request video calls." 
-          checked={settings.allowVideoCalls} 
-          onChange={() => toggleSetting('allowVideoCalls')} 
-        />
-        <SeniorToggle 
           title="Allow Image Sharing" 
           description="Allow scanners to send you photos." 
           checked={settings.allowImageSharing} 
@@ -163,7 +156,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc' },
   header: { paddingHorizontal: 24, paddingVertical: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
   headerTitle: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
-  content: { padding: 24 },
+  content: { padding: 24, paddingBottom: 130 },
   sectionHeader: { fontSize: 20, fontWeight: '700', color: '#0f172a', marginBottom: 16 },
   toggleContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', padding: 16, borderRadius: 16, marginBottom: 12, borderWidth: 1, borderColor: '#e2e8f0' },
   toggleTextContainer: { flex: 1, paddingRight: 16 },

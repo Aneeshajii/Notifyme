@@ -14,7 +14,7 @@ export default function DashboardScreen() {
   const router = useRouter();
   const [refreshing, setRefreshing] = React.useState(false);
 
-  const activeTags = tags.filter((t: any) => t.isActive).length;
+  const activeTags = React.useMemo(() => tags.filter((t: any) => t.isActive).length, [tags]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -27,7 +27,7 @@ export default function DashboardScreen() {
       <ScrollView
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
-        contentContainerStyle={{ paddingBottom: 100 }} // Extra padding for the floating tab bar scanner
+        contentContainerStyle={{ paddingBottom: 130 }} // Extra padding for the floating tab bar scanner
       >
 
 

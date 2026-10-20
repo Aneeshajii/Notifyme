@@ -10,6 +10,7 @@ import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import { WEB_APP_URL } from '../../constants/config';
 import { ApplePressable } from '../../components/AppleMotion';
+import { useRouter } from 'expo-router';
 
 const SCANNER_BASE = 'https://notifyme-pztc.vercel.app/scan';
 
@@ -21,11 +22,30 @@ export default function TagsScreen() {
   const [creating, setCreating] = useState(false);
   const [selectedTag, setSelectedTag] = useState<any>(null);
 
+  const router = useRouter();
+  const maxAllowed = user?.subscription?.maxQrCodes ?? (user?.isPremium ? 999 : 1);
+  const isLimitReached = tags.length >= maxAllowed;
+
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
     if (user) await fetchTagsAndMessages(user.id);
     setRefreshing(false);
   }, [user]);
+
+  const handleOpenCreate = () => {
+    if (isLimitReached) {
+      Alert.alert(
+        'QR Tag Limit Reached',
+        `Your current plan allows ${maxAllowed} QR tag (${tags.length}/${maxAllowed} created). Upgrade to Pro to generate additional QR tags.`,
+        [
+          { text: 'Maybe Later', style: 'cancel' },
+          { text: 'Upgrade to Pro', onPress: () => router.push('/(app)/subscriptions') }
+        ]
+      );
+      return;
+    }
+    setShowCreate(true);
+  };
 
   const handleCreate = async () => {
     if (!newTagName.trim()) return Alert.alert('Required', 'Enter a tag name');
@@ -36,7 +56,20 @@ export default function TagsScreen() {
       setShowCreate(false);
       if (user) await fetchTagsAndMessages(user.id);
     } catch (err: any) {
-      Alert.alert('Error', err.response?.data?.message || 'Failed to create tag');
+      const serverMsg = err.response?.data?.message || err.response?.data?.error;
+      if (err.response?.status === 403 || serverMsg?.includes('Limit reached') || serverMsg?.includes('allows')) {
+        setShowCreate(false);
+        Alert.alert(
+          'QR Tag Limit Reached',
+          'Your current plan allows 1 QR code. Upgrade to Pro to generate additional QR codes.',
+          [
+            { text: 'Maybe Later', style: 'cancel' },
+            { text: 'Upgrade to Pro', onPress: () => router.push('/(app)/subscriptions') }
+          ]
+        );
+      } else {
+        Alert.alert('Unable to Create Tag', serverMsg || 'Failed to create tag. Please try again.');
+      }
     } finally {
       setCreating(false);
     }
@@ -80,23 +113,36 @@ export default function TagsScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
-        <Text style={styles.title}>My QR Tags</Text>
-        <ApplePressable style={styles.addBtn} activeScale={0.9} onPress={() => setShowCreate(true)}>
-          <Ionicons name="add" size={24} color="#007AFF" />
+        <View>
+          <Text style={styles.title}>My QR Tags</Text>
+          {isLimitReached && (
+            <Text style={styles.limitSubtitle}>Plan limit reached ({tags.length}/{maxAllowed})</Text>
+          )}
+        </View>
+        <ApplePressable 
+          style={[styles.addBtn, isLimitReached && styles.addBtnDisabled]} 
+          activeScale={isLimitReached ? 1 : 0.9} 
+          onPress={handleOpenCreate}
+        >
+          <Ionicons 
+            name={isLimitReached ? "lock-closed-outline" : "add"} 
+            size={isLimitReached ? 20 : 24} 
+            color={isLimitReached ? "#64748b" : "#007AFF"} 
+          />
         </ApplePressable>
       </View>
 
       <ScrollView
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
-        contentContainerStyle={{ padding: 20, paddingTop: 8, paddingBottom: 120 }}
+        contentContainerStyle={{ padding: 20, paddingTop: 8, paddingBottom: 130 }}
       >
         {tags.length === 0 ? (
           <View style={styles.emptyBox}>
             <Text style={styles.emptyEmoji}>🏷️</Text>
             <Text style={styles.emptyTitle}>No QR Tags Yet</Text>
             <Text style={styles.emptySubtitle}>Create your first QR tag and place it on anything you want to protect.</Text>
-            <ApplePressable style={styles.createBtn} onPress={() => setShowCreate(true)}>
+            <ApplePressable style={styles.createBtn} onPress={handleOpenCreate}>
               <Text style={styles.createBtnText}>+ Create QR Tag</Text>
             </ApplePressable>
           </View>
@@ -217,6 +263,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f2f2f7' },
   header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 16 },
   title: { fontSize: 32, fontWeight: '800', color: '#0f172a', letterSpacing: -1 },
+  limitSubtitle: { fontSize: 13, fontWeight: '600', color: '#64748b', marginTop: 2 },
   addBtn: {
     backgroundColor: '#e5e5ea',
     width: 42,
@@ -225,6 +272,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+  },
+  addBtnDisabled: {
+    backgroundColor: '#f1f5f9',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
   },
   
   emptyBox: { alignItems: 'center', paddingTop: 60, paddingBottom: 40 },

@@ -90,12 +90,6 @@ export default function ProfileScreen() {
           </View>
           <Text style={styles.name}>{user?.name}</Text>
           <Text style={styles.email}>{user?.email}</Text>
-          {user?.isPremium && (
-            <View style={styles.premiumBadge}>
-              <Ionicons name="star" size={12} color="#d97706" />
-              <Text style={styles.premiumText}>Premium</Text>
-            </View>
-          )}
         </View>
 
 
@@ -250,7 +244,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc' },
   header: { paddingHorizontal: 24, paddingVertical: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
   headerTitle: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
-  scrollContent: { padding: 24 },
+  scrollContent: { padding: 24, paddingBottom: 130 },
   profileCard: { 
     alignItems: 'center', 
     backgroundColor: '#fff', 

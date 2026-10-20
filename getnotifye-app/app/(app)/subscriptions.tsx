@@ -2,11 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, Linking, Image, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
-import { API_BASE } from '../../constants/config';
+import { API_BASE, RAZORPAY_KEY_ID } from '../../constants/config';
 import api from '../../services/api';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { ApplePressable } from '../../components/AppleMotion';
+import { RazorpayModal, RazorpayOrderInfo } from '../../components/RazorpayModal';
 
 export default function SubscriptionsScreen() {
   const { user, refreshUserData } = useAuth();
@@ -14,6 +15,9 @@ export default function SubscriptionsScreen() {
   const [plans, setPlans] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [checkoutVisible, setCheckoutVisible] = useState(false);
+  const [orderInfo, setOrderInfo] = useState<RazorpayOrderInfo | null>(null);
+  const [activePlan, setActivePlan] = useState<any>(null);
 
   useEffect(() => {
     const fetchPlans = async () => {
@@ -30,43 +34,61 @@ export default function SubscriptionsScreen() {
   }, []);
 
   const handleSubscribe = async (plan: any) => {
+    if (plan.price === 0) {
+      Alert.alert('Complimentary Plan', 'You are already eligible for the Basic Plan with 1 complimentary QR tag.');
+      return;
+    }
+
     setIsProcessing(true);
+    setActivePlan(plan);
     try {
-      Alert.alert(
-        `Subscribe to ${plan.name}`,
-        `Plan: ₹${plan.price}/month\nAuto-renewable monthly subscription.\nIncludes: ${plan.maxQrCodes} QR tags, voice notes, audio and video calling.\n\nPayment will be charged to your ${Platform.OS === 'ios' ? 'Apple ID' : 'Google Play'} account.`,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Subscribe',
-            onPress: async () => {
-              try {
-                // Request activation/sync on backend
-                const res = await api.post('/subscriptions/in-app-purchase', { planId: plan.id });
-                Alert.alert('Success', res.data.message || 'Subscription active! All features unlocked.');
-                await refreshUserData();
-              } catch (err: any) {
-                Alert.alert('In-App Purchase', 'Your purchase request is being processed. Thank you for subscribing!');
-              }
-            }
-          }
-        ]
-      );
+      // Step 1: Create Order on backend (/api/create-order)
+      const res = await api.post('/create-order', {
+        planId: plan.id,
+        amount: Math.round(plan.price * 100),
+      });
+
+      const orderData = res.data;
+      const orderId = orderData.order_id || orderData.orderId;
+
+      if (!orderId) {
+        throw new Error('Unable to generate Razorpay order ID.');
+      }
+
+      setOrderInfo({
+        orderId,
+        amount: orderData.amount || Math.round(plan.price * 100),
+        key: orderData.key || RAZORPAY_KEY_ID,
+        currency: orderData.currency || 'INR',
+      });
+      setCheckoutVisible(true);
+    } catch (err: any) {
+      console.error('Error initiating Razorpay checkout:', err);
+      const msg = err.response?.data?.error || err.message || 'Unable to connect to Razorpay payment gateway. Please check your internet connection.';
+      Alert.alert('Checkout Unavailable', msg);
     } finally {
       setIsProcessing(false);
     }
   };
 
-  const handleRestorePurchases = async () => {
+  const handlePaymentSuccess = async () => {
+    setCheckoutVisible(false);
+    setOrderInfo(null);
+    setActivePlan(null);
     setIsProcessing(true);
     try {
       await refreshUserData();
-      Alert.alert('Purchases Restored', 'Your subscriptions and account entitlements have been checked.');
     } catch (e) {
-      Alert.alert('Restore Purchases', 'No previous in-app purchases found for this account.');
+      console.warn('Failed to refresh user data after payment:', e);
     } finally {
       setIsProcessing(false);
     }
+  };
+
+  const handlePaymentDismiss = () => {
+    setCheckoutVisible(false);
+    setOrderInfo(null);
+    setActivePlan(null);
   };
 
   const currentPlanId = user?.subscription?.planId || user?.subscriptionId;
@@ -89,8 +111,8 @@ export default function SubscriptionsScreen() {
           <Ionicons name="arrow-back" size={24} color="#0f172a" />
         </ApplePressable>
         <Text style={styles.headerTitle}>Subscription</Text>
-        <ApplePressable onPress={handleRestorePurchases} disabled={isProcessing} activeScale={0.94}>
-          <Text style={styles.restoreText}>Restore</Text>
+        <ApplePressable onPress={refreshUserData} disabled={isProcessing} activeScale={0.94} style={styles.headerRefreshBtn}>
+          <Ionicons name="refresh-outline" size={20} color="#0f172a" />
         </ApplePressable>
       </View>
 
@@ -200,7 +222,13 @@ export default function SubscriptionsScreen() {
                   activeScale={0.96}
                 >
                   <Text style={[styles.upgradeBtnText, isCurrent && styles.upgradeBtnTextCurrent]}>
-                    {isProcessing ? 'Processing...' : (isCurrent ? 'Current Plan' : (plan.price === 0 ? 'Free Plan' : `Subscribe (₹${plan.price}/mo)`))}
+                    {isProcessing && activePlan?.id === plan.id
+                      ? 'Connecting Razorpay...'
+                      : isCurrent
+                      ? 'Current Plan'
+                      : plan.price === 0
+                      ? 'Free Plan'
+                      : `Pay with Razorpay (₹${plan.price}/mo)`}
                   </Text>
                 </ApplePressable>
 
@@ -222,13 +250,13 @@ export default function SubscriptionsScreen() {
         
         <View style={styles.storeLegalNotice}>
           <Text style={styles.storeLegalText}>
-            • Payment will be charged to your {Platform.OS === 'ios' ? 'Apple ID' : 'Google Play'} account at confirmation of purchase.
-            {"\n"}• Subscription automatically renews every month unless canceled at least 24 hours before the end of the current billing period.
-            {"\n"}• You can manage or cancel your subscription at any time in your device account settings.
+            • 100% secure payments powered by Razorpay India.
+            {"\n"}• Accepted: UPI (Google Pay, PhonePe, Paytm, BHIM), Credit/Debit Cards, Net Banking & Wallets.
+            {"\n"}• Instant activation for vehicle QR tags, caller privacy masking, and emergency alerts.
           </Text>
           <View style={styles.legalLinksRow}>
             <ApplePressable onPress={() => router.push('/(app)/legal?page=terms')} activeScale={0.95}>
-              <Text style={styles.legalLinkText}>Terms of Use (EULA)</Text>
+              <Text style={styles.legalLinkText}>Terms of Use</Text>
             </ApplePressable>
             <Text style={styles.legalDivider}>•</Text>
             <ApplePressable onPress={() => router.push('/(app)/legal?page=privacy-policy')} activeScale={0.95}>
@@ -237,8 +265,19 @@ export default function SubscriptionsScreen() {
           </View>
         </View>
         
-        <View style={{ height: 40 }} />
+        <View style={{ height: 130 }} />
       </ScrollView>
+
+      {/* Razorpay In-App Checkout Modal */}
+      <RazorpayModal
+        visible={checkoutVisible}
+        orderInfo={orderInfo}
+        planName={activePlan?.name || 'Subscription'}
+        planPrice={activePlan?.price || 0}
+        user={user}
+        onSuccess={handlePaymentSuccess}
+        onDismiss={handlePaymentDismiss}
+      />
     </SafeAreaView>
   );
 }
@@ -249,6 +288,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
   backButton: { padding: 8, marginLeft: -8 },
   headerTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a' },
+  headerRefreshBtn: { padding: 6, marginRight: -4 },
   restoreText: { fontSize: 15, fontWeight: '600', color: '#4f46e5', padding: 4 },
   scrollContent: { padding: 20 },
   headerContent: { alignItems: 'center', marginBottom: 32 },

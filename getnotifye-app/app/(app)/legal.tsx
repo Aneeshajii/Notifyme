@@ -10,7 +10,7 @@ const styles = StyleSheet.create({
   backBtn: { flexDirection: 'row', alignItems: 'center', padding: 4, width: 80 },
   backBtnText: { fontSize: 17, color: '#007AFF', marginLeft: -4 },
   headerTitle: { fontSize: 17, fontWeight: '600', color: '#000', textAlign: 'center', flex: 1 },
-  content: { padding: 16, paddingBottom: 40 },
+  content: { padding: 16, paddingBottom: 130 },
   card: { backgroundColor: '#fff', borderRadius: 16, padding: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
   subheading: { fontSize: 18, fontWeight: '700', color: '#0f172a', marginTop: 24, marginBottom: 12 },
   paragraph: { fontSize: 15, color: '#334155', lineHeight: 24, marginBottom: 16 },

@@ -51,6 +51,11 @@ export default function InboxScreen() {
 
   // Group messages by conversation
   const conversations = React.useMemo(() => {
+    const tagMap = new Map();
+    tags.forEach((t: any) => {
+      tagMap.set(t.id, t.name);
+      if (t.tagId) tagMap.set(t.tagId, t.name);
+    });
     const convMap: Record<string, any> = {};
     messages.forEach((m: any) => {
       const key = m.conversationId || m.tagId;
@@ -59,7 +64,7 @@ export default function InboxScreen() {
           id: key,
           conversationId: m.conversationId || (m.conversation ? m.conversation.id : (key !== m.tagId ? key : undefined)),
           tagId: m.tagId,
-          tagName: tags.find((t: any) => t.id === m.tagId || t.tagId === m.tagId)?.name || 'Unknown Tag',
+          tagName: tagMap.get(m.tagId) || 'Unknown Tag',
           lastMessage: m,
           unread: 0,
           messages: [],

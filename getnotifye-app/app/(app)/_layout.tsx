@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Tabs, useRouter } from 'expo-router';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, Pressable } from 'react-native';
 import api from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
@@ -10,7 +10,10 @@ import { ApplePressable } from '../../components/AppleMotion';
 export default function AppLayout() {
   const { messages, user, incomingCall, callAccepted, acceptCall, rejectCall, endCall } = useAuth();
   const router = useRouter();
-  const unreadCount = messages.filter((m: any) => m.status !== 'read' && m.senderRole === 'scanner').length;
+  const unreadCount = useMemo(
+    () => messages.filter((m: any) => m.status !== 'read' && m.senderRole === 'scanner').length,
+    [messages]
+  );
 
   const [announcements, setAnnouncements] = useState<any[]>([]);
   const [callDuration, setCallDuration] = useState(0);
@@ -123,13 +126,32 @@ export default function AppLayout() {
       </View>
     )}
     <Tabs
-
+      detachInactiveScreens={false}
       screenOptions={{
         headerShown: false,
         tabBarStyle: styles.tabBar,
         tabBarActiveTintColor: '#000',
         tabBarInactiveTintColor: '#94a3b8',
         tabBarLabelStyle: styles.tabLabel,
+        lazy: false,
+        freezeOnBlur: true,
+        animation: 'none',
+        tabBarButton: ({ ref, ...props }: any) => (
+          <Pressable
+            {...props}
+            android_ripple={{
+              color: 'rgba(0, 0, 0, 0.08)',
+              borderless: true,
+              radius: 26,
+            }}
+            style={({ pressed }) => [
+              props.style,
+              Platform.OS === 'ios' && pressed && { opacity: 0.65 },
+            ]}
+          >
+            {props.children}
+          </Pressable>
+        ),
       }}
     >
       <Tabs.Screen
@@ -161,6 +183,15 @@ export default function AppLayout() {
         name="scanner"
         options={{
           title: '',
+          tabBarButton: ({ ref, ...props }: any) => (
+            <Pressable
+              {...props}
+              android_ripple={null}
+              style={[props.style, { overflow: 'visible' }]}
+            >
+              {props.children}
+            </Pressable>
+          ),
           tabBarIcon: () => (
             <ApplePressable 
               activeScale={0.9}

@@ -111,7 +111,7 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 24, paddingVertical: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
   backBtn: { marginRight: 16 },
   headerTitle: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
-  content: { padding: 24 },
+  content: { padding: 24, paddingBottom: 130 },
   
   subtitle: { fontSize: 16, color: '#64748b', marginBottom: 24 },
 
