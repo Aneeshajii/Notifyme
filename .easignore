@@ -1,0 +1,8 @@
+# Ignore other projects in monorepo for mobile app build
+ringme-backend/
+notifyme-admin-portal/
+notifyme-web-portal/
+node_modules/
+.git/
+.claude/
+*.log
