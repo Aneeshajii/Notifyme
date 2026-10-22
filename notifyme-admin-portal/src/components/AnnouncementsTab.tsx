@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Trash2, AlertCircle, CheckCircle, Clock, Archive, Sparkles, Send } from 'lucide-react';
+import { Trash2, AlertCircle, CheckCircle, Clock, Archive, Sparkles, Send, Pause, Play } from 'lucide-react';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
 export default function AnnouncementsTab() {
-    const [activeSection, setActiveSection] = useState<'create' | 'active' | 'scheduled' | 'expired' | 'history'>('history');
+    const [activeSection, setActiveSection] = useState<'create' | 'active' | 'paused' | 'scheduled' | 'expired' | 'history'>('history');
     const [announcements, setAnnouncements] = useState<any[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     
@@ -123,6 +123,20 @@ export default function AnnouncementsTab() {
         }
     };
 
+    const handleTogglePause = async (ann: any) => {
+        const newStatus = ann.status === 'PAUSED' ? 'ACTIVE' : 'PAUSED';
+        try {
+            await axios.put(`${API_BASE}/announcements/admin/${ann.id}`, { status: newStatus }, {
+                headers: getAuthHeader()
+            });
+            await fetchAnnouncements();
+        } catch (err: any) {
+            console.error('Failed to update announcement status', err);
+            const msg = err.response?.data?.error || err.response?.data?.message || err.message;
+            alert('Failed to update status: ' + msg);
+        }
+    };
+
     const toggleDeliveryType = (type: string) => {
         if (deliveryTypes.includes(type)) {
             setDeliveryTypes(deliveryTypes.filter(t => t !== type));
@@ -133,6 +147,7 @@ export default function AnnouncementsTab() {
 
     const filteredAnnouncements = announcements.filter(a => {
         if (activeSection === 'active') return a.status === 'ACTIVE';
+        if (activeSection === 'paused') return a.status === 'PAUSED';
         if (activeSection === 'scheduled') return a.status === 'SCHEDULED';
         if (activeSection === 'expired') return a.status === 'EXPIRED';
         if (activeSection === 'history') return true; // Show all created announcements in history
@@ -140,6 +155,7 @@ export default function AnnouncementsTab() {
     });
 
     const activeCount = announcements.filter(a => a.status === 'ACTIVE').length;
+    const pausedCount = announcements.filter(a => a.status === 'PAUSED').length;
     const scheduledCount = announcements.filter(a => a.status === 'SCHEDULED').length;
     const expiredCount = announcements.filter(a => a.status === 'EXPIRED').length;
 
@@ -205,6 +221,23 @@ export default function AnnouncementsTab() {
                     }}
                 >
                     <CheckCircle size={14} color={activeSection === 'active' ? '#4ade80' : '#10b981'} /> Active ({activeCount})
+                </button>
+                <button
+                    onClick={() => setActiveSection('paused')}
+                    style={{
+                        padding: '8px 16px',
+                        background: activeSection === 'paused' ? '#0f172a' : '#f8fafc',
+                        color: activeSection === 'paused' ? 'white' : '#64748b',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: '8px',
+                        fontWeight: '600',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px'
+                    }}
+                >
+                    <Pause size={14} color={activeSection === 'paused' ? '#f59e0b' : '#d97706'} /> Paused ({pausedCount})
                 </button>
                 <button
                     onClick={() => setActiveSection('scheduled')}
@@ -443,12 +476,12 @@ export default function AnnouncementsTab() {
                                                 </span>
                                                 <span style={{ 
                                                     padding: '4px 10px', 
-                                                    background: ann.status === 'ACTIVE' ? '#ecfdf5' : (ann.status === 'SCHEDULED' ? '#eff6ff' : '#f8fafc'), 
+                                                    background: ann.status === 'ACTIVE' ? '#ecfdf5' : (ann.status === 'PAUSED' ? '#fffbeb' : (ann.status === 'SCHEDULED' ? '#eff6ff' : '#f8fafc')), 
                                                     borderRadius: '6px', 
                                                     fontSize: '12px', 
                                                     fontWeight: 'bold', 
-                                                    color: ann.status === 'ACTIVE' ? '#10b981' : (ann.status === 'SCHEDULED' ? '#3b82f6' : '#64748b'),
-                                                    border: `1px solid ${ann.status === 'ACTIVE' ? '#a7f3d0' : (ann.status === 'SCHEDULED' ? '#bfdbfe' : '#e2e8f0')}`
+                                                    color: ann.status === 'ACTIVE' ? '#10b981' : (ann.status === 'PAUSED' ? '#d97706' : (ann.status === 'SCHEDULED' ? '#3b82f6' : '#64748b')),
+                                                    border: `1px solid ${ann.status === 'ACTIVE' ? '#a7f3d0' : (ann.status === 'PAUSED' ? '#fde68a' : (ann.status === 'SCHEDULED' ? '#bfdbfe' : '#e2e8f0'))}`
                                                 }}>
                                                     ● {ann.status}
                                                 </span>
@@ -465,6 +498,24 @@ export default function AnnouncementsTab() {
                                         </div>
                                     </div>
                                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                        <button 
+                                            onClick={() => handleTogglePause(ann)} 
+                                            title={ann.status === 'PAUSED' ? 'Resume announcement' : 'Pause announcement'}
+                                            style={{ 
+                                                padding: '10px', 
+                                                background: ann.status === 'PAUSED' ? '#ecfdf5' : '#fffbeb', 
+                                                color: ann.status === 'PAUSED' ? '#059669' : '#d97706', 
+                                                border: `1px solid ${ann.status === 'PAUSED' ? '#a7f3d0' : '#fde68a'}`, 
+                                                borderRadius: '8px', 
+                                                cursor: 'pointer', 
+                                                transition: 'all 0.2s',
+                                                display: 'flex',
+                                                alignItems: 'center',
+                                                justifyContent: 'center'
+                                            }}
+                                        >
+                                            {ann.status === 'PAUSED' ? <Play size={18} /> : <Pause size={18} />}
+                                        </button>
                                         <button 
                                             onClick={() => handleDelete(ann.id)} 
                                             title="Delete announcement from history"

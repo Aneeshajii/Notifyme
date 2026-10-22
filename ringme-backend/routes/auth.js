@@ -977,7 +977,14 @@ router.delete('/sessions/all', verifyToken, async (req, res) => {
 // (Admin Route) Get all users for the Master Admin Panel
 router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
   try {
-    let users = await prisma.user.findMany();
+    const userQueryArgs = {
+      include: {
+        subscription: true
+      },
+      orderBy: { createdAt: 'desc' }
+    };
+
+    let users = await prisma.user.findMany(userQueryArgs);
     
     // Check for expired free premiums and auto-revoke
     const now = new Date();
@@ -994,7 +1001,7 @@ router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (r
     }
     
     if (madeChanges) {
-        users = await prisma.user.findMany();
+        users = await prisma.user.findMany(userQueryArgs);
     }
     
     res.json(users);
@@ -1447,7 +1454,8 @@ router.post('/users/:id/grant-premium', verifyToken, requireRole('MASTER_ADMIN')
             subscriptionId: plan ? plan.id : null,
             premiumGrantType: plan ? plan.name : null, 
             premiumExpiresAt: expiresDate 
-        }
+        },
+        include: { subscription: true }
       });
       
       // Notify the user client via socket
@@ -1475,7 +1483,8 @@ router.post('/users/:id/revoke-premium', verifyToken, requireRole('MASTER_ADMIN'
     try {
       const updatedUser = await prisma.user.update({
         where: { id: req.params.id },
-        data: { isPremium: false, subscriptionId: null, premiumGrantType: null, premiumExpiresAt: null }
+        data: { isPremium: false, subscriptionId: null, premiumGrantType: null, premiumExpiresAt: null },
+        include: { subscription: true }
       });
       
       await cleanupExcessTags(req.params.id);

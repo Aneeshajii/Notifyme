@@ -735,23 +735,57 @@ const handleLogout = async () => {
                                 <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                                     <th style={{ padding: '16px 24px', color: '#64748b' }}>Name</th>
                                     <th style={{ padding: '16px 24px', color: '#64748b' }}>Email</th>
+                                    <th style={{ padding: '16px 24px', color: '#64748b' }}>Plan</th>
                                     <th style={{ padding: '16px 24px', color: '#64748b' }}>Location</th>
                                     <th style={{ padding: '16px 24px', color: '#64748b' }}>Contact</th>
                                     <th style={{ padding: '16px 24px', color: '#64748b' }}>Joined</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {users.map(user => (
-                                    <tr key={user.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
-                                        <td style={{ padding: '16px 24px', fontWeight: 'bold', color: '#4f46e5', cursor: 'pointer' }} onClick={() => handleUserClick(user)}>
-                                            {user.name} {user.lastName || ''}
-                                        </td>
-                                        <td style={{ padding: '16px 24px', color: '#475569' }}>{user.email}</td>
-                                        <td style={{ padding: '16px 24px', color: '#475569' }}>{user.city || 'N/A'}{user.state ? `, ${user.state}` : ''}</td>
-                                        <td style={{ padding: '16px 24px', color: '#475569' }}>{user.phone || 'N/A'}</td>
-                                        <td style={{ padding: '16px 24px', color: '#475569' }}>{new Date(user.createdAt).toLocaleDateString()}</td>
-                                    </tr>
-                                ))}
+                                {users.map(user => {
+                                    const planName = user.subscription?.name || subscriptions.find(s => s.id === user.subscriptionId)?.name || (user.isPremium ? (user.premiumGrantType || 'Premium') : 'Basic');
+                                    const isPrem = !!user.isPremium || !!user.subscriptionId;
+                                    return (
+                                        <tr key={user.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                                            <td style={{ padding: '16px 24px', fontWeight: 'bold', color: '#4f46e5', cursor: 'pointer' }} onClick={() => handleUserClick(user)}>
+                                                {user.name} {user.lastName || ''}
+                                            </td>
+                                            <td style={{ padding: '16px 24px', color: '#475569' }}>{user.email}</td>
+                                            <td style={{ padding: '16px 24px' }}>
+                                                {isPrem ? (
+                                                    <span style={{ 
+                                                        background: '#fef3c7', 
+                                                        color: '#d97706', 
+                                                        padding: '4px 10px', 
+                                                        borderRadius: '9999px', 
+                                                        fontSize: '12px', 
+                                                        fontWeight: 'bold',
+                                                        border: '1px solid #fde68a',
+                                                        display: 'inline-flex',
+                                                        alignItems: 'center',
+                                                        gap: '4px'
+                                                    }}>
+                                                        ★ {planName}
+                                                    </span>
+                                                ) : (
+                                                    <span style={{ 
+                                                        background: '#f1f5f9', 
+                                                        color: '#64748b', 
+                                                        padding: '4px 10px', 
+                                                        borderRadius: '9999px', 
+                                                        fontSize: '12px', 
+                                                        fontWeight: '600'
+                                                    }}>
+                                                        Basic
+                                                    </span>
+                                                )}
+                                            </td>
+                                            <td style={{ padding: '16px 24px', color: '#475569' }}>{user.city || 'N/A'}{user.state ? `, ${user.state}` : ''}</td>
+                                            <td style={{ padding: '16px 24px', color: '#475569' }}>{user.phone || 'N/A'}</td>
+                                            <td style={{ padding: '16px 24px', color: '#475569' }}>{new Date(user.createdAt).toLocaleDateString()}</td>
+                                        </tr>
+                                    );
+                                })}
                             </tbody>
                         </table></div>
                       </div>
@@ -782,43 +816,50 @@ const handleLogout = async () => {
                                           <h2 style={{ margin: 0, color: '#0f172a' }}>{selectedUser.name} {selectedUser.lastName || ''}</h2>
                                           <p style={{ color: '#64748b', margin: '4px 0 12px' }}>{selectedUser.email}</p>
                                           
-                                          {selectedUser.isPremium ? (
-                                              <div style={{ background: '#fef3c7', padding: '12px', borderRadius: '8px', marginBottom: '16px', display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'center' }}>
-                                                  <span style={{ color: '#d97706', fontSize: '13px', fontWeight: 'bold' }}>
-                                                      {(() => {
-                                                          const plan = subscriptions.find(s => s.id === selectedUser.subscriptionId);
-                                                          return plan ? `${plan.name} (${plan.maxQrCodes} Tags)` : `Premium Member (${selectedUser.premiumGrantType || 'Paid'})`;
-                                                      })()}
-                                                  </span>
-                                                  {selectedUser.premiumExpiresAt && (
-                                                      <span style={{ color: '#b45309', fontSize: '11px' }}>
-                                                          Expires: {new Date(selectedUser.premiumExpiresAt).toLocaleDateString()}
-                                                      </span>
-                                                  )}
-                                                  <button onClick={handleRevokePremium} style={{ background: '#fef2f2', color: '#ef4444', border: '1px solid #fecaca', padding: '4px 12px', borderRadius: '100px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', marginTop: '4px' }}>
-                                                      Revoke Subscription
-                                                  </button>
-                                              </div>
-                                          ) : (
-                                              <div style={{ background: '#f8fafc', border: '1px dashed #cbd5e1', padding: '12px', borderRadius: '8px', marginBottom: '16px' }}>
-                                                  <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '8px', fontWeight: 'bold' }}>Assign Subscription:</div>
-                                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                                                      <div style={{ display: 'flex', gap: '8px' }}>
-                                                          <select value={grantPremiumType} onChange={e => setGrantPremiumType(e.target.value)} style={{ padding: '6px', borderRadius: '6px', border: '1px solid #cbd5e1', flex: 1, fontSize: '12px' }}>
-                                                              <option value="">-- Select Subscription Plan --</option>
-                                                              {subscriptions.map(plan => (
-                                                                  <option key={plan.id} value={plan.id}>{plan.name} ({plan.maxQrCodes} Tags)</option>
-                                                              ))}
-                                                          </select>
+                                          {(() => {
+                                              const isPrem = !!selectedUser.isPremium || !!selectedUser.subscriptionId;
+                                              const plan = selectedUser.subscription || subscriptions.find(s => s.id === selectedUser.subscriptionId);
+
+                                              if (isPrem) {
+                                                  return (
+                                                      <div style={{ background: '#fef3c7', padding: '12px', borderRadius: '8px', marginBottom: '16px', display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'center' }}>
+                                                          <span style={{ color: '#d97706', fontSize: '13px', fontWeight: 'bold' }}>
+                                                              {plan ? `${plan.name} (${plan.maxQrCodes} Tags)` : `Premium Member (${selectedUser.premiumGrantType || 'Paid'})`}
+                                                          </span>
+                                                          {selectedUser.premiumExpiresAt && (
+                                                              <span style={{ color: '#b45309', fontSize: '11px' }}>
+                                                                  Expires: {new Date(selectedUser.premiumExpiresAt).toLocaleDateString()}
+                                                              </span>
+                                                          )}
+                                                          <button onClick={handleRevokePremium} style={{ background: '#fef2f2', color: '#ef4444', border: '1px solid #fecaca', padding: '4px 12px', borderRadius: '100px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', marginTop: '4px' }}>
+                                                              Revoke Subscription
+                                                          </button>
                                                       </div>
-                                                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                                                          <span style={{ fontSize: '11px', color: '#64748b' }}>Expires:</span>
-                                                          <input type="date" value={grantPremiumExpiry} onChange={e => setGrantPremiumExpiry(e.target.value)} style={{ padding: '6px', borderRadius: '6px', border: '1px solid #cbd5e1', flex: 1, fontSize: '12px' }} />
+                                                  );
+                                              }
+
+                                              return (
+                                                  <div style={{ background: '#f8fafc', border: '1px dashed #cbd5e1', padding: '12px', borderRadius: '8px', marginBottom: '16px' }}>
+                                                      <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '4px', fontWeight: 'bold' }}>Current Plan: <span style={{ color: '#0f172a' }}>Basic</span></div>
+                                                      <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '8px', fontWeight: 'bold' }}>Assign Subscription:</div>
+                                                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                                                          <div style={{ display: 'flex', gap: '8px' }}>
+                                                              <select value={grantPremiumType} onChange={e => setGrantPremiumType(e.target.value)} style={{ padding: '6px', borderRadius: '6px', border: '1px solid #cbd5e1', flex: 1, fontSize: '12px' }}>
+                                                                  <option value="">-- Select Subscription Plan --</option>
+                                                                  {subscriptions.map(p => (
+                                                                      <option key={p.id} value={p.id}>{p.name} ({p.maxQrCodes} Tags)</option>
+                                                                  ))}
+                                                              </select>
+                                                          </div>
+                                                          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                                                              <span style={{ fontSize: '11px', color: '#64748b' }}>Expires:</span>
+                                                              <input type="date" value={grantPremiumExpiry} onChange={e => setGrantPremiumExpiry(e.target.value)} style={{ padding: '6px', borderRadius: '6px', border: '1px solid #cbd5e1', flex: 1, fontSize: '12px' }} />
+                                                          </div>
+                                                          <button onClick={handleGrantPremium} disabled={!grantPremiumType} style={{ background: grantPremiumType ? '#4f46e5' : '#94a3b8', color: 'white', border: 'none', borderRadius: '6px', padding: '8px 12px', cursor: grantPremiumType ? 'pointer' : 'not-allowed', fontSize: '12px', fontWeight: 'bold', width: '100%' }}>Assign Subscription</button>
                                                       </div>
-                                                      <button onClick={handleGrantPremium} disabled={!grantPremiumType} style={{ background: grantPremiumType ? '#4f46e5' : '#94a3b8', color: 'white', border: 'none', borderRadius: '6px', padding: '8px 12px', cursor: grantPremiumType ? 'pointer' : 'not-allowed', fontSize: '12px', fontWeight: 'bold', width: '100%' }}>Assign Subscription</button>
                                                   </div>
-                                              </div>
-                                          )}
+                                              );
+                                          })()}
 
                                           <button onClick={() => setIsEditingUser(true)} style={{ display: 'block', width: '100%', padding: '10px', background: '#f8fafc', color: '#0f172a', border: '1px solid #e2e8f0', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>
                                               Edit Details

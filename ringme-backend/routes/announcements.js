@@ -76,6 +76,12 @@ router.post('/admin', verifyMasterAdmin, async (req, res) => {
             console.error('Fanout announcement notification error:', fanoutErr);
         }
 
+        const io = req.app.get('io');
+        if (io) {
+            io.emit('announcement-published', announcement);
+            io.emit('announcement-updated');
+        }
+
         res.status(201).json(announcement);
     } catch (err) {
         console.error('Create announcement error:', err);
@@ -128,27 +134,32 @@ router.put('/admin/:id', verifyMasterAdmin, async (req, res) => {
     } = req.body;
 
     try {
-        let currentStatus = status;
-        if (!currentStatus) {
-            currentStatus = (publishAt && new Date(publishAt) > new Date()) ? 'SCHEDULED' : 'ACTIVE';
-        }
+        const existing = await prisma.announcement.findUnique({ where: { id } });
+        if (!existing) return res.status(404).json({ error: 'Announcement not found' });
+
+        const updateData = {};
+        if (title !== undefined) updateData.title = title;
+        if (description !== undefined) updateData.description = description;
+        if (imageUrl !== undefined) updateData.imageUrl = imageUrl;
+        if (actionButtonText !== undefined) updateData.actionButtonText = actionButtonText;
+        if (actionUrl !== undefined) updateData.actionUrl = actionUrl;
+        if (deliveryTypes !== undefined) updateData.deliveryTypes = JSON.stringify(deliveryTypes || []);
+        if (targetAudience !== undefined) updateData.targetAudience = targetAudience;
+        if (selectedUsers !== undefined) updateData.selectedUsers = selectedUsers ? JSON.stringify(selectedUsers) : null;
+        if (publishAt !== undefined) updateData.publishAt = publishAt ? new Date(publishAt) : new Date();
+        if (expiresAt !== undefined) updateData.expiresAt = expiresAt ? new Date(expiresAt) : null;
+        if (status !== undefined) updateData.status = status;
 
         const announcement = await prisma.announcement.update({
             where: { id },
-            data: {
-                title,
-                description,
-                imageUrl,
-                actionButtonText,
-                actionUrl,
-                deliveryTypes: JSON.stringify(deliveryTypes || []),
-                targetAudience,
-                selectedUsers: selectedUsers ? JSON.stringify(selectedUsers) : null,
-                publishAt: publishAt ? new Date(publishAt) : undefined,
-                expiresAt: expiresAt ? new Date(expiresAt) : null,
-                status: currentStatus
-            }
+            data: updateData
         });
+
+        const io = req.app.get('io');
+        if (io) {
+            io.emit('announcement-updated', announcement);
+        }
+
         res.json(announcement);
     } catch (err) {
         console.error('Update announcement error:', err);
@@ -173,6 +184,13 @@ router.delete('/admin/:id', verifyMasterAdmin, async (req, res) => {
         } catch (auditErr) {
             console.error('Audit log creation error:', auditErr);
         }
+
+        const io = req.app.get('io');
+        if (io) {
+            io.emit('announcement-deleted', { id: req.params.id });
+            io.emit('announcement-updated');
+        }
+
         res.json({ success: true });
     } catch (err) {
         console.error('Delete announcement error:', err);
@@ -206,8 +224,11 @@ router.get('/active', verifyToken, async (req, res) => {
 
         // Find active announcements
         const activeAnnouncements = await prisma.announcement.findMany({
-            where: { status: 'ACTIVE' }
+            where: { status: 'ACTIVE' },
+            orderBy: { createdAt: 'desc' }
         });
+
+        const isUserPremium = !!user.isPremium || !!user.subscriptionId;
 
         // Filter by audience
         let validAnnouncements = [];
@@ -215,19 +236,23 @@ router.get('/active', verifyToken, async (req, res) => {
             let include = false;
             if (ann.targetAudience === 'ALL') {
                 include = true;
-            } else if (ann.targetAudience === 'BASIC' && (!user.subscriptionId || user.subscriptionId === '')) {
+            } else if (ann.targetAudience === 'BASIC' && !isUserPremium) {
                 include = true;
-            } else if (ann.targetAudience === 'PREMIUM' && user.subscriptionId) {
+            } else if (ann.targetAudience === 'PREMIUM' && isUserPremium) {
                 include = true;
             } else if (ann.targetAudience === 'SPECIFIC' && ann.selectedUsers) {
-                const users = JSON.parse(ann.selectedUsers);
-                if (users.includes(user.id) || users.includes(user.email)) {
-                    include = true;
+                try {
+                    const users = JSON.parse(ann.selectedUsers);
+                    if (Array.isArray(users) && (users.includes(user.id) || users.includes(user.email))) {
+                        include = true;
+                    }
+                } catch {
+                    include = false;
                 }
             }
 
             if (include) {
-                // Check if user has already dismissed it
+                // Fetch user interaction state
                 const state = await prisma.userAnnouncementState.findUnique({
                     where: {
                         userId_announcementId: {
@@ -237,12 +262,20 @@ router.get('/active', verifyToken, async (req, res) => {
                     }
                 });
 
-                if (!state || !state.dismissed) {
-                    validAnnouncements.push({
-                        ...ann,
-                        deliveryTypes: JSON.parse(ann.deliveryTypes || '[]')
-                    });
+                // Show announcement properly until admin pauses or deletes it
+                let parsedDelivery = [];
+                try {
+                    parsedDelivery = JSON.parse(ann.deliveryTypes || '[]');
+                } catch {
+                    parsedDelivery = ['IN_APP'];
                 }
+
+                validAnnouncements.push({
+                    ...ann,
+                    deliveryTypes: parsedDelivery,
+                    dismissed: state?.dismissed || false,
+                    seen: state?.seen || false
+                });
             }
         }
 

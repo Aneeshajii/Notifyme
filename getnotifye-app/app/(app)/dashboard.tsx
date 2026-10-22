@@ -1,26 +1,59 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useState, useEffect } from 'react';
 import {
   View, Text, ScrollView, StyleSheet,
-  RefreshControl, Image, Platform
+  RefreshControl, Image, Platform, Linking
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from 'expo-router';
-import { ApplePressable, AppleCard } from '../../components/AppleMotion';
+import { ApplePressable } from '../../components/AppleMotion';
+import api from '../../services/api';
 
 export default function DashboardScreen() {
-  const { user, tags, refreshUserData } = useAuth();
+  const { user, tags, refreshUserData, socket } = useAuth();
   const router = useRouter();
-  const [refreshing, setRefreshing] = React.useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [announcements, setAnnouncements] = useState<any[]>([]);
 
   const activeTags = React.useMemo(() => tags.filter((t: any) => t.isActive).length, [tags]);
 
+  const fetchAnnouncements = useCallback(async () => {
+    try {
+      const res = await api.get('/announcements/active');
+      setAnnouncements(Array.isArray(res.data) ? res.data : []);
+    } catch (err) {
+      console.log('Failed to fetch announcements in dashboard:', err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchAnnouncements();
+  }, [fetchAnnouncements]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const handleUpdate = () => {
+      fetchAnnouncements();
+    };
+    socket.on('announcement-published', handleUpdate);
+    socket.on('announcement-updated', handleUpdate);
+    socket.on('announcement-deleted', handleUpdate);
+    return () => {
+      socket.off('announcement-published', handleUpdate);
+      socket.off('announcement-updated', handleUpdate);
+      socket.off('announcement-deleted', handleUpdate);
+    };
+  }, [socket, fetchAnnouncements]);
+
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
-    await refreshUserData();
+    await Promise.all([
+      refreshUserData(),
+      fetchAnnouncements()
+    ]);
     setRefreshing(false);
-  }, []);
+  }, [refreshUserData, fetchAnnouncements]);
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -29,7 +62,6 @@ export default function DashboardScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
         contentContainerStyle={{ paddingBottom: 130 }} // Extra padding for the floating tab bar scanner
       >
-
 
         <View style={styles.header}>
           <View>
@@ -43,6 +75,48 @@ export default function DashboardScreen() {
             />
           </ApplePressable>
         </View>
+
+        {/* Active Announcements Display */}
+        {announcements.length > 0 && (
+          <View style={styles.announcementContainer}>
+            {announcements.map((ann: any) => (
+              <ApplePressable
+                key={ann.id}
+                onPress={() => ann.actionUrl ? Linking.openURL(ann.actionUrl) : null}
+                activeScale={0.98}
+                style={styles.announcementCard}
+              >
+                <View style={styles.announcementHeader}>
+                  <View style={styles.announcementBadge}>
+                    <Ionicons name="megaphone" size={13} color="#4f46e5" />
+                    <Text style={styles.announcementBadgeText}>ANNOUNCEMENT</Text>
+                  </View>
+                  <Text style={styles.announcementTime}>
+                    {new Date(ann.createdAt).toLocaleDateString()}
+                  </Text>
+                </View>
+
+                {!!ann.imageUrl && (
+                  <Image 
+                    source={{ uri: ann.imageUrl.startsWith('/') ? api.defaults.baseURL?.replace('/api', '') + ann.imageUrl : ann.imageUrl }} 
+                    style={styles.announcementImage} 
+                    resizeMode="cover" 
+                  />
+                )}
+
+                <Text style={styles.announcementTitle}>{ann.title}</Text>
+                <Text style={styles.announcementDescription}>{ann.description}</Text>
+
+                {!!ann.actionUrl && !!ann.actionButtonText && (
+                  <View style={styles.announcementActionButton}>
+                    <Text style={styles.announcementActionText}>{ann.actionButtonText}</Text>
+                    <Ionicons name="arrow-forward" size={14} color="#ffffff" style={{ marginLeft: 6 }} />
+                  </View>
+                )}
+              </ApplePressable>
+            ))}
+          </View>
+        )}
 
         <View style={styles.centerContainer}>
           <ApplePressable onPress={() => router.push('/(app)/tags')} activeScale={0.97} style={styles.bigTagCard}>
@@ -154,4 +228,84 @@ const styles = StyleSheet.create({
   },
   gridIcon: { marginBottom: 10 },
   gridText: { fontSize: 16, fontWeight: '600', color: '#0f172a', letterSpacing: -0.3 },
+
+  announcementContainer: {
+    paddingHorizontal: 24,
+    marginBottom: 24,
+    gap: 12,
+  },
+  announcementCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 24,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    padding: 20,
+    shadowColor: '#0f172a',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.05,
+    shadowRadius: 20,
+    elevation: 3,
+    borderWidth: 1,
+    borderColor: 'rgba(79, 70, 229, 0.12)',
+  },
+  announcementHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  announcementBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#eef2ff',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 100,
+    gap: 5,
+  },
+  announcementBadgeText: {
+    color: '#4f46e5',
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  announcementTime: {
+    fontSize: 12,
+    color: '#94a3b8',
+    fontWeight: '500',
+  },
+  announcementImage: {
+    width: '100%',
+    height: 160,
+    borderRadius: 16,
+    marginBottom: 14,
+    backgroundColor: '#f1f5f9',
+  },
+  announcementTitle: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#0f172a',
+    letterSpacing: -0.4,
+    marginBottom: 6,
+  },
+  announcementDescription: {
+    fontSize: 14,
+    color: '#475569',
+    lineHeight: 21,
+    marginBottom: 12,
+  },
+  announcementActionButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#4f46e5',
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 14,
+    marginTop: 4,
+  },
+  announcementActionText: {
+    color: '#ffffff',
+    fontSize: 14,
+    fontWeight: '700',
+  },
 });

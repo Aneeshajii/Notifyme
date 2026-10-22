@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Tabs, useRouter } from 'expo-router';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, Pressable } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, Pressable, AppState } from 'react-native';
 import api from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
@@ -8,7 +8,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { ApplePressable } from '../../components/AppleMotion';
 
 export default function AppLayout() {
-  const { messages, user, incomingCall, callAccepted, acceptCall, rejectCall, endCall } = useAuth();
+  const { messages, user, incomingCall, callAccepted, acceptCall, rejectCall, endCall, socket } = useAuth();
   const router = useRouter();
   const unreadCount = useMemo(
     () => messages.filter((m: any) => m.status !== 'read' && m.senderRole === 'scanner').length,
@@ -84,14 +84,37 @@ export default function AppLayout() {
 
   useEffect(() => {
     fetchAnnouncements();
+
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        fetchAnnouncements();
+      }
+    });
+
+    return () => {
+      sub.remove();
+    };
   }, []);
+
+  useEffect(() => {
+    if (!socket) return;
+    const handleUpdate = () => {
+      fetchAnnouncements();
+    };
+    socket.on('announcement-published', handleUpdate);
+    socket.on('announcement-updated', handleUpdate);
+    socket.on('announcement-deleted', handleUpdate);
+    return () => {
+      socket.off('announcement-published', handleUpdate);
+      socket.off('announcement-updated', handleUpdate);
+      socket.off('announcement-deleted', handleUpdate);
+    };
+  }, [socket]);
 
   const fetchAnnouncements = async () => {
     try {
       const res = await api.get('/announcements/active');
-      if (res.data && res.data.length > 0) {
-        setAnnouncements(res.data);
-      }
+      setAnnouncements(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       console.log('Failed to fetch announcements:', err);
     }
@@ -99,7 +122,6 @@ export default function AppLayout() {
 
   const handleDismiss = (id: string) => {
     setAnnouncements(prev => prev.filter(a => a.id !== id));
-    // Optionally call an endpoint to mark as seen, but for now just dismiss locally for the session
   };
 
   return (

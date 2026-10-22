@@ -146,14 +146,21 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
         const expiresAt = new Date();
         expiresAt.setDate(expiresAt.getDate() + 30); // Standard 30 day cycle
 
+        const plan = await prisma.subscriptionPlan.findUnique({ where: { id: payment.subscriptionPlanId } });
+        const existingUser = await prisma.user.findUnique({ where: { id: req.user.id } });
+        const isMasterOrAdmin = existingUser?.role === 'MASTER_ADMIN' || existingUser?.role === 'ADMIN';
+
         const updatedUser = await prisma.user.update({
             where: { id: req.user.id },
             data: {
                 isPremium: true,
                 premiumExpiresAt: expiresAt,
                 subscriptionId: payment.subscriptionPlanId,
+                premiumGrantType: plan ? plan.name : 'Subscription',
+                role: isMasterOrAdmin ? existingUser.role : 'PREMIUM_USER',
                 pendingSubscriptionId: null
-            }
+            },
+            include: { subscription: true }
         });
 
         await prisma.payment.update({
