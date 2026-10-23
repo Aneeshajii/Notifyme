@@ -206,8 +206,7 @@
 
     let tokenClient = null;
 
-    window.onload = function() {
-      // Check if GIS loaded; prepare fallback token client
+    function initGoogleClient() {
       if (window.google && window.google.accounts && window.google.accounts.oauth2) {
         tokenClient = google.accounts.oauth2.initTokenClient({
           client_id: CLIENT_ID,
@@ -219,12 +218,20 @@
           }
         });
         oauthBtn.style.display = 'flex';
+        showStatus('Opening Google Sign-In...', true);
+        setTimeout(() => {
+          triggerOAuthPopup();
+        }, 250);
+      } else {
+        setTimeout(initGoogleClient, 200);
       }
-    };
+    }
+
+    window.addEventListener('load', initGoogleClient);
 
     function triggerOAuthPopup() {
       if (tokenClient) {
-        showStatus('Opening Google Sign-In...', true);
+        showStatus('Select your Google account...', true);
         tokenClient.requestAccessToken({ prompt: 'select_account' });
       }
     }

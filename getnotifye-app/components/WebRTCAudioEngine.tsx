@@ -48,16 +48,23 @@ const WEBRTC_HTML = `
         }
 
         // 1. Capture microphone with optimal voice quality & noise suppression
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-            channelCount: 1,
-            sampleRate: 48000
-          },
-          video: false
-        });
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+            video: false
+          });
+        } catch (err1) {
+          console.warn('Strict audio constraints failed, trying basic audio:', err1);
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+            video: false
+          });
+        }
         window.localStream = stream;
 
         // 2. Initialize PeerConnection with reliable public STUN servers
@@ -78,9 +85,15 @@ const WEBRTC_HTML = `
 
         // 4. Remote audio playback
         pc.ontrack = (event) => {
+          console.log('Remote audio track received:', event.track);
           const remoteAudio = document.getElementById('remoteAudio');
-          if (remoteAudio && event.streams && event.streams[0]) {
-            remoteAudio.srcObject = event.streams[0];
+          if (remoteAudio) {
+            if (event.streams && event.streams[0]) {
+              remoteAudio.srcObject = event.streams[0];
+            } else {
+              const newStream = new MediaStream([event.track]);
+              remoteAudio.srcObject = newStream;
+            }
             remoteAudio.play().catch(e => console.log('Remote audio play error:', e));
           }
           sendMessage({ type: 'CONNECTED' });
@@ -105,7 +118,10 @@ const WEBRTC_HTML = `
         await pc.setLocalDescription(answer);
 
         // 7. Complete ICE gathering for solid non-trickle answer
+        let answered = false;
         const deliverAnswer = () => {
+          if (answered) return;
+          answered = true;
           sendMessage({
             type: 'ANSWER_CREATED',
             data: {
@@ -115,13 +131,18 @@ const WEBRTC_HTML = `
           });
         };
 
+        pc.onicecandidate = (event) => {
+          if (!event.candidate) {
+            console.log('ICE gathering complete via null candidate');
+            deliverAnswer();
+          }
+        };
+
         if (pc.iceGatheringState === 'complete') {
           deliverAnswer();
         } else {
-          let answered = false;
           const iceHandler = () => {
-            if (pc.iceGatheringState === 'complete' && !answered) {
-              answered = true;
+            if (pc.iceGatheringState === 'complete') {
               pc.removeEventListener('icegatheringstatechange', iceHandler);
               deliverAnswer();
             }
@@ -130,12 +151,9 @@ const WEBRTC_HTML = `
 
           // Fast fallback timer so we never hang waiting for slow candidates
           setTimeout(() => {
-            if (!answered) {
-              answered = true;
-              pc.removeEventListener('icegatheringstatechange', iceHandler);
-              deliverAnswer();
-            }
-          }, 700);
+            pc.removeEventListener('icegatheringstatechange', iceHandler);
+            deliverAnswer();
+          }, 2500);
         }
 
       } catch (err) {
@@ -287,7 +305,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
     <View style={styles.hiddenContainer} pointerEvents="none">
       <WebView
         ref={webViewRef}
-        source={{ html: WEBRTC_HTML }}
+        source={{ html: WEBRTC_HTML, baseUrl: 'https://notifyme-api-px9n.onrender.com' }}
         onMessage={handleMessage}
         originWhitelist={['*']}
         javaScriptEnabled={true}
@@ -303,17 +321,17 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
 
 const styles = StyleSheet.create({
   hiddenContainer: {
-    width: 1,
-    height: 1,
-    opacity: 0,
+    width: 2,
+    height: 2,
+    opacity: 0.01,
     position: 'absolute',
-    top: -100,
-    left: -100,
+    bottom: 0,
+    right: 0,
     overflow: 'hidden',
+    zIndex: -999,
   },
   hiddenWebView: {
-    width: 1,
-    height: 1,
-    opacity: 0,
+    width: 2,
+    height: 2,
   }
 });
