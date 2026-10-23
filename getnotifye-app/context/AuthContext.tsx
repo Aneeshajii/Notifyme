@@ -62,18 +62,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [callAccepted, setCallAccepted] = useState(false);
   const [callState, setCallState] = useState<CallVisualState>('idle');
   const socketRef = useRef<Socket | null>(null);
+  const userRef = useRef<User | null>(null);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   // Connect socket when user logs in
   const connectSocket = (userId: string, token: string) => {
+    if (socketRef.current?.connected) {
+      console.log('Socket already connected, re-verifying room for:', userId);
+      socketRef.current.emit('join-owner-room', { userId, token });
+      return;
+    }
     if (socketRef.current) socketRef.current.disconnect();
     const s = io(SOCKET_URL, {
-      transports: ['websocket'],
+      transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
     });
     s.on('connect', () => {
-      console.log('Socket connected');
+      console.log('Socket connected, joining room:', userId);
+      s.emit('join-owner-room', { userId, token });
+    });
+    s.on('reconnect', () => {
+      console.log('Socket reconnected, joining room:', userId);
       s.emit('join-owner-room', { userId, token });
     });
     s.on(`user-${userId}-new-message`, (msg: any) => {
@@ -207,9 +220,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const appStateSub = AppState.addEventListener('change', async (nextState) => {
       if (nextState === 'active') {
         const token = await SecureStore.getItemAsync('userToken');
-        if (token && user && (!socketRef.current || !socketRef.current.connected)) {
-          console.log('App resumed, restoring socket connection');
-          connectSocket(user.id, token);
+        const currentUser = userRef.current;
+        if (token && currentUser) {
+          if (!socketRef.current || !socketRef.current.connected) {
+            console.log('App resumed, restoring socket connection');
+            connectSocket(currentUser.id, token);
+          } else {
+            console.log('App resumed, re-verifying room');
+            socketRef.current.emit('join-owner-room', { userId: currentUser.id, token });
+          }
         }
       }
     });
@@ -219,7 +238,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       appStateSub.remove();
       socketRef.current?.disconnect();
     };
-  }, [user]);
+  }, []);
 
   const login = async (email: string, password: string) => {
     const res = await api.post('/auth/login', { email, password });

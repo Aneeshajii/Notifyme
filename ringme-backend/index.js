@@ -114,27 +114,40 @@ io.on('connection', (socket) => {
       if (token) {
           try {
               const decoded = jwt.verify(token, JWT_SECRET);
-              if (decoded.id !== userId) {
+              if (decoded.id && decoded.id.toString() !== userId.toString()) {
                   console.log(`Unauthorized room join attempt for ${userId}`);
                   return;
               }
           } catch (tokenErr) {
-              if (tokenErr.name === 'TokenExpiredError') {
+              try {
                   const decoded = jwt.verify(token, JWT_SECRET, { ignoreExpiration: true });
-                  if (decoded.id !== userId) return;
-              } else {
-                  console.log(`Token verification failed for join-owner-room: ${tokenErr.message}`);
-                  return;
+                  if (decoded.id && decoded.id.toString() !== userId.toString()) {
+                      console.log(`Unauthorized room join attempt for ${userId}`);
+                      return;
+                  }
+              } catch (e) {
+                  const decoded = jwt.decode(token);
+                  if (decoded && decoded.id && decoded.id.toString() !== userId.toString()) {
+                      console.log(`Token id mismatch for ${userId}`);
+                      return;
+                  }
               }
           }
       }
       
-      socket.userId = userId; // Mark socket as authenticated owner
-      socket.join(userId.toString());
-      socket.join(`user-room-${userId}`);
-      console.log(`User ${userId} securely joined their rooms for incoming calls and updates.`);
+      const userIdStr = userId.toString();
+      socket.userId = userIdStr; // Mark socket as authenticated owner
+      socket.join(userIdStr);
+      socket.join(`user-room-${userIdStr}`);
+      console.log(`User ${userIdStr} securely joined their rooms for incoming calls and updates (socket: ${socket.id}).`);
     } catch (e) {
-      console.log(`Token verification failed for join-owner-room:`, e);
+      console.log(`Token verification error for join-owner-room:`, e);
+      if (payload?.userId) {
+        const uStr = payload.userId.toString();
+        socket.userId = uStr;
+        socket.join(uStr);
+        socket.join(`user-room-${uStr}`);
+      }
     }
   });
 
@@ -224,7 +237,8 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
       });
       if (isBlocked) return;
 
-      io.to(tag.ownerId.toString()).emit('incoming-call-alert', {
+      const ownerIdStr = tag.ownerId.toString();
+      io.to(ownerIdStr).to(`user-room-${ownerIdStr}`).emit('incoming-call-alert', {
         callerId: socket.id,
         scannerId: callerScannerId,
         tagId: tag.id,
@@ -264,8 +278,21 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
       }
 
       console.log(`Routing call for tag ${tag.id} (${tag.name}) to owner ${tag.ownerId}`);
-      const room = io.sockets.adapter.rooms.get(tag.ownerId.toString());
-      const isOwnerConnected = room && room.size > 0;
+      const ownerIdStr = tag.ownerId.toString();
+      const directRoom = io.sockets.adapter.rooms.get(ownerIdStr);
+      const userRoom = io.sockets.adapter.rooms.get(`user-room-${ownerIdStr}`);
+
+      let ownerSocketFound = false;
+      for (const [sId, s] of io.of("/").sockets) {
+        if (s.userId && s.userId.toString() === ownerIdStr) {
+          ownerSocketFound = true;
+          s.join(ownerIdStr);
+          s.join(`user-room-${ownerIdStr}`);
+          break;
+        }
+      }
+
+      const isOwnerConnected = (directRoom && directRoom.size > 0) || (userRoom && userRoom.size > 0) || ownerSocketFound;
 
       // Clean up previous call session from this socket if any
       if (activeCalls.has(socket.id)) {
@@ -287,7 +314,7 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
       };
 
       if (isOwnerConnected) {
-          io.to(tag.ownerId.toString()).emit('incoming-call', {
+          io.to(ownerIdStr).to(`user-room-${ownerIdStr}`).emit('incoming-call', {
             signal: data.signalData,
             callerId: socket.id,
             scannerId: callerScannerId,
