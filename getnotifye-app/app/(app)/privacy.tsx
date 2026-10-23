@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, Switch, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Switch, TouchableOpacity, Alert, ActivityIndicator, BackHandler } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import api from '../../services/api';
+import { ApplePressable } from '../../components/AppleMotion';
 
 export default function PrivacyScreen() {
   const router = useRouter();
@@ -48,6 +49,19 @@ export default function PrivacyScreen() {
     }
   };
 
+  const handleBack = () => {
+    router.replace('/(app)/profile');
+  };
+
+  useEffect(() => {
+    const backAction = () => {
+      handleBack();
+      return true;
+    };
+    const backHandler = BackHandler.addEventListener('hardwareBackPress', backAction);
+    return () => backHandler.remove();
+  }, []);
+
   const SeniorToggle = ({ title, description, checked, onChange }: any) => (
     <View style={styles.toggleContainer}>
       <View style={styles.toggleTextContainer}>
@@ -61,6 +75,9 @@ export default function PrivacyScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
+        <ApplePressable onPress={handleBack} style={styles.backBtn} activeScale={0.92}>
+          <Ionicons name="arrow-back" size={24} color="#0f172a" />
+        </ApplePressable>
         <Text style={styles.headerTitle}>Privacy Center</Text>
       </View>
       <ScrollView contentContainerStyle={styles.content}>
@@ -111,7 +128,7 @@ export default function PrivacyScreen() {
             <TouchableOpacity 
               key={i} 
               style={styles.legalBtn}
-              onPress={() => router.push(`/(app)/legal?page=${item.key}` as any)}
+              onPress={() => router.push(`/(app)/legal?page=${item.key}&from=privacy` as any)}
             >
               <Text style={styles.legalBtnText}>{item.name}</Text>
               <Ionicons name="arrow-forward" size={16} color="#94a3b8" />
@@ -154,8 +171,9 @@ export default function PrivacyScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc' },
-  header: { paddingHorizontal: 24, paddingVertical: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
-  headerTitle: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 14, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  backBtn: { padding: 8, marginRight: 12, marginLeft: -8 },
+  headerTitle: { fontSize: 20, fontWeight: '800', color: '#0f172a' },
   content: { padding: 24, paddingBottom: 130 },
   sectionHeader: { fontSize: 20, fontWeight: '700', color: '#0f172a', marginBottom: 16 },
   toggleContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', padding: 16, borderRadius: 16, marginBottom: 12, borderWidth: 1, borderColor: '#e2e8f0' },

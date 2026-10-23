@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, Linking, Image, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, Linking, Image, Platform, BackHandler } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE, RAZORPAY_KEY_ID } from '../../constants/config';
@@ -18,6 +18,19 @@ export default function SubscriptionsScreen() {
   const [checkoutVisible, setCheckoutVisible] = useState(false);
   const [orderInfo, setOrderInfo] = useState<RazorpayOrderInfo | null>(null);
   const [activePlan, setActivePlan] = useState<any>(null);
+
+  const handleBack = () => {
+    router.replace('/(app)/profile');
+  };
+
+  useEffect(() => {
+    const backAction = () => {
+      handleBack();
+      return true;
+    };
+    const backHandler = BackHandler.addEventListener('hardwareBackPress', backAction);
+    return () => backHandler.remove();
+  }, []);
 
   useEffect(() => {
     const fetchPlans = async () => {
@@ -112,7 +125,7 @@ export default function SubscriptionsScreen() {
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
       <View style={styles.header}>
-        <ApplePressable onPress={() => router.back()} style={styles.backButton} activeScale={0.92}>
+        <ApplePressable onPress={handleBack} style={styles.backButton} activeScale={0.92}>
           <Ionicons name="arrow-back" size={24} color="#0f172a" />
         </ApplePressable>
         <Text style={styles.headerTitle}>Subscription</Text>
@@ -266,11 +279,11 @@ export default function SubscriptionsScreen() {
             {"\n"}• Instant activation for vehicle QR tags, caller privacy masking, and emergency alerts.
           </Text>
           <View style={styles.legalLinksRow}>
-            <ApplePressable onPress={() => router.push('/(app)/legal?page=terms')} activeScale={0.95}>
+            <ApplePressable onPress={() => router.push('/(app)/legal?page=terms&from=subscriptions')} activeScale={0.95}>
               <Text style={styles.legalLinkText}>Terms of Use</Text>
             </ApplePressable>
             <Text style={styles.legalDivider}>•</Text>
-            <ApplePressable onPress={() => router.push('/(app)/legal?page=privacy-policy')} activeScale={0.95}>
+            <ApplePressable onPress={() => router.push('/(app)/legal?page=privacy-policy&from=subscriptions')} activeScale={0.95}>
               <Text style={styles.legalLinkText}>Privacy Policy</Text>
             </ApplePressable>
           </View>

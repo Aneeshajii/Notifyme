@@ -1,5 +1,5 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, BackHandler } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
@@ -89,15 +89,32 @@ const LEGAL_CONTENT: Record<string, { title: string, renderContent: () => React.
 
 export default function LegalScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams<{ page: string }>();
+  const params = useLocalSearchParams<{ page: string; from?: string }>();
   
   const contentKey = params.page || 'privacy-policy';
   const data = LEGAL_CONTENT[contentKey] || LEGAL_CONTENT['privacy-policy'];
 
+  const handleBack = () => {
+    if (params.from === 'subscriptions') {
+      router.replace('/(app)/subscriptions');
+    } else {
+      router.replace('/(app)/privacy');
+    }
+  };
+
+  useEffect(() => {
+    const backAction = () => {
+      handleBack();
+      return true;
+    };
+    const backHandler = BackHandler.addEventListener('hardwareBackPress', backAction);
+    return () => backHandler.remove();
+  }, [params.from]);
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity onPress={handleBack} style={styles.backBtn}>
           <Ionicons name="chevron-back" size={28} color="#007AFF" />
           <Text style={styles.backBtnText}>Back</Text>
         </TouchableOpacity>

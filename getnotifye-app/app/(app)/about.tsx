@@ -1,16 +1,32 @@
-import React from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import React, { useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, BackHandler } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { useRouter } from 'expo-router';
+import { ApplePressable } from '../../components/AppleMotion';
 
 export default function AboutScreen() {
+  const router = useRouter();
+
+  const handleBack = () => {
+    router.replace('/(app)/profile');
+  };
+
+  useEffect(() => {
+    const backAction = () => {
+      handleBack();
+      return true;
+    };
+    const backHandler = BackHandler.addEventListener('hardwareBackPress', backAction);
+    return () => backHandler.remove();
+  }, []);
+
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <ApplePressable onPress={handleBack} style={styles.backBtn} activeScale={0.92}>
           <Ionicons name="arrow-back" size={24} color="#0f172a" />
-        </TouchableOpacity>
+        </ApplePressable>
         <Text style={styles.headerTitle}>About Us</Text>
       </View>
       

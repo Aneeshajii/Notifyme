@@ -148,6 +148,7 @@ export default function AppLayout() {
       </View>
     )}
     <Tabs
+      backBehavior="history"
       detachInactiveScreens={false}
       screenOptions={{
         headerShown: false,

@@ -1,14 +1,28 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, Alert, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Alert, ActivityIndicator, Platform, BackHandler } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { useRouter } from 'expo-router';
 import api from '../../services/api';
 import { ApplePressable } from '../../components/AppleMotion';
 
 export default function SupportScreen() {
+  const router = useRouter();
   const [tickets, setTickets] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const handleBack = () => {
+    router.replace('/(app)/profile');
+  };
+
+  useEffect(() => {
+    const backAction = () => {
+      handleBack();
+      return true;
+    };
+    const backHandler = BackHandler.addEventListener('hardwareBackPress', backAction);
+    return () => backHandler.remove();
+  }, []);
 
   useEffect(() => {
     fetchMyTickets();
@@ -37,7 +51,7 @@ export default function SupportScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
-        <ApplePressable onPress={() => router.back()} style={styles.backBtn} activeScale={0.92}>
+        <ApplePressable onPress={handleBack} style={styles.backBtn} activeScale={0.92}>
           <Ionicons name="arrow-back" size={24} color="#0f172a" />
         </ApplePressable>
         <Text style={styles.headerTitle}>Support Center</Text>
@@ -64,7 +78,7 @@ export default function SupportScreen() {
           </View>
           <Text style={styles.cardTitle}>Contact Customer Care</Text>
           <Text style={styles.cardDesc}>Submit a ticket directly to our support team.</Text>
-          <ApplePressable style={styles.btnPrimary} onPress={() => router.push('/(app)/contact')} activeScale={0.97}>
+          <ApplePressable style={styles.btnPrimary} onPress={() => router.push('/(app)/contact?from=support')} activeScale={0.97}>
             <Text style={styles.btnPrimaryText}>Create Ticket</Text>
           </ApplePressable>
         </View>
@@ -75,7 +89,7 @@ export default function SupportScreen() {
           </View>
           <Text style={styles.cardTitle}>Report Abuse</Text>
           <Text style={styles.cardDesc}>Report suspicious activity, scam, or abusive messages.</Text>
-          <ApplePressable style={styles.btnDanger} onPress={() => router.push('/(app)/contact')} activeScale={0.97}>
+          <ApplePressable style={styles.btnDanger} onPress={() => router.push('/(app)/contact?from=support')} activeScale={0.97}>
             <Text style={styles.btnDangerText}>Report Issue</Text>
           </ApplePressable>
         </View>

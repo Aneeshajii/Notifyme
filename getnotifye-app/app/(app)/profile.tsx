@@ -136,7 +136,7 @@ export default function ProfileScreen() {
             <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
           </ApplePressable>
           
-          <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/contact')} activeScale={0.98}>
+          <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/contact?from=profile')} activeScale={0.98}>
             <View style={styles.menuIconBox}>
               <Ionicons name="mail-outline" size={20} color="#0f172a" />
             </View>

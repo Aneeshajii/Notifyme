@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, Alert, ActivityIndicator, Platform } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, StyleSheet, ScrollView, TextInput, Alert, ActivityIndicator, Platform, BackHandler } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
 import api from '../../services/api';
 import { ApplePressable } from '../../components/AppleMotion';
 
@@ -15,9 +15,28 @@ const ISSUE_OPTIONS = [
 ];
 
 export default function ContactScreen() {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ from?: string }>();
   const [issueType, setIssueType] = useState('General Inquiry');
   const [description, setDescription] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleBack = () => {
+    if (params.from === 'support') {
+      router.replace('/(app)/support');
+    } else {
+      router.replace('/(app)/profile');
+    }
+  };
+
+  useEffect(() => {
+    const backAction = () => {
+      handleBack();
+      return true;
+    };
+    const backHandler = BackHandler.addEventListener('hardwareBackPress', backAction);
+    return () => backHandler.remove();
+  }, [params.from]);
 
   const handleSelectIssue = () => {
     Alert.alert(
@@ -46,7 +65,7 @@ export default function ContactScreen() {
         priority: issueType.includes('Abuse') ? 'high' : 'medium'
       });
       Alert.alert('Success', 'Your support ticket has been submitted successfully! We will contact you soon.', [
-        { text: 'OK', onPress: () => router.back() }
+        { text: 'OK', onPress: handleBack }
       ]);
     } catch (err: any) {
       Alert.alert('Submission Error', err?.response?.data?.error || 'Failed to submit support ticket. Please check your connection.');
@@ -58,7 +77,7 @@ export default function ContactScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
-        <ApplePressable onPress={() => router.back()} style={styles.backBtn} activeScale={0.92}>
+        <ApplePressable onPress={handleBack} style={styles.backBtn} activeScale={0.92}>
           <Ionicons name="arrow-back" size={24} color="#0f172a" />
         </ApplePressable>
         <Text style={styles.headerTitle}>Contact Us</Text>
