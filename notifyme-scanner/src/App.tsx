@@ -171,14 +171,37 @@ function ScannerProfile() {
   }, [stream, chatMessages, uuid]);
 
   const initiateCall = () => {
-    navigator.mediaDevices.getUserMedia({ video: false, audio: true }).then((currentStream) => {
+    if (tagData) {
+      // Send instant ringing alert to wake recipient up without waiting for ICE gathering
+      socket.emit('call-ringing', {
+        tagId: tagData.id,
+        callerId: socket.id,
+        scannerId: scannerId.current
+      });
+    }
+
+    navigator.mediaDevices.getUserMedia({
+      video: false,
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      }
+    }).then((currentStream) => {
       setStream(currentStream);
       setIsCalling(true);
 
       const peer = new Peer({
         initiator: true,
         trickle: false,
-        stream: currentStream
+        stream: currentStream,
+        config: {
+          iceServers: [
+            { urls: 'stun:stun.l.google.com:19302' },
+            { urls: 'stun:stun1.l.google.com:19302' },
+            { urls: 'stun:stun2.l.google.com:19302' }
+          ]
+        }
       });
 
       peer.on('signal', (data: any) => {
@@ -195,7 +218,7 @@ function ScannerProfile() {
       peer.on('stream', (remoteStream: MediaStream) => {
         if (ownerAudio.current) {
           ownerAudio.current.srcObject = remoteStream;
-          ownerAudio.current.play();
+          ownerAudio.current.play().catch(e => console.log('Audio autoplay error:', e));
         }
       });
 
@@ -398,7 +421,7 @@ function ScannerProfile() {
 
   return (
     <div style={{ minHeight: '100vh', background: '#f8fafc', paddingBottom: '60px' }}>
-      <audio ref={ownerAudio} />
+      <audio ref={ownerAudio} autoPlay playsInline />
       
       {/* Trustful Branding Banner */}
       <div style={{ background: 'rgba(255,255,255,0.8)', backdropFilter: 'blur(12px)', padding: '16px', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px', borderBottom: '1px solid rgba(0,0,0,0.05)', position: 'sticky', top: 0, zIndex: 50 }}>

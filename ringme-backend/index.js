@@ -205,6 +205,36 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
   }
 }
 
+  // Pre-call ringing alert for instant recipient wake-up (eliminates ICE gathering delay)
+  socket.on('call-ringing', async (data) => {
+    try {
+      let tag = null;
+      if (data.tagId) {
+        tag = await prisma.tag.findUnique({ where: { id: data.tagId } });
+        if (!tag) tag = await prisma.tag.findUnique({ where: { tagId: data.tagId } });
+      }
+      if (!tag && data.userToCall) {
+        tag = await prisma.tag.findFirst({ where: { ownerId: data.userToCall } });
+      }
+      if (!tag) return;
+
+      const callerScannerId = data.scannerId || data.callerId || "anonymous";
+      const isBlocked = await prisma.blockedScanner.findUnique({
+        where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId: callerScannerId } }
+      });
+      if (isBlocked) return;
+
+      io.to(tag.ownerId.toString()).emit('incoming-call-alert', {
+        callerId: socket.id,
+        scannerId: callerScannerId,
+        tagId: tag.id,
+        tagName: tag.name
+      });
+    } catch (e) {
+      console.error('call-ringing error:', e);
+    }
+  });
+
   // Scanner initiates a call
   socket.on('call-owner', async (data) => {
     try {
@@ -421,29 +451,52 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
     io.to(data.to).emit('message-read', { messageId: data.messageId, tagId: data.tagId });
   });
 
+  socket.on('ice-candidate', (data) => {
+    if (data?.to) {
+      io.to(data.to).emit('ice-candidate', {
+        candidate: data.candidate,
+        from: socket.id
+      });
+    }
+  });
+
   socket.on('disconnect', async () => {
     console.log('Client disconnected:', socket.id);
 
     // If disconnected socket was a caller in an active call
     const callerSession = activeCalls.get(socket.id);
     if (callerSession && !callerSession.logged) {
-      if (callerSession.ringingTimer) clearTimeout(callerSession.ringingTimer);
-      callerSession.logged = true;
-      let status = 'missed';
-      let duration = 0;
-      if (callerSession.status === 'connected' && callerSession.startedAt) {
-        status = 'completed';
-        duration = Math.max(1, Math.floor((Date.now() - callerSession.startedAt) / 1000));
+      if (callerSession.status === 'connected') {
+        // 10-second grace period for transient network reconnections
+        callerSession.disconnectTimer = setTimeout(async () => {
+          const check = activeCalls.get(socket.id);
+          if (check && !check.logged) {
+            check.logged = true;
+            const duration = check.startedAt ? Math.max(1, Math.floor((Date.now() - check.startedAt) / 1000)) : 0;
+            await recordCallEvent({
+              tagId: check.tagId,
+              ownerId: check.ownerId,
+              scannerId: check.scannerId,
+              status: 'completed',
+              duration
+            });
+            io.to(check.ownerId.toString()).emit('call-ended');
+            activeCalls.delete(socket.id);
+          }
+        }, 10000);
+      } else {
+        if (callerSession.ringingTimer) clearTimeout(callerSession.ringingTimer);
+        callerSession.logged = true;
+        await recordCallEvent({
+          tagId: callerSession.tagId,
+          ownerId: callerSession.ownerId,
+          scannerId: callerSession.scannerId,
+          status: 'missed',
+          duration: 0
+        });
+        io.to(callerSession.ownerId.toString()).emit('call-ended');
+        activeCalls.delete(socket.id);
       }
-      await recordCallEvent({
-        tagId: callerSession.tagId,
-        ownerId: callerSession.ownerId,
-        scannerId: callerSession.scannerId,
-        status,
-        duration
-      });
-      io.to(callerSession.ownerId.toString()).emit('call-ended');
-      activeCalls.delete(socket.id);
     }
 
     // If disconnected socket was an owner
@@ -451,23 +504,35 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
       const ownerSessions = [...activeCalls.values()].filter(c => c.ownerId.toString() === socket.userId.toString());
       for (const s of ownerSessions) {
         if (!s.logged) {
-          if (s.ringingTimer) clearTimeout(s.ringingTimer);
-          s.logged = true;
-          let status = 'missed';
-          let duration = 0;
-          if (s.status === 'connected' && s.startedAt) {
-            status = 'completed';
-            duration = Math.max(1, Math.floor((Date.now() - s.startedAt) / 1000));
+          if (s.status === 'connected') {
+            s.disconnectTimer = setTimeout(async () => {
+              if (!s.logged) {
+                s.logged = true;
+                const duration = s.startedAt ? Math.max(1, Math.floor((Date.now() - s.startedAt) / 1000)) : 0;
+                await recordCallEvent({
+                  tagId: s.tagId,
+                  ownerId: s.ownerId,
+                  scannerId: s.scannerId,
+                  status: 'completed',
+                  duration
+                });
+                io.to(s.callerSocketId).emit('call-ended');
+                activeCalls.delete(s.callerSocketId);
+              }
+            }, 10000);
+          } else {
+            if (s.ringingTimer) clearTimeout(s.ringingTimer);
+            s.logged = true;
+            await recordCallEvent({
+              tagId: s.tagId,
+              ownerId: s.ownerId,
+              scannerId: s.scannerId,
+              status: 'missed',
+              duration: 0
+            });
+            io.to(s.callerSocketId).emit('call-ended');
+            activeCalls.delete(s.callerSocketId);
           }
-          await recordCallEvent({
-            tagId: s.tagId,
-            ownerId: s.ownerId,
-            scannerId: s.scannerId,
-            status,
-            duration
-          });
-          io.to(s.callerSocketId).emit('call-ended');
-          activeCalls.delete(s.callerSocketId);
         }
       }
     }

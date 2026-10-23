@@ -1,9 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import { DeviceEventEmitter } from 'react-native';
+import { DeviceEventEmitter, AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { io, Socket } from 'socket.io-client';
 import api from '../services/api';
 import { SOCKET_URL } from '../constants/config';
+
+export type CallVisualState = 'idle' | 'ringing' | 'connecting' | 'connected' | 'reconnecting' | 'ended';
 
 interface User {
   id: string;
@@ -28,7 +30,11 @@ interface AuthContextType {
   messages: any[];
   socket: Socket | null;
   incomingCall: any | null;
+  setIncomingCall: React.Dispatch<React.SetStateAction<any | null>>;
   callAccepted: boolean;
+  setCallAccepted: React.Dispatch<React.SetStateAction<boolean>>;
+  callState: CallVisualState;
+  setCallState: React.Dispatch<React.SetStateAction<CallVisualState>>;
   acceptCall: () => void;
   rejectCall: () => void;
   endCall: () => void;
@@ -36,7 +42,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<void>;
   loginWithGoogle: (idToken: string) => Promise<void>;
-    loginWithApple: (identityToken: string) => Promise<void>;
+  loginWithApple: (identityToken: string) => Promise<void>;
   setAuthenticatedSession: (user: User, accessToken: string, refreshToken?: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUserData: () => Promise<void>;
@@ -54,12 +60,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [socket, setSocketState] = useState<Socket | null>(null);
   const [incomingCall, setIncomingCall] = useState<any | null>(null);
   const [callAccepted, setCallAccepted] = useState(false);
+  const [callState, setCallState] = useState<CallVisualState>('idle');
   const socketRef = useRef<Socket | null>(null);
 
   // Connect socket when user logs in
   const connectSocket = (userId: string, token: string) => {
     if (socketRef.current) socketRef.current.disconnect();
-    const s = io(SOCKET_URL, { transports: ['websocket'] });
+    const s = io(SOCKET_URL, {
+      transports: ['websocket'],
+      reconnection: true,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 1000,
+    });
     s.on('connect', () => {
       console.log('Socket connected');
       s.emit('join-owner-room', { userId, token });
@@ -71,28 +83,54 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return [msg, ...prev];
       });
     });
-    s.on('incoming-call', (data: any) => {
-      console.log('Incoming call received in mobile app:', data);
-      setIncomingCall(data);
+
+    // Instant pre-alert from scanner
+    s.on('incoming-call-alert', (data: any) => {
+      console.log('Incoming call pre-alert received in mobile app:', data);
+      setIncomingCall((prev: any) => ({
+        ...prev,
+        ...data,
+      }));
+      setCallState('ringing');
       setCallAccepted(false);
     });
+
+    // Full offer signal arrived
+    s.on('incoming-call', (data: any) => {
+      console.log('Incoming call offer received in mobile app:', data);
+      setIncomingCall((prev: any) => ({
+        ...prev,
+        ...data,
+      }));
+      setCallState((prev) => (prev === 'connecting' || prev === 'connected' ? prev : 'ringing'));
+    });
+
     s.on('call-ended', () => {
       console.log('Call ended by remote caller');
-      setIncomingCall(null);
-      setCallAccepted(false);
+      setCallState('ended');
+      setTimeout(() => {
+        setIncomingCall(null);
+        setCallAccepted(false);
+        setCallState('idle');
+      }, 1200);
     });
+
+    s.on('call-rejected', () => {
+      setCallState('ended');
+      setTimeout(() => {
+        setIncomingCall(null);
+        setCallAccepted(false);
+        setCallState('idle');
+      }, 1200);
+    });
+
     socketRef.current = s;
     setSocketState(s);
   };
 
   const acceptCall = () => {
-    if (incomingCall && socketRef.current) {
-      socketRef.current.emit('answer-call', {
-        callerId: incomingCall.callerId,
-        signalData: incomingCall.signal
-      });
-      setCallAccepted(true);
-    }
+    setCallAccepted(true);
+    setCallState('connecting');
   };
 
   const rejectCall = () => {
@@ -101,18 +139,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         callerId: incomingCall.callerId
       });
     }
-    setIncomingCall(null);
-    setCallAccepted(false);
+    setCallState('ended');
+    setTimeout(() => {
+      setIncomingCall(null);
+      setCallAccepted(false);
+      setCallState('idle');
+    }, 1000);
   };
 
   const endCall = () => {
     if (incomingCall && socketRef.current) {
       socketRef.current.emit('end-call', {
-        to: incomingCall.callerId
+        to: incomingCall.callerId,
+        callerId: incomingCall.callerId
       });
     }
-    setIncomingCall(null);
-    setCallAccepted(false);
+    setCallState('ended');
+    setTimeout(() => {
+      setIncomingCall(null);
+      setCallAccepted(false);
+      setCallState('idle');
+    }, 1200);
   };
 
   const fetchTagsAndMessages = async (userId: string) => {
@@ -156,11 +203,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setTags([]);
       setMessages([]);
     });
+
+    const appStateSub = AppState.addEventListener('change', async (nextState) => {
+      if (nextState === 'active') {
+        const token = await SecureStore.getItemAsync('userToken');
+        if (token && user && (!socketRef.current || !socketRef.current.connected)) {
+          console.log('App resumed, restoring socket connection');
+          connectSocket(user.id, token);
+        }
+      }
+    });
+
     return () => {
       sessionSub.remove();
+      appStateSub.remove();
       socketRef.current?.disconnect();
     };
-  }, []);
+  }, [user]);
 
   const login = async (email: string, password: string) => {
     const res = await api.post('/auth/login', { email, password });
@@ -172,7 +231,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     connectSocket(res.data.user.id, res.data.accessToken);
   };
 
-    const loginWithGoogle = async (token: string) => {
+  const loginWithGoogle = async (token: string) => {
     const res = await api.post('/auth/google/verify', { token });
     await SecureStore.setItemAsync('userToken', res.data.accessToken);
     await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
@@ -222,7 +281,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   return (
     <AuthContext.Provider value={{
       user, tags, messages, socket: socket || socketRef.current,
-      incomingCall, callAccepted, acceptCall, rejectCall, endCall,
+      incomingCall, setIncomingCall, callAccepted, setCallAccepted,
+      callState, setCallState,
+      acceptCall, rejectCall, endCall,
       isLoading, isAuthenticated,
       login, loginWithGoogle, loginWithApple, setAuthenticatedSession, logout, refreshUserData, fetchTagsAndMessages
     }}>

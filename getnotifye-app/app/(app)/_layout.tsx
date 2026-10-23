@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Tabs, useRouter } from 'expo-router';
 import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, Pressable, AppState } from 'react-native';
 import api from '../../services/api';
@@ -6,9 +6,24 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { LinearGradient } from 'expo-linear-gradient';
 import { ApplePressable } from '../../components/AppleMotion';
+import { WebRTCAudioEngine, WebRTCAudioEngineRef } from '../../components/WebRTCAudioEngine';
+import { CallScreenModal } from '../../components/CallScreenModal';
 
 export default function AppLayout() {
-  const { messages, user, incomingCall, callAccepted, acceptCall, rejectCall, endCall, socket } = useAuth();
+  const {
+    messages,
+    user,
+    incomingCall,
+    setIncomingCall,
+    callAccepted,
+    setCallAccepted,
+    callState,
+    setCallState,
+    acceptCall,
+    rejectCall,
+    endCall,
+    socket
+  } = useAuth();
   const router = useRouter();
   const unreadCount = useMemo(
     () => messages.filter((m: any) => m.status !== 'read' && m.senderRole === 'scanner').length,
@@ -17,18 +32,94 @@ export default function AppLayout() {
 
   const [announcements, setAnnouncements] = useState<any[]>([]);
   const [callDuration, setCallDuration] = useState(0);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isSpeakerOn, setIsSpeakerOn] = useState(false);
+  const audioEngineRef = useRef<WebRTCAudioEngineRef>(null);
 
   // Call timer when connected
   useEffect(() => {
     let timer: any = null;
-    if (callAccepted) {
-      setCallDuration(0);
+    if (callState === 'connected') {
       timer = setInterval(() => setCallDuration(prev => prev + 1), 1000);
+    } else if (callState === 'idle' || callState === 'ended') {
+      setCallDuration(0);
+      setIsMuted(false);
+      setIsSpeakerOn(false);
     }
     return () => {
       if (timer) clearInterval(timer);
     };
-  }, [callAccepted]);
+  }, [callState]);
+
+  // If user accepted while waiting for offer signal, start as soon as signal arrives
+  useEffect(() => {
+    if (callState === 'connecting' && incomingCall?.signal) {
+      console.log('Offer signal ready, initiating audio engine connection');
+      audioEngineRef.current?.startCall(incomingCall.signal);
+    }
+  }, [incomingCall?.signal, callState]);
+
+  const handleAcceptCall = async () => {
+    acceptCall();
+    if (incomingCall?.signal) {
+      console.log('Starting call with existing offer signal');
+      await audioEngineRef.current?.startCall(incomingCall.signal);
+    } else {
+      console.log('Accepted call, waiting for offer signal to arrive');
+    }
+  };
+
+  const handleAnswerCreated = (answerSignal: any) => {
+    console.log('Answer SDP created by engine, sending answer-call to caller');
+    if (incomingCall && socket) {
+      socket.emit('answer-call', {
+        callerId: incomingCall.callerId,
+        signalData: answerSignal
+      });
+    }
+  };
+
+  const handleCallConnected = () => {
+    console.log('WebRTC audio connected successfully!');
+    setCallAccepted(true);
+    setCallState('connected');
+  };
+
+  const handleConnectionStateChange = (state: string) => {
+    console.log('WebRTC connection state change:', state);
+    if (state === 'connected') {
+      setCallState('connected');
+      setCallAccepted(true);
+    } else if (state === 'disconnected' || state === 'failed') {
+      setCallState('reconnecting');
+    }
+  };
+
+  const handleToggleMute = () => {
+    setIsMuted(prev => {
+      const next = !prev;
+      audioEngineRef.current?.setMuted(next);
+      return next;
+    });
+  };
+
+  const handleToggleSpeaker = () => {
+    setIsSpeakerOn(prev => {
+      const next = !prev;
+      audioEngineRef.current?.setSpeaker(next);
+      return next;
+    });
+  };
+
+  const handleDeclineCall = () => {
+    audioEngineRef.current?.endCall();
+    rejectCall();
+  };
+
+  const handleEndCall = () => {
+    audioEngineRef.current?.endCall();
+    endCall();
+  };
 
   const formatDuration = (secs: number) => {
     const m = Math.floor(secs / 60).toString().padStart(2, '0');
@@ -282,61 +373,32 @@ export default function AppLayout() {
       </Modal>
     ))}
 
-    {/* Incoming Call & Active Call Modal */}
-    {(!!incomingCall || callAccepted) && (
-      <Modal visible={true} transparent={true} animationType="fade">
-        <View style={styles.callModalOverlay}>
-          <View style={styles.callModalCard}>
-            {!callAccepted ? (
-              <>
-                <View style={styles.callIconContainer}>
-                  <Ionicons name="call" size={44} color="#10b981" />
-                </View>
-                <Text style={styles.callTitle}>Incoming Anonymous Call</Text>
-                <Text style={styles.callSubtitle}>
-                  Someone scanned your QR code{incomingCall?.tagName ? ` for "${incomingCall.tagName}"` : ''} and is calling you.
-                </Text>
-                <View style={styles.callActionsRow}>
-                  <ApplePressable
-                    style={[styles.callBtn, styles.declineBtn]}
-                    onPress={rejectCall}
-                    activeScale={0.93}
-                  >
-                    <Ionicons name="call" size={26} color="white" style={{ transform: [{ rotate: '135deg' }] }} />
-                    <Text style={styles.callBtnText}>Decline</Text>
-                  </ApplePressable>
-                  <ApplePressable
-                    style={[styles.callBtn, styles.acceptBtn]}
-                    onPress={acceptCall}
-                    activeScale={0.93}
-                  >
-                    <Ionicons name="call" size={26} color="white" />
-                    <Text style={styles.callBtnText}>Accept</Text>
-                  </ApplePressable>
-                </View>
-              </>
-            ) : (
-              <>
-                <View style={[styles.callIconContainer, { backgroundColor: '#e0e7ff' }]}>
-                  <Ionicons name="call" size={44} color="#4f46e5" />
-                </View>
-                <Text style={styles.callTitle}>Call Connected</Text>
-                <Text style={styles.callSubtitle}>Secure voice channel established</Text>
-                <Text style={styles.callTimerText}>{formatDuration(callDuration)}</Text>
-                <ApplePressable
-                  style={[styles.callBtn, styles.declineBtn, { width: '100%', marginTop: 20 }]}
-                  onPress={endCall}
-                  activeScale={0.95}
-                >
-                  <Ionicons name="call" size={26} color="white" style={{ transform: [{ rotate: '135deg' }] }} />
-                  <Text style={styles.callBtnText}>End Call</Text>
-                </ApplePressable>
-              </>
-            )}
-          </View>
-        </View>
-      </Modal>
-    )}
+    {/* WebRTC Audio Engine (hidden background WebView communicating bidirectional audio) */}
+    <WebRTCAudioEngine
+      ref={audioEngineRef}
+      onAnswerCreated={handleAnswerCreated}
+      onCallConnected={handleCallConnected}
+      onConnectionStateChange={handleConnectionStateChange}
+      onError={(err) => {
+        console.warn('WebRTC Audio Engine error:', err);
+      }}
+    />
+
+    {/* Native iPhone-style Incoming & Active Call Screen Modal */}
+    <CallScreenModal
+      visible={callState !== 'idle' || !!incomingCall || callAccepted}
+      state={callState === 'idle' ? 'ringing' : callState}
+      callerName={incomingCall?.callerName || incomingCall?.scannedByName || 'Anonymous Caller'}
+      tagName={incomingCall?.tagName}
+      callDuration={callDuration}
+      isMuted={isMuted}
+      isSpeakerOn={isSpeakerOn}
+      onAccept={handleAcceptCall}
+      onDecline={handleDeclineCall}
+      onEndCall={handleEndCall}
+      onToggleMute={handleToggleMute}
+      onToggleSpeaker={handleToggleSpeaker}
+    />
     </>
   );
 }
