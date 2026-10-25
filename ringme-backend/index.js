@@ -603,6 +603,7 @@ app.use('/api/announcements', require('./routes/announcements'));
 const path = require('path');
 const fs = require('fs');
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use(express.static(path.join(__dirname, 'public')));
 
 // Background Cleanup Job (Runs every hour)
 setInterval(async () => {

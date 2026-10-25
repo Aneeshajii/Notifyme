@@ -35,8 +35,19 @@ export default function AppLayout() {
   const [isMuted, setIsMuted] = useState(false);
   const [isSpeakerOn, setIsSpeakerOn] = useState(false);
   const audioEngineRef = useRef<WebRTCAudioEngineRef>(null);
+  const incomingCallRef = useRef<any>(null);
+  const socketRef = useRef<any>(null);
+  const callStartedRef = useRef(false);
 
-  // Call timer when connected
+  useEffect(() => {
+    incomingCallRef.current = incomingCall;
+  }, [incomingCall]);
+
+  useEffect(() => {
+    socketRef.current = socket;
+  }, [socket]);
+
+  // Call duration timer when connected
   useEffect(() => {
     let timer: any = null;
     if (callState === 'connected') {
@@ -51,30 +62,60 @@ export default function AppLayout() {
     };
   }, [callState]);
 
-  // If user accepted while waiting for offer signal, start as soon as signal arrives
+  // Once user accepts call and offer signal is ready, connect audio engine once
   useEffect(() => {
     if (callState === 'connecting' && incomingCall?.signal) {
-      console.log('Offer signal ready, initiating audio engine connection');
-      audioEngineRef.current?.startCall(incomingCall.signal);
+      if (!callStartedRef.current) {
+        callStartedRef.current = true;
+        console.log('Initiating audio engine connection for callerId:', incomingCall.callerId);
+        audioEngineRef.current?.startCall(incomingCall.signal);
+      }
+    } else if (callState === 'idle' || callState === 'ended') {
+      callStartedRef.current = false;
     }
   }, [incomingCall?.signal, callState]);
 
-  const handleAcceptCall = async () => {
+  // Socket listener for remote ICE candidates
+  useEffect(() => {
+    if (!socket) return;
+    const onCandidate = (data: any) => {
+      if (data?.candidate && audioEngineRef.current) {
+        audioEngineRef.current.addIceCandidate(data.candidate);
+      }
+    };
+    socket.on('ice-candidate', onCandidate);
+    return () => {
+      socket.off('ice-candidate', onCandidate);
+    };
+  }, [socket]);
+
+  const handleAcceptCall = () => {
+    console.log('User answered call, setting callState to connecting');
     acceptCall();
-    if (incomingCall?.signal) {
-      console.log('Starting call with existing offer signal');
-      await audioEngineRef.current?.startCall(incomingCall.signal);
-    } else {
-      console.log('Accepted call, waiting for offer signal to arrive');
-    }
   };
 
   const handleAnswerCreated = (answerSignal: any) => {
-    console.log('Answer SDP created by engine, sending answer-call to caller');
-    if (incomingCall && socket) {
-      socket.emit('answer-call', {
-        callerId: incomingCall.callerId,
+    const activeCall = incomingCallRef.current;
+    const activeSocket = socketRef.current;
+    console.log('Answer SDP created by engine. Sending answer-call to callerId:', activeCall?.callerId);
+    if (activeCall?.callerId && activeSocket) {
+      activeSocket.emit('answer-call', {
+        callerId: activeCall.callerId,
         signalData: answerSignal
+      });
+      console.log('answer-call event emitted successfully');
+    } else {
+      console.error('Cannot emit answer-call: missing callerId or socket!', activeCall, !!activeSocket);
+    }
+  };
+
+  const handleIceCandidate = (candidate: any) => {
+    const activeCall = incomingCallRef.current;
+    const activeSocket = socketRef.current;
+    if (activeCall?.callerId && activeSocket && candidate) {
+      activeSocket.emit('ice-candidate', {
+        to: activeCall.callerId,
+        candidate: candidate
       });
     }
   };
@@ -377,6 +418,7 @@ export default function AppLayout() {
     <WebRTCAudioEngine
       ref={audioEngineRef}
       onAnswerCreated={handleAnswerCreated}
+      onIceCandidate={handleIceCandidate}
       onCallConnected={handleCallConnected}
       onConnectionStateChange={handleConnectionStateChange}
       onError={(err) => {

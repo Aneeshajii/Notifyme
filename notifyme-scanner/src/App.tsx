@@ -142,6 +142,15 @@ function ScannerProfile() {
         connectionRef.current.signal(signal);
       }
     });
+    socket.on('ice-candidate', (data: any) => {
+      if (connectionRef.current && data?.candidate) {
+        try {
+          connectionRef.current.signal(data.candidate);
+        } catch (e) {
+          console.log('Error adding ICE candidate to peer:', e);
+        }
+      }
+    });
     socket.on('owner-offline', () => {
         setIsCalling(false);
         if (stream) stream.getTracks().forEach(t => t.stop());
@@ -193,6 +202,7 @@ function ScannerProfile() {
     
     return () => {
       socket.off('call-accepted');
+      socket.off('ice-candidate');
       socket.off('owner-offline');
       socket.off('call-rejected');
       socket.off('call-ended');
