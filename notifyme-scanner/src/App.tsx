@@ -76,6 +76,7 @@ function ScannerProfile() {
   // WebRTC Call States
   const [isCalling, setIsCalling] = useState<boolean>(false);
   const [callAccepted, setCallAccepted] = useState<boolean>(false);
+  const [isRingingConfirmed, setIsRingingConfirmed] = useState<boolean>(false);
   const [callDuration, setCallDuration] = useState<number>(0);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -142,6 +143,12 @@ function ScannerProfile() {
         connectionRef.current.signal(signal);
       }
     });
+    socket.on('ringing', () => {
+      setIsRingingConfirmed(true);
+    });
+    socket.on('ringing-push', () => {
+      setIsRingingConfirmed(true);
+    });
     socket.on('ice-candidate', (data: any) => {
       if (connectionRef.current && data?.candidate) {
         try {
@@ -153,23 +160,31 @@ function ScannerProfile() {
     });
     socket.on('owner-offline', () => {
         setIsCalling(false);
+        setIsRingingConfirmed(false);
         if (stream) stream.getTracks().forEach(t => t.stop());
+        setStream(null);
         fetchMessages();
         alert('The owner is currently offline and cannot answer calls right now.');
     });
     socket.on('call-rejected', () => {
         setIsCalling(false);
         setCallAccepted(false);
+        setIsRingingConfirmed(false);
         if (connectionRef.current) connectionRef.current.destroy();
+        connectionRef.current = null;
         if (stream) stream.getTracks().forEach(t => t.stop());
+        setStream(null);
         fetchMessages();
         alert('The owner declined the call.');
     });
     socket.on('call-ended', () => {
         setIsCalling(false);
         setCallAccepted(false);
+        setIsRingingConfirmed(false);
         if (connectionRef.current) connectionRef.current.destroy();
+        connectionRef.current = null;
         if (stream) stream.getTracks().forEach(t => t.stop());
+        setStream(null);
         fetchMessages();
     });
 
@@ -202,6 +217,8 @@ function ScannerProfile() {
     
     return () => {
       socket.off('call-accepted');
+      socket.off('ringing');
+      socket.off('ringing-push');
       socket.off('ice-candidate');
       socket.off('owner-offline');
       socket.off('call-rejected');
@@ -214,6 +231,13 @@ function ScannerProfile() {
   }, [stream, chatMessages, uuid]);
 
   const initiateCall = () => {
+    if (isCalling) {
+      console.log('Call already in progress');
+      return;
+    }
+    setIsCalling(true);
+    setIsRingingConfirmed(false);
+
     // Warm up audio element on user tap to unlock mobile Safari/Chrome autoplay
     if (ownerAudio.current) {
       try {
@@ -240,7 +264,6 @@ function ScannerProfile() {
       }
     }).then((currentStream) => {
       setStream(currentStream);
-      setIsCalling(true);
 
       const peer = new Peer({
         initiator: true,
@@ -251,7 +274,10 @@ function ScannerProfile() {
             { urls: 'stun:stun.l.google.com:19302' },
             { urls: 'stun:stun1.l.google.com:19302' },
             { urls: 'stun:stun2.l.google.com:19302' },
-            { urls: 'stun:stun.services.mozilla.com' }
+            { urls: 'stun:stun3.l.google.com:19302' },
+            { urls: 'stun:stun4.l.google.com:19302' },
+            { urls: 'stun:stun.services.mozilla.com' },
+            { urls: 'stun:stun.relay.metered.ca:80' }
           ]
         }
       });
@@ -274,8 +300,20 @@ function ScannerProfile() {
         }
       });
 
+      peer.on('error', (err: any) => {
+        console.warn('WebRTC peer error:', err);
+      });
+
+      peer.on('close', () => {
+        console.log('WebRTC peer connection closed');
+        endCall();
+      });
+
       connectionRef.current = peer;
     }).catch(err => {
+      console.error('Microphone access denied:', err);
+      setIsCalling(false);
+      setIsRingingConfirmed(false);
       alert('Please allow microphone access to call the owner.');
     });
   };
@@ -283,10 +321,17 @@ function ScannerProfile() {
   const endCall = () => {
     setIsCalling(false);
     setCallAccepted(false);
+    setIsRingingConfirmed(false);
     setCallDuration(0);
     setIsMuted(false);
-    if (connectionRef.current) connectionRef.current.destroy();
-    if (stream) stream.getTracks().forEach(track => track.stop());
+    if (connectionRef.current) {
+      try { connectionRef.current.destroy(); } catch (e) {}
+      connectionRef.current = null;
+    }
+    if (stream) {
+      stream.getTracks().forEach(track => track.stop());
+      setStream(null);
+    }
     if (tagData?.ownerId) {
       socket.emit('end-call', { to: tagData.ownerId, callerId: socket.id });
     }
@@ -572,8 +617,8 @@ function ScannerProfile() {
               <div>
                 {!callAccepted ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#94a3b8', fontSize: '15px' }}>
-                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#38bdf8', animation: 'ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite' }} />
-                    <span>Ringing owner's phone...</span>
+                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: isRingingConfirmed ? '#10b981' : '#38bdf8', animation: 'ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite' }} />
+                    <span>{isRingingConfirmed ? "Ringing owner's phone..." : "Connecting secure line..."}</span>
                   </div>
                 ) : (
                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', background: 'rgba(16, 185, 129, 0.15)', padding: '6px 18px', borderRadius: '20px', border: '1px solid rgba(16, 185, 129, 0.3)' }}>
@@ -613,7 +658,7 @@ function ScannerProfile() {
                 </div>
               )}
 
-              {/* End Call Button */}
+              {/* End / Cancel Call Button */}
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
                 <button
                   onClick={endCall}
@@ -635,7 +680,9 @@ function ScannerProfile() {
                 >
                   <PhoneOff size={32} color="white" />
                 </button>
-                <span style={{ fontSize: '13px', color: '#94a3b8', fontWeight: 500 }}>End Call</span>
+                <span style={{ fontSize: '13px', color: '#94a3b8', fontWeight: 500 }}>
+                  {!callAccepted ? 'Cancel Call' : 'End Call'}
+                </span>
               </div>
             </div>
           </div>

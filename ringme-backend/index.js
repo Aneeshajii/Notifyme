@@ -140,6 +140,16 @@ io.on('connection', (socket) => {
       socket.join(userIdStr);
       socket.join(`user-room-${userIdStr}`);
       console.log(`User ${userIdStr} securely joined their rooms for incoming calls and updates (socket: ${socket.id}).`);
+
+      // Resume any active calls if owner was temporarily reconnecting
+      const ownerCalls = [...activeCalls.values()].filter(c => c.ownerId && c.ownerId.toString() === userIdStr);
+      for (const c of ownerCalls) {
+        if (c.disconnectTimer) {
+          clearTimeout(c.disconnectTimer);
+          c.disconnectTimer = null;
+          console.log(`Cleared disconnectTimer for call with caller ${c.callerSocketId} due to owner reconnection`);
+        }
+      }
     } catch (e) {
       console.log(`Token verification error for join-owner-room:`, e);
       if (payload?.userId) {
@@ -147,6 +157,13 @@ io.on('connection', (socket) => {
         socket.userId = uStr;
         socket.join(uStr);
         socket.join(`user-room-${uStr}`);
+        const ownerCalls = [...activeCalls.values()].filter(c => c.ownerId && c.ownerId.toString() === uStr);
+        for (const c of ownerCalls) {
+          if (c.disconnectTimer) {
+            clearTimeout(c.disconnectTimer);
+            c.disconnectTimer = null;
+          }
+        }
       }
     }
   });
@@ -454,11 +471,15 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
     }
 
     if (data?.to) {
-        io.to(data.to).emit('call-ended');
+        const toStr = data.to.toString();
+        io.to(toStr).to(`user-room-${toStr}`).emit('call-ended');
     }
     if (session) {
       if (session.callerSocketId !== socket.id) io.to(session.callerSocketId).emit('call-ended');
-      if (session.ownerId) io.to(session.ownerId.toString()).emit('call-ended');
+      if (session.ownerId) {
+        const oStr = session.ownerId.toString();
+        io.to(oStr).to(`user-room-${oStr}`).emit('call-ended');
+      }
     }
   });
 
@@ -494,7 +515,7 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
     const callerSession = activeCalls.get(socket.id);
     if (callerSession && !callerSession.logged) {
       if (callerSession.status === 'connected') {
-        // 10-second grace period for transient network reconnections
+        // 25-second grace period for transient mobile network switches
         callerSession.disconnectTimer = setTimeout(async () => {
           const check = activeCalls.get(socket.id);
           if (check && !check.logged) {
@@ -507,10 +528,11 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
               status: 'completed',
               duration
             });
-            io.to(check.ownerId.toString()).emit('call-ended');
+            const oStr = check.ownerId.toString();
+            io.to(oStr).to(`user-room-${oStr}`).emit('call-ended');
             activeCalls.delete(socket.id);
           }
-        }, 10000);
+        }, 25000);
       } else {
         if (callerSession.ringingTimer) clearTimeout(callerSession.ringingTimer);
         callerSession.logged = true;
@@ -521,7 +543,8 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
           status: 'missed',
           duration: 0
         });
-        io.to(callerSession.ownerId.toString()).emit('call-ended');
+        const oStr = callerSession.ownerId.toString();
+        io.to(oStr).to(`user-room-${oStr}`).emit('call-ended');
         activeCalls.delete(socket.id);
       }
     }
@@ -546,7 +569,7 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
                 io.to(s.callerSocketId).emit('call-ended');
                 activeCalls.delete(s.callerSocketId);
               }
-            }, 10000);
+            }, 25000);
           } else {
             if (s.ringingTimer) clearTimeout(s.ringingTimer);
             s.logged = true;
