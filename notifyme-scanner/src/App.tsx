@@ -138,9 +138,24 @@ function ScannerProfile() {
 
   useEffect(() => {
     socket.on('call-accepted', (signal: any) => {
+      console.log('Scanner received call-accepted event:', signal);
       setCallAccepted(true);
+      setIsRingingConfirmed(true);
       if (connectionRef.current) {
-        connectionRef.current.signal(signal);
+        try {
+          let s = signal;
+          if (typeof s === 'string') {
+            try { s = JSON.parse(s); } catch (e) {}
+          }
+          if (s && s.signalData) s = s.signalData;
+          if (s && s.signal) s = s.signal;
+          connectionRef.current.signal(s);
+          console.log('Successfully signaled answer to connectionRef peer');
+        } catch (e) {
+          console.error('Error applying answer signal to peer:', e);
+        }
+      } else {
+        console.warn('connectionRef.current is not ready when call-accepted arrived');
       }
     });
     socket.on('ringing', () => {
@@ -238,13 +253,14 @@ function ScannerProfile() {
     setIsCalling(true);
     setIsRingingConfirmed(false);
 
-    // Warm up audio element on user tap to unlock mobile Safari/Chrome autoplay
-    if (ownerAudio.current) {
-      try {
-        ownerAudio.current.srcObject = null;
-        ownerAudio.current.play().catch(() => {});
-      } catch (e) {}
-    }
+    // Unlock Web Audio API context during user gesture to comply with mobile autoplay policies
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (AudioCtx) {
+        if (!window.audioCtx) window.audioCtx = new AudioCtx();
+        if (window.audioCtx.state === 'suspended') window.audioCtx.resume();
+      }
+    } catch (e) {}
 
     if (tagData) {
       // Send instant ringing alert to wake recipient up without waiting for ICE gathering
@@ -294,9 +310,24 @@ function ScannerProfile() {
       });
 
       peer.on('stream', (remoteStream: MediaStream) => {
+        console.log('Caller received remote audio track count:', remoteStream.getAudioTracks().length);
         if (ownerAudio.current) {
           ownerAudio.current.srcObject = remoteStream;
-          ownerAudio.current.play().catch(e => console.log('Audio autoplay error:', e));
+          ownerAudio.current.play().catch(e => console.warn('HTML5 audio play error:', e));
+        }
+
+        // Web Audio API playback backup to guarantee audio output on iOS Safari & Chrome
+        try {
+          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+          if (AudioCtx) {
+            if (!window.audioCtx) window.audioCtx = new AudioCtx();
+            if (window.audioCtx.state === 'suspended') window.audioCtx.resume();
+            const source = window.audioCtx.createMediaStreamSource(remoteStream);
+            source.connect(window.audioCtx.destination);
+            console.log('AudioContext destination successfully routed for caller');
+          }
+        } catch (e) {
+          console.warn('AudioContext routing error:', e);
         }
       });
 

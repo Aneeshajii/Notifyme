@@ -225,10 +225,7 @@ const WEBRTC_HTML = `
           if (event.candidate) {
             console.log('ICE candidate gathered:', event.candidate.candidate);
             sendMessage('ICE_CANDIDATE', { candidate: event.candidate });
-            if (event.candidate.candidate && event.candidate.candidate.indexOf('srflx') !== -1) {
-              console.log('STUN srflx candidate found, scheduling answer delivery in 350ms');
-              setTimeout(deliverAnswer, 350);
-            }
+            setTimeout(deliverAnswer, 200);
           } else {
             console.log('ICE candidate gathering completed (null candidate)');
             deliverAnswer();
@@ -239,9 +236,9 @@ const WEBRTC_HTML = `
           deliverAnswer();
         } else {
           setTimeout(function() {
-            console.log('ICE gathering 2.5s window elapsed, delivering current answer');
+            console.log('ICE gathering safety window elapsed, delivering current answer');
             deliverAnswer();
-          }, 2500);
+          }, 800);
         }
 
       } catch(err) {
@@ -308,7 +305,12 @@ const WEBRTC_HTML = `
     document.addEventListener('message', handleMessage);
 
     console.log('Audio engine script ready');
-    sendMessage('ENGINE_READY', {});
+    function announceReady() {
+      sendMessage('ENGINE_READY', {});
+    }
+    announceReady();
+    var readyInterval = setInterval(announceReady, 250);
+    setTimeout(function() { clearInterval(readyInterval); }, 3000);
   </script>
 </body>
 </html>
@@ -325,12 +327,23 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
   const isConnectingRef = useRef(false);
   const isEngineReadyRef = useRef(false);
   const pendingOfferRef = useRef<any>(null);
-  const [useFallbackHtml, setUseFallbackHtml] = useState(false);
 
   const doInjectStartCall = (offerSignal: any) => {
     console.log('[WebRTC Engine RN] Injecting handleStartCall into WebView');
-    const script = `handleStartCall(${JSON.stringify(offerSignal)}); true;`;
+    const script = `
+      try {
+        if (typeof handleStartCall === 'function') {
+          handleStartCall(${JSON.stringify(offerSignal)});
+        } else {
+          console.error('[Engine] handleStartCall function not defined in window');
+        }
+      } catch(err) {
+        console.error('[Engine] Injection error:', err);
+      }
+      true;
+    `;
     webViewRef.current?.injectJavaScript(script);
+    webViewRef.current?.postMessage(JSON.stringify({ type: 'START_CALL', offer: offerSignal }));
   };
 
   useImperativeHandle(ref, () => ({
@@ -462,9 +475,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
     }
   };
 
-  const webViewSource = useFallbackHtml
-    ? { html: WEBRTC_HTML, baseUrl: 'https://notifymehh.vercel.app' }
-    : { uri: 'https://notifymehh.vercel.app/audio-engine.html' };
+  const webViewSource = { html: WEBRTC_HTML, baseUrl: 'https://notifyme-api-px9n.onrender.com' };
 
   return (
     <View style={styles.hiddenContainer} pointerEvents="none">
@@ -478,18 +489,10 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
         allowsInlineMediaPlayback={true}
         mediaPlaybackRequiresUserAction={false}
         mediaCapturePermissionGrantType="grant"
-        onError={(syntheticEvent) => {
-          const { nativeEvent } = syntheticEvent;
-          console.warn('[WebRTC Engine RN] WebView load error, switching to inline fallback:', nativeEvent);
-          if (!useFallbackHtml) {
-            setUseFallbackHtml(true);
-          }
-        }}
-        onHttpError={(syntheticEvent) => {
-          const { nativeEvent } = syntheticEvent;
-          console.warn('[WebRTC Engine RN] WebView HTTP error, switching to inline fallback:', nativeEvent.statusCode);
-          if (!useFallbackHtml) {
-            setUseFallbackHtml(true);
+        onPermissionRequest={(event: any) => {
+          console.log('[WebRTC Engine RN] onPermissionRequest granting resources:', event?.resources);
+          if (event && event.grant) {
+            try { event.grant(event.resources); } catch(e) {}
           }
         }}
         onLoadEnd={() => {
