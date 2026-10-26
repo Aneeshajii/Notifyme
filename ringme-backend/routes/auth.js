@@ -21,6 +21,9 @@ const loginLimiter = rateLimit({
     legacyHeaders: false
 });
 
+// In-memory failed attempts tracker for targeted brute-force protection
+const accountFailedAttempts = new Map();
+
 const authLimiter = rateLimit({
     windowMs: 60 * 60 * 1000, // 1 hour
     max: 10,
@@ -268,14 +271,37 @@ router.post('/verify-registration', authLimiter, async (req, res) => {
 // POST /api/auth/login
 router.post('/login', loginLimiter, async (req, res) => {
     try {
-        const { email, password, deviceInfo } = req.body;
+        const { email, password, deviceInfo, role } = req.body;
+        const normalizedEmail = (email || '').toLowerCase().trim();
+        const clientIp = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+
+        // 1. Strict Master Admin Restriction: ONLY aneesha6868@gmail.com is allowed as MASTER_ADMIN
+        if ((role === 'MASTER_ADMIN') && normalizedEmail !== 'aneesha6868@gmail.com') {
+            return res.status(403).json({ message: 'Access denied: Unauthorized master admin credentials.' });
+        }
+
+        // 2. Account-Level Brute Force Lockout Guard
+        const lockInfo = accountFailedAttempts.get(normalizedEmail);
+        if (lockInfo && lockInfo.lockedUntil && Date.now() < lockInfo.lockedUntil) {
+            const minutesLeft = Math.ceil((lockInfo.lockedUntil - Date.now()) / 60000);
+            return res.status(429).json({
+                message: `Account temporarily locked due to multiple failed password attempts. Try again in ${minutesLeft} minute(s).`,
+                locked: true,
+                retryAfterMinutes: minutesLeft
+            });
+        }
         
         const user = await prisma.user.findUnique({ 
-            where: { email },
+            where: { email: normalizedEmail },
             include: { subscription: true, tags: true }
         });
         if (!user) {
             return res.status(401).json({ message: 'Invalid credentials' });
+        }
+
+        // If user has role MASTER_ADMIN in database, verify it's the sole authorized master admin
+        if (user.role === 'MASTER_ADMIN' && normalizedEmail !== 'aneesha6868@gmail.com') {
+            return res.status(403).json({ message: 'Access denied: Unauthorized master admin credentials.' });
         }
 
         if (user.isBlocked && user.role !== 'MASTER_ADMIN') {
@@ -286,7 +312,57 @@ router.post('/login', loginLimiter, async (req, res) => {
                 return res.status(401).json({ message: 'Please sign in with Google or reset password.' });
             }
             const isValid = await argon2.verify(user.password, password);
-            if (!isValid) return res.status(401).json({ message: 'Invalid credentials' });
+            if (!isValid) {
+                // Brute-force tracking per account
+                const record = accountFailedAttempts.get(normalizedEmail) || { count: 0 };
+                record.count += 1;
+                record.lastAttempt = Date.now();
+
+                const MAX_FAILED_ATTEMPTS = 5;
+                if (record.count >= MAX_FAILED_ATTEMPTS) {
+                    record.lockedUntil = Date.now() + 15 * 60 * 1000; // 15-minute lockout
+                    accountFailedAttempts.set(normalizedEmail, record);
+
+                    // Create High/Critical Security Alert in database
+                    try {
+                        await prisma.securityAlert.create({
+                            data: {
+                                userId: user.id,
+                                riskLevel: user.role === 'MASTER_ADMIN' ? 'CRITICAL' : 'HIGH',
+                                reason: 'BRUTE_FORCE_PASSWORD_ATTACK',
+                                explanation: `Security Alert: 5 consecutive failed password attempts detected for ${user.email} from IP ${clientIp}. Account automatically locked for 15 minutes.`,
+                                status: 'new'
+                            }
+                        });
+                        await prisma.auditLog.create({
+                            data: {
+                                adminId: user.id,
+                                action: 'BRUTE_FORCE_LOCKOUT',
+                                entityId: user.id,
+                                details: JSON.stringify({ ip: clientIp, attempts: record.count, userAgent: req.headers['user-agent'] }),
+                                ipAddress: clientIp
+                            }
+                        });
+                    } catch (alertErr) {
+                        console.error('Failed to record brute force alert:', alertErr);
+                    }
+
+                    return res.status(429).json({
+                        message: 'Account locked for 15 minutes due to multiple failed password attempts. A security alert has been registered.',
+                        locked: true,
+                        retryAfterMinutes: 15
+                    });
+                } else {
+                    accountFailedAttempts.set(normalizedEmail, record);
+                    const remaining = MAX_FAILED_ATTEMPTS - record.count;
+                    return res.status(401).json({
+                        message: `Invalid credentials. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining before account lockout.`
+                    });
+                }
+            }
+
+            // Successful password verification: clear failed attempts
+            accountFailedAttempts.delete(normalizedEmail);
 
             if (user.isBlocked && user.role !== 'MASTER_ADMIN') return res.status(403).json({ message: 'Account is blocked' });
 

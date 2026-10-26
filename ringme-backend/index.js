@@ -34,19 +34,12 @@ app.use(helmet()); // Secure HTTP headers
 app.use(cors({ origin: true, credentials: true })); // Allow all origins dynamically for Vercel/Localhost
 app.use(express.json({ limit: '10kb' })); // Limit body size to prevent payload too large
 
-// TEMPORARY SEED ROUTE (Can be removed later)
+// Admin setup route - ensures only aneesha6868@gmail.com is MASTER_ADMIN
 app.get('/api/admin-setup', async (req, res) => {
    try {
-       const argon2 = require('argon2');
-       const hashedPassword = await argon2.hash('password123');
-       const existing = await prisma.user.findUnique({ where: { email: 'admin@notifyme.com' } });
-       if (!existing) {
-           await prisma.user.create({ data: { email: 'admin@notifyme.com', name: 'Master', lastName: 'Admin', password: hashedPassword, role: 'MASTER_ADMIN' } });
-       } else {
-           await prisma.user.update({ where: { email: 'admin@notifyme.com' }, data: { role: 'MASTER_ADMIN', password: hashedPassword } });
-       }
        await prisma.user.updateMany({ where: { email: 'aneesha6868@gmail.com' }, data: { role: 'MASTER_ADMIN' } });
-       res.send('Admin account created/updated with default password! You can now use the Admin Panel.');
+       await prisma.user.updateMany({ where: { email: { not: 'aneesha6868@gmail.com' }, role: 'MASTER_ADMIN' }, data: { role: 'FREE_USER' } });
+       res.send('Sole master admin verified for aneesha6868@gmail.com.');
    } catch(err) {
        res.send(err.message);
    }
@@ -66,20 +59,6 @@ app.get('/api/seed-plans', async (req, res) => {
     }
 });
 
-app.get('/api/create-admin-account', async (req, res) => {
-    try {
-        const argon2 = require('argon2');
-        const hashedPassword = await argon2.hash('Admin1234!');
-        await prisma.user.upsert({
-            where: { email: 'admin@notifyme.com' },
-            update: { password: hashedPassword, role: 'MASTER_ADMIN' },
-            create: { email: 'admin@notifyme.com', name: 'Master Admin', password: hashedPassword, role: 'MASTER_ADMIN', isPremium: true }
-        });
-        res.send('Admin account successfully created! Email: admin@notifyme.com | Password: Admin1234!');
-    } catch(err) {
-        res.send('Error: ' + err.message);
-    }
-});
 
 // Global Rate Limiting
 const globalLimiter = rateLimit({
