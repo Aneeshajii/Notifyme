@@ -6,7 +6,7 @@ const argon2 = require('argon2');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const path = require('path');
-const { authenticator } = require('otplib');
+const otplib = require('otplib');
 const qrcode = require('qrcode');
 const { JWT_SECRET, verifyToken, requireRole } = require('../middleware/auth');
 const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccountDeletionEmail } = require('../utils/email');
@@ -567,14 +567,22 @@ router.post('/reset-password', async (req, res) => {
 // POST /api/auth/mfa/setup
 router.post('/mfa/setup', verifyToken, async (req, res) => {
     try {
-        const secret = authenticator.generateSecret();
-        const otpauthUrl = authenticator.keyuri(req.user.email, 'NotifyMe Admin', secret);
+        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        const secret = otplib.generateSecret();
+        const email = user.email || req.user.email || 'admin@notifyme.com';
+        const otpauthUrl = otplib.generateURI({
+            issuer: 'NotifyMe Admin',
+            label: email,
+            secret
+        });
         
         const qrCodeDataUrl = await qrcode.toDataURL(otpauthUrl);
         
         // Save secret temporarily (or update user but don't enable yet)
         await prisma.user.update({
-            where: { id: req.user.id },
+            where: { id: user.id },
             data: { mfaSecret: secret }
         });
 
@@ -588,12 +596,13 @@ router.post('/mfa/setup', verifyToken, async (req, res) => {
 router.post('/mfa/verify-setup', verifyToken, async (req, res) => {
     try {
         const { token } = req.body;
+        if (!token) return res.status(400).json({ message: 'Token is required' });
+
         const user = await prisma.user.findUnique({ where: { id: req.user.id } });
-        
         if (!user || !user.mfaSecret) return res.status(400).json({ message: 'MFA not initiated' });
 
-        const isValid = authenticator.verify({ token, secret: user.mfaSecret });
-        if (!isValid) return res.status(401).json({ message: 'Invalid MFA token' });
+        const verifyResult = await otplib.verify({ token: String(token).trim(), secret: user.mfaSecret });
+        if (!verifyResult || !verifyResult.valid) return res.status(401).json({ message: 'Invalid MFA token' });
 
         await prisma.user.update({
             where: { id: user.id },
@@ -601,6 +610,38 @@ router.post('/mfa/verify-setup', verifyToken, async (req, res) => {
         });
 
         res.json({ message: 'MFA enabled successfully' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// POST /api/auth/mfa/disable
+router.post('/mfa/disable', verifyToken, async (req, res) => {
+    try {
+        const { token, password } = req.body;
+        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        if (!user) return res.status(404).json({ message: 'User not found' });
+
+        let verified = false;
+        if (token && user.mfaSecret) {
+            const verifyResult = await otplib.verify({ token: String(token).trim(), secret: user.mfaSecret });
+            if (verifyResult && verifyResult.valid) verified = true;
+        }
+        if (!verified && password) {
+            const isMatch = await argon2.verify(user.password, password);
+            if (isMatch) verified = true;
+        }
+
+        if (!verified) {
+            return res.status(401).json({ message: 'Invalid MFA token or password' });
+        }
+
+        await prisma.user.update({
+            where: { id: user.id },
+            data: { mfaEnabled: false, mfaSecret: null }
+        });
+
+        res.json({ message: 'MFA disabled successfully' });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -621,8 +662,8 @@ router.post('/login/verify-mfa', async (req, res) => {
         });
         if (!user || !user.mfaSecret) return res.status(400).json({ message: 'User not found or MFA not setup' });
 
-        const isValid = authenticator.verify({ token, secret: user.mfaSecret });
-        if (!isValid) return res.status(401).json({ message: 'Invalid MFA token' });
+        const verifyResult = await otplib.verify({ token: String(token).trim(), secret: user.mfaSecret });
+        if (!verifyResult || !verifyResult.valid) return res.status(401).json({ message: 'Invalid MFA token' });
 
         const tokens = generateTokens(user);
         const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
