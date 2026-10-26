@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Shield, ShieldAlert, Menu, X, Users, QrCode, Search, LogOut, Activity, DollarSign, Settings, ChevronLeft, MessageSquare, PieChart, Bell, LifeBuoy, AlertTriangle, Lock, FileText, Server, Download, PhoneCall, BarChart } from 'lucide-react';
+import { Shield, ShieldAlert, Menu, X, Users, QrCode, Search, LogOut, Activity, DollarSign, Settings, ChevronLeft, MessageSquare, PieChart, Bell, LifeBuoy, AlertTriangle, Lock, FileText, Server, Download, PhoneCall, BarChart, CreditCard } from 'lucide-react';
 import './index.css';
 
 import AnalyticsTab from './components/AnalyticsTab';
@@ -8,6 +8,7 @@ import MonitoringTab from './components/MonitoringTab';
 import SupportTab from './components/SupportTab';
 import ReportsTab from './components/ReportsTab';
 import SubscriptionsTab from './components/SubscriptionsTab';
+import SubscriptionListTab from './components/SubscriptionListTab';
 import CommunicationsTab from './components/CommunicationsTab';
 import AnnouncementsTab from './components/AnnouncementsTab';
 import GlobalSettings from './components/GlobalSettings';
@@ -96,14 +97,19 @@ const formatAuditLogMessage = (log: any) => {
 };
 
 function App() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'tags' | 'communications' | 'subscriptions' | 'analytics' | 'notifications' | 'support' | 'abuse' | 'security' | 'content' | 'monitoring' | 'settings' | 'reports' | 'ai-alerts'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'tags' | 'communications' | 'subscriptions' | 'subscription-list' | 'analytics' | 'notifications' | 'support' | 'abuse' | 'security' | 'content' | 'monitoring' | 'settings' | 'reports' | 'ai-alerts'>('dashboard');
   const [users, setUsers] = useState<UserType[]>([]);
   const [tags, setTags] = useState<TagType[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [subscriptions, setSubscriptions] = useState<any[]>([]);
   const [totalRevenue, setTotalRevenue] = useState<number>(0);
   const [loading, setLoading] = useState(false);
-    const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // User Management filtering and sorting state
+  const [userSearchQuery, setUserSearchQuery] = useState('');
+  const [userPlanFilter, setUserPlanFilter] = useState('ALL');
+  const [userSortBy, setUserSortBy] = useState<'joined_desc' | 'joined_asc' | 'name_asc' | 'name_desc' | 'email_asc' | 'plan_asc'>('joined_desc');
   
   // Auth State
   const [token, setToken] = useState<string | null>(localStorage.getItem('adminToken'));
@@ -659,6 +665,9 @@ const handleLogout = async () => {
           <button className={`nav-item ${activeTab === 'subscriptions' ? 'active' : ''}`} onClick={() => { setActiveTab('subscriptions'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'subscriptions' ? '#4f46e5' : '#94a3b8' }}>
             <DollarSign size={20} /> Subscriptions
           </button>
+          <button className={`nav-item ${activeTab === 'subscription-list' ? 'active' : ''}`} onClick={() => { setActiveTab('subscription-list'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'subscription-list' ? '#4f46e5' : '#94a3b8' }}>
+            <CreditCard size={20} /> Subscription List
+          </button>
           <button className={`nav-item ${activeTab === 'analytics' ? 'active' : ''}`} onClick={() => { setActiveTab('analytics'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'analytics' ? '#4f46e5' : '#94a3b8' }}>
             <BarChart size={20} /> Analytics & Reports
           </button>
@@ -759,25 +768,108 @@ const handleLogout = async () => {
                 <>
                   {!selectedUser ? (
                     <>
-                      <div className="header-actions">
-                        <div><h1>User Management</h1><p>View all registered users on the platform. Click a name for details.</p></div>
+                      <div className="header-actions" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px', marginBottom: '20px' }}>
+                        <div>
+                          <h1>User Management</h1>
+                          <p>View all registered users on the platform. Click a name for details.</p>
+                        </div>
+                        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: 'white', padding: '6px 12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}>
+                            <Search size={15} color="#64748b" />
+                            <input 
+                              type="text" 
+                              value={userSearchQuery} 
+                              onChange={e => setUserSearchQuery(e.target.value)} 
+                              placeholder="Search users..." 
+                              style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: '13px', width: '130px' }}
+                            />
+                            {userSearchQuery && <button onClick={() => setUserSearchQuery('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8', fontSize: '12px', padding: 0 }}>✕</button>}
+                          </div>
+
+                          <select
+                            value={userPlanFilter}
+                            onChange={e => setUserPlanFilter(e.target.value)}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: 'white', fontSize: '13px', color: '#0f172a', cursor: 'pointer', fontWeight: 500 }}
+                          >
+                            <option value="ALL">All Plans ({users.length})</option>
+                            <option value="BASIC">Basic / Not Subscribed ({users.filter(u => !u.isPremium && !u.subscriptionId).length})</option>
+                            {subscriptions.map(s => (
+                              <option key={s.id} value={s.name}>{s.name}</option>
+                            ))}
+                          </select>
+
+                          <select
+                            value={userSortBy}
+                            onChange={e => setUserSortBy(e.target.value as any)}
+                            style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: 'white', fontSize: '13px', color: '#0f172a', cursor: 'pointer', fontWeight: 500 }}
+                          >
+                            <option value="joined_desc">Joined (Newest)</option>
+                            <option value="joined_asc">Joined (Oldest)</option>
+                            <option value="name_asc">Name (A-Z)</option>
+                            <option value="name_desc">Name (Z-A)</option>
+                            <option value="email_asc">Email (A-Z)</option>
+                            <option value="plan_asc">Plan Name</option>
+                          </select>
+                        </div>
                       </div>
+
                       <div style={{ background: 'white', borderRadius: '16px', overflow: 'hidden', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)' }}>
                         <div className="table-responsive"><table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: '600px' }}>
                             <thead>
                                 <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                                     <th style={{ padding: '16px 24px', color: '#64748b' }}>Name</th>
                                     <th style={{ padding: '16px 24px', color: '#64748b' }}>Email</th>
-                                    <th style={{ padding: '16px 24px', color: '#64748b' }}>Plan</th>
+                                    <th style={{ padding: '16px 24px', color: '#64748b' }}>Plan & Status</th>
                                     <th style={{ padding: '16px 24px', color: '#64748b' }}>Location</th>
                                     <th style={{ padding: '16px 24px', color: '#64748b' }}>Contact</th>
                                     <th style={{ padding: '16px 24px', color: '#64748b' }}>Joined</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                {users.map(user => {
+                                {users
+                                  .filter(user => {
+                                    const q = userSearchQuery.toLowerCase().trim();
+                                    if (q) {
+                                      const fullName = `${user.name || ''} ${user.lastName || ''}`.toLowerCase();
+                                      const email = (user.email || '').toLowerCase();
+                                      if (!fullName.includes(q) && !email.includes(q)) return false;
+                                    }
+                                    if (userPlanFilter !== 'ALL') {
+                                      const planName = user.subscription?.name || subscriptions.find(s => s.id === user.subscriptionId)?.name || (user.isPremium ? (user.premiumGrantType || 'Premium') : 'Basic');
+                                      if (userPlanFilter === 'BASIC') {
+                                        if (user.isPremium || user.subscriptionId) return false;
+                                      } else if (planName.toLowerCase() !== userPlanFilter.toLowerCase()) {
+                                        return false;
+                                      }
+                                    }
+                                    return true;
+                                  })
+                                  .sort((a, b) => {
+                                    switch (userSortBy) {
+                                      case 'joined_desc':
+                                        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+                                      case 'joined_asc':
+                                        return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+                                      case 'name_asc':
+                                        return (a.name || '').localeCompare(b.name || '');
+                                      case 'name_desc':
+                                        return (b.name || '').localeCompare(a.name || '');
+                                      case 'email_asc':
+                                        return (a.email || '').localeCompare(b.email || '');
+                                      case 'plan_asc': {
+                                        const planA = a.subscription?.name || (a.isPremium ? 'Premium' : 'Basic');
+                                        const planB = b.subscription?.name || (b.isPremium ? 'Premium' : 'Basic');
+                                        return planA.localeCompare(planB);
+                                      }
+                                      default:
+                                        return 0;
+                                    }
+                                  })
+                                  .map(user => {
                                     const planName = user.subscription?.name || subscriptions.find(s => s.id === user.subscriptionId)?.name || (user.isPremium ? (user.premiumGrantType || 'Premium') : 'Basic');
                                     const isPrem = !!user.isPremium || !!user.subscriptionId;
+                                    const isExpired = isPrem && user.premiumExpiresAt && new Date(user.premiumExpiresAt) < new Date();
+
                                     return (
                                         <tr key={user.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
                                             <td style={{ padding: '16px 24px', fontWeight: 'bold', color: '#4f46e5', cursor: 'pointer' }} onClick={() => handleUserClick(user)}>
@@ -786,20 +878,25 @@ const handleLogout = async () => {
                                             <td style={{ padding: '16px 24px', color: '#475569' }}>{user.email}</td>
                                             <td style={{ padding: '16px 24px' }}>
                                                 {isPrem ? (
-                                                    <span style={{ 
-                                                        background: '#fef3c7', 
-                                                        color: '#d97706', 
-                                                        padding: '4px 10px', 
-                                                        borderRadius: '9999px', 
-                                                        fontSize: '12px', 
-                                                        fontWeight: 'bold',
-                                                        border: '1px solid #fde68a',
-                                                        display: 'inline-flex',
-                                                        alignItems: 'center',
-                                                        gap: '4px'
-                                                    }}>
-                                                        ★ {planName}
-                                                    </span>
+                                                    <div>
+                                                        <span style={{ 
+                                                            background: '#fef3c7', 
+                                                            color: '#d97706', 
+                                                            padding: '4px 10px', 
+                                                            borderRadius: '9999px', 
+                                                            fontSize: '12px', 
+                                                            fontWeight: 'bold',
+                                                            border: '1px solid #fde68a',
+                                                            display: 'inline-flex',
+                                                            alignItems: 'center',
+                                                            gap: '4px'
+                                                        }}>
+                                                            ★ {planName}
+                                                        </span>
+                                                        <div style={{ fontSize: '11px', color: isExpired ? '#ef4444' : '#059669', marginTop: '3px', fontWeight: 500 }}>
+                                                            {isExpired ? '● Expired' : '● Active'}
+                                                        </div>
+                                                    </div>
                                                 ) : (
                                                     <span style={{ 
                                                         background: '#f1f5f9', 
@@ -1221,6 +1318,18 @@ const handleLogout = async () => {
               {activeTab === 'support' && <SupportTab />}
               {activeTab === 'reports' && <ReportsTab />}
               {activeTab === 'subscriptions' && <SubscriptionsTab />}
+              {activeTab === 'subscription-list' && (
+                <SubscriptionListTab 
+                  users={users} 
+                  subscriptions={subscriptions} 
+                  onSelectUser={(u) => {
+                    setSelectedUser(u);
+                    setActiveTab('users');
+                  }}
+                  onRefresh={fetchData}
+                  loading={loading}
+                />
+              )}
               {activeTab === 'communications' && <CommunicationsTab />}
               {activeTab === 'announcements' && <AnnouncementsTab />}
               {activeTab === 'settings' && <GlobalSettings />}
