@@ -114,6 +114,13 @@ export default function AppLayout() {
         signalData: answerSignal
       });
       console.log('[VoIP RN] answer-call event emitted successfully');
+      setTimeout(() => {
+        if (incomingCallRef.current) {
+          console.log('[VoIP RN] Transitioning callState to connected after answer-call delivered');
+          setCallAccepted(true);
+          setCallState('connected');
+        }
+      }, 1000);
     } else {
       console.error('[VoIP RN] Cannot emit answer-call: missing callerId or socket!', activeCall, !!activeSocket);
     }

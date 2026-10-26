@@ -153,6 +153,10 @@ function ScannerProfile() {
           if (s && s.signal) s = s.signal;
           connectionRef.current.signal(s);
           console.log('[VoIP Scanner] Successfully signaled answer to connectionRef peer');
+          setTimeout(() => {
+            setCallAccepted(true);
+            setIsConnecting(false);
+          }, 600);
         } catch (e) {
           console.error('[VoIP Scanner] Error applying answer signal to peer:', e);
         }
