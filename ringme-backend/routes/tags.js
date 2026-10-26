@@ -108,6 +108,7 @@ router.get('/:uuid', qrScanLimiter, async (req, res) => {
             emailVerified: true,
             isBlocked: true, 
             isPremium: true,
+            premiumExpiresAt: true,
             hidePhone: true,
             hideEmail: true,
             allowMessages: true,
@@ -155,16 +156,18 @@ router.get('/:uuid', qrScanLimiter, async (req, res) => {
         }
     });
 
+    const isOwnerPremium = !!(tag.owner.isPremium && (!tag.owner.premiumExpiresAt || new Date(tag.owner.premiumExpiresAt) >= new Date()));
+
     res.json({
         id: tag.id,
         name: tag.name,
         status: tag.status,
         ownerName: tag.owner.name,
-        isPremium: tag.owner.isPremium,
+        isPremium: isOwnerPremium,
         placeholderMessage: tag.placeholderMessage,
         allowMessages: tag.owner.allowMessages,
-        allowAudioCalls: (tag.owner.isPremium && tag.owner.subscription?.allowAudioCall) ? tag.owner.allowAudioCalls : false,
-        allowVideoCalls: (tag.owner.isPremium && tag.owner.subscription?.allowVideoCall) ? tag.owner.allowVideoCalls : false,
+        allowAudioCalls: (isOwnerPremium && tag.owner.subscription?.allowAudioCall) ? tag.owner.allowAudioCalls : false,
+        allowVideoCalls: (isOwnerPremium && tag.owner.subscription?.allowVideoCall) ? tag.owner.allowVideoCalls : false,
         allowImageSharing: true,
           allowVoiceNotes: true,
           allowLocationShare: true,

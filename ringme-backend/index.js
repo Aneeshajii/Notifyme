@@ -607,8 +607,57 @@ const fs = require('fs');
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// Background Cleanup Job (Runs every hour)
+// --- Automated Subscription Expiration Job ---
+async function autoExpireSubscriptions() {
+    try {
+        const now = new Date();
+        const expiredUsers = await prisma.user.findMany({
+            where: {
+                isPremium: true,
+                premiumExpiresAt: { lt: now }
+            },
+            include: { subscription: true, tags: true }
+        });
+
+        if (expiredUsers.length > 0) {
+            console.log(`[AutoExpire] Found ${expiredUsers.length} expired subscription(s). Revoking...`);
+            for (const user of expiredUsers) {
+                await prisma.user.update({
+                    where: { id: user.id },
+                    data: { isPremium: false, premiumGrantType: null, premiumExpiresAt: null }
+                });
+
+                // Deactivate or cleanup excess tags beyond 1
+                const basicMaxQrs = 1;
+                const activeTags = await prisma.tag.findMany({
+                    where: { userId: user.id, status: { not: 'deleted' } },
+                    orderBy: { createdAt: 'asc' }
+                });
+                if (activeTags.length > basicMaxQrs) {
+                    const tagsToDelete = activeTags.slice(basicMaxQrs);
+                    const tagIdsToDelete = tagsToDelete.map(t => t.id);
+                    for (const tagId of tagIdsToDelete) {
+                        await prisma.message.deleteMany({ where: { tagId } });
+                        await prisma.scanHistory.deleteMany({ where: { tagId } });
+                        await prisma.conversation.deleteMany({ where: { tagId } });
+                        await prisma.callLog.deleteMany({ where: { tagId } });
+                        await prisma.tag.delete({ where: { id: tagId } });
+                    }
+                }
+
+                // Notify online client
+                io.to(`user-room-${user.id}`).emit('account-updated');
+            }
+            console.log(`[AutoExpire] Successfully revoked ${expiredUsers.length} expired subscription(s).`);
+        }
+    } catch (err) {
+        console.error('[AutoExpire] Error during auto-expiry check:', err.message);
+    }
+}
+
+// Background Cleanup Job (Runs every 30 minutes)
 setInterval(async () => {
+    await autoExpireSubscriptions();
     try {
         console.log('Running auto-cleanup for old chat messages and media...');
         const now = new Date();
@@ -648,8 +697,9 @@ setInterval(async () => {
     } catch (err) {
         console.error('Error during auto-cleanup:', err);
     }
-}, 1000 * 60 * 60); // 1 hour
+}, 1000 * 60 * 30); // 30 mins
 
 server.listen(PORT, () => {
+  autoExpireSubscriptions();
   console.log(`Server running on port ${PORT} with WebRTC enabled`);
 });
