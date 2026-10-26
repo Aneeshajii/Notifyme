@@ -79,6 +79,8 @@ model SubscriptionPlan {
   name        String   @unique
   price       Float
   maxQrCodes  Int
+  durationMonths Int     @default(1)
+  billingPeriod  String  @default("monthly")
   benefits    String   @default("[]") // JSON string array of benefits
     allowAudioCall    Boolean  @default(false)
     allowVideoCall    Boolean  @default(false)

@@ -41,6 +41,8 @@ interface SubscriptionPlan {
   name: string;
   price: number;
   maxQrCodes: number;
+  durationMonths?: number;
+  billingPeriod?: string;
   isActive: boolean;
 }
 

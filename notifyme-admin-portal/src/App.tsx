@@ -974,11 +974,32 @@ const handleLogout = async () => {
                                                       <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '8px', fontWeight: 'bold' }}>Assign Subscription:</div>
                                                       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                                                           <div style={{ display: 'flex', gap: '8px' }}>
-                                                              <select value={grantPremiumType} onChange={e => setGrantPremiumType(e.target.value)} style={{ padding: '6px', borderRadius: '6px', border: '1px solid #cbd5e1', flex: 1, fontSize: '12px' }}>
+                                                              <select value={grantPremiumType} onChange={e => {
+                                                                  const val = e.target.value;
+                                                                  setGrantPremiumType(val);
+                                                                  const p = subscriptions.find((sub: any) => sub.id === val);
+                                                                  if (p) {
+                                                                      const d = new Date();
+                                                                      const months = p.durationMonths !== undefined ? p.durationMonths : (p.billingPeriod === 'yearly' ? 12 : 1);
+                                                                      if (months > 0) {
+                                                                          d.setMonth(d.getMonth() + months);
+                                                                          setGrantPremiumExpiry(d.toISOString().split('T')[0]);
+                                                                      } else {
+                                                                          setGrantPremiumExpiry('');
+                                                                      }
+                                                                  }
+                                                              }} style={{ padding: '6px', borderRadius: '6px', border: '1px solid #cbd5e1', flex: 1, fontSize: '12px' }}>
                                                                   <option value="">-- Select Subscription Plan --</option>
-                                                                  {subscriptions.map(p => (
-                                                                      <option key={p.id} value={p.id}>{p.name} ({p.maxQrCodes} Tags)</option>
-                                                                  ))}
+                                                                  {subscriptions.map(p => {
+                                                                      const durationLabel = (p.durationMonths === 12 || p.billingPeriod === 'yearly') 
+                                                                          ? '1 Year' 
+                                                                          : (p.durationMonths === 0 || p.billingPeriod === 'lifetime') 
+                                                                          ? 'Lifetime' 
+                                                                          : `${p.durationMonths || 1} Mo`;
+                                                                      return (
+                                                                          <option key={p.id} value={p.id}>{p.name} ({durationLabel} • ₹{p.price} • {p.maxQrCodes} Tags)</option>
+                                                                      );
+                                                                  })}
                                                               </select>
                                                           </div>
                                                           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>

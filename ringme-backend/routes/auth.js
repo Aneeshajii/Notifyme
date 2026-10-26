@@ -2,6 +2,7 @@ const express = require('express');
 const axios = require('axios');
 const router = express.Router();
 const prisma = require('../prismaClient');
+const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
 const argon2 = require('argon2');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
@@ -1257,7 +1258,7 @@ router.post('/verify-otp', verifyToken, async (req, res) => {
             updateData.isPremium = true;
             updateData.subscriptionId = plan.id;
             updateData.premiumGrantType = plan.name;
-            updateData.premiumExpiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+            updateData.premiumExpiresAt = calculatePlanExpiry(plan);
             updateData.pendingSubscriptionId = null;
         }
     }
@@ -1552,15 +1553,17 @@ router.post('/users/:id/grant-premium', verifyToken, requireRole('MASTER_ADMIN')
     try {
       const { subscriptionId, premiumExpiresAt } = req.body;
       
-      let expiresDate = null;
-      if (premiumExpiresAt) {
-        expiresDate = new Date(premiumExpiresAt);
-      }
-      
       let plan = null;
       if (subscriptionId) {
           plan = await prisma.subscriptionPlan.findUnique({ where: { id: subscriptionId } });
           if (!plan) return res.status(404).json({ error: "Subscription plan not found." });
+      }
+
+      let expiresDate = null;
+      if (premiumExpiresAt) {
+        expiresDate = new Date(premiumExpiresAt);
+      } else if (plan) {
+        expiresDate = calculatePlanExpiry(plan);
       }
 
       const isPremium = !!plan; // Any assigned subscription makes them premium

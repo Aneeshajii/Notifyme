@@ -3,6 +3,7 @@ const router = express.Router();
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const prisma = require('../prismaClient');
+const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
 
 const DEFAULT_KEY_ID = 'rzp_live_TqH9sW94JjVoux';
 const DEFAULT_KEY_SECRET = 'bnaQKx8K7a0O6PYbZoZ3vpQN';
@@ -206,12 +207,10 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, re
         });
 
         if (payment.userId && payment.subscriptionPlanId) {
-          const expiresAt = new Date();
-          expiresAt.setDate(expiresAt.getDate() + 30); // 30-day subscription cycle
-
           const plan = await prisma.subscriptionPlan.findUnique({
             where: { id: payment.subscriptionPlanId }
           });
+          const expiresAt = calculatePlanExpiry(plan);
 
           const existingUser = await prisma.user.findUnique({
             where: { id: payment.userId }

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Plus, Edit2, Trash2, Check, X, Image as ImageIcon, Upload, Package, Truck, Sparkles } from 'lucide-react';
+import { Plus, Edit2, Trash2, Check, X, Image as ImageIcon, Upload, Package, Truck, Sparkles, Calendar } from 'lucide-react';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
@@ -9,6 +9,8 @@ interface SubscriptionPlan {
     name: string;
     price: number;
     maxQrCodes: number;
+    durationMonths?: number;
+    billingPeriod?: string;
     benefits: string; // JSON string
     isActive: boolean;
     allowAudioCall: boolean;
@@ -29,6 +31,8 @@ const SubscriptionsTab: React.FC = () => {
         name: '',
         price: 0,
         maxQrCodes: 1,
+        durationMonths: 1,
+        billingPeriod: 'monthly',
         isActive: true,
         allowAudioCall: false,
         allowVideoCall: false,
@@ -149,10 +153,14 @@ const SubscriptionsTab: React.FC = () => {
 
     const handleEditClick = (plan: SubscriptionPlan) => {
         setIsEditing(plan.id);
+        const duration = plan.durationMonths !== undefined ? plan.durationMonths : (plan.billingPeriod === 'yearly' ? 12 : 1);
+        const period = plan.billingPeriod || (duration === 12 ? 'yearly' : 'monthly');
         setFormData({
             name: plan.name,
             price: plan.price,
             maxQrCodes: plan.maxQrCodes,
+            durationMonths: duration,
+            billingPeriod: period,
             isActive: plan.isActive,
             allowAudioCall: !!plan.allowAudioCall,
             allowVideoCall: !!plan.allowVideoCall,
@@ -175,6 +183,8 @@ const SubscriptionsTab: React.FC = () => {
             name: '',
             price: 0,
             maxQrCodes: 1,
+            durationMonths: 1,
+            billingPeriod: 'monthly',
             isActive: true,
             allowAudioCall: false,
             allowVideoCall: false,
@@ -208,7 +218,7 @@ const SubscriptionsTab: React.FC = () => {
                     </h3>
 
                     {/* Section 1: Basic Plan Details */}
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px', marginBottom: '20px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '20px' }}>
                         <div>
                             <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#334155', marginBottom: '8px' }}>Plan Name (e.g. Gold, Premium, Vehicle Kit)</label>
                             <input value={formData.name} onChange={e => setFormData({...formData, name: e.target.value})} type="text" placeholder="e.g. Gold Sticker Plan" style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
@@ -220,6 +230,30 @@ const SubscriptionsTab: React.FC = () => {
                         <div>
                             <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#334155', marginBottom: '8px' }}>Max QR Codes Allowed</label>
                             <input value={formData.maxQrCodes} onChange={e => setFormData({...formData, maxQrCodes: Number(e.target.value)})} type="number" style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1' }} />
+                        </div>
+                        <div>
+                            <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', color: '#334155', marginBottom: '8px' }}>
+                                Duration / Renewal Cycle
+                            </label>
+                            <select 
+                                value={formData.durationMonths} 
+                                onChange={e => {
+                                    const months = Number(e.target.value);
+                                    let period = 'monthly';
+                                    if (months === 12) period = 'yearly';
+                                    else if (months === 3) period = 'quarterly';
+                                    else if (months === 6) period = 'half_yearly';
+                                    else if (months === 0) period = 'lifetime';
+                                    setFormData({ ...formData, durationMonths: months, billingPeriod: period });
+                                }} 
+                                style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: 'white', fontWeight: '600', color: '#0f172a' }}
+                            >
+                                <option value={1}>1 Month (Monthly - Renews in 30 Days)</option>
+                                <option value={3}>3 Months (Quarterly - Renews in 90 Days)</option>
+                                <option value={6}>6 Months (Half-Yearly - Renews in 180 Days)</option>
+                                <option value={12}>1 Year (Yearly - Renews after 1 Year / 365 Days)</option>
+                                <option value={0}>Lifetime (Never Expires)</option>
+                            </select>
                         </div>
                     </div>
 
@@ -368,6 +402,7 @@ const SubscriptionsTab: React.FC = () => {
                         <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                             <th style={{ padding: '16px 20px', color: '#64748b' }}>Sticker / Product</th>
                             <th style={{ padding: '16px 20px', color: '#64748b' }}>Plan Name</th>
+                            <th style={{ padding: '16px 20px', color: '#64748b' }}>Duration / Cycle</th>
                             <th style={{ padding: '16px 20px', color: '#64748b' }}>Price</th>
                             <th style={{ padding: '16px 20px', color: '#64748b' }}>Max QRs</th>
                             <th style={{ padding: '16px 20px', color: '#64748b' }}>Courier Delivery Info</th>
@@ -383,6 +418,11 @@ const SubscriptionsTab: React.FC = () => {
                             } catch {
                                 parsedBenefits = [];
                             }
+
+                            const isYearly = plan.durationMonths === 12 || plan.billingPeriod === 'yearly';
+                            const isLifetime = plan.durationMonths === 0 || plan.billingPeriod === 'lifetime';
+                            const isQuarterly = plan.durationMonths === 3 || plan.billingPeriod === 'quarterly';
+                            const isHalfYearly = plan.durationMonths === 6 || plan.billingPeriod === 'half_yearly';
 
                             return (
                                 <tr key={plan.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
@@ -401,6 +441,22 @@ const SubscriptionsTab: React.FC = () => {
                                     </td>
                                     <td style={{ padding: '16px 20px', fontWeight: 'bold', color: '#0f172a' }}>
                                         {plan.name}
+                                    </td>
+                                    <td style={{ padding: '16px 20px' }}>
+                                        <span style={{ 
+                                            display: 'inline-flex', 
+                                            alignItems: 'center', 
+                                            gap: '5px', 
+                                            background: isYearly ? '#e0e7ff' : isLifetime ? '#fef3c7' : '#f1f5f9', 
+                                            color: isYearly ? '#4338ca' : isLifetime ? '#b45309' : '#475569', 
+                                            padding: '4px 10px', 
+                                            borderRadius: '6px', 
+                                            fontSize: '12px', 
+                                            fontWeight: '700' 
+                                        }}>
+                                            <Calendar size={13} />
+                                            {isYearly ? '1 Year (Yearly)' : isLifetime ? 'Lifetime' : isQuarterly ? '3 Months' : isHalfYearly ? '6 Months' : `${plan.durationMonths || 1} Month (Monthly)`}
+                                        </span>
                                     </td>
                                     <td style={{ padding: '16px 20px', color: '#475569', fontWeight: '700' }}>
                                         ₹{plan.price}
@@ -431,7 +487,7 @@ const SubscriptionsTab: React.FC = () => {
                         })}
                         {plans.length === 0 && (
                             <tr>
-                                <td colSpan={7} style={{ padding: '32px', textAlign: 'center', color: '#94a3b8' }}>No subscription plans found. Click "+ Add New Plan" to create one.</td>
+                                <td colSpan={8} style={{ padding: '32px', textAlign: 'center', color: '#94a3b8' }}>No subscription plans found. Click "+ Add New Plan" to create one.</td>
                             </tr>
                         )}
                     </tbody>

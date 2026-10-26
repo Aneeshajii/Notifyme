@@ -4,6 +4,7 @@ const prisma = require('../prismaClient');
 const { verifyToken, requireRole, requireVerifiedEmail } = require('../middleware/auth');
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
+const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
 
 const DEFAULT_KEY_ID = 'rzp_live_TqH9sW94JjVoux';
 const DEFAULT_KEY_SECRET = 'bnaQKx8K7a0O6PYbZoZ3vpQN';
@@ -142,11 +143,9 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
             return res.status(404).json({ error: 'Payment record not found or unauthorized.' });
         }
         
-        // TEMPORARY BYPASS: Activate immediately without phone verification
-        const expiresAt = new Date();
-        expiresAt.setDate(expiresAt.getDate() + 30); // Standard 30 day cycle
-
         const plan = await prisma.subscriptionPlan.findUnique({ where: { id: payment.subscriptionPlanId } });
+        const expiresAt = calculatePlanExpiry(plan);
+
         const existingUser = await prisma.user.findUnique({ where: { id: req.user.id } });
         const isMasterOrAdmin = existingUser?.role === 'MASTER_ADMIN' || existingUser?.role === 'ADMIN';
 
@@ -197,8 +196,7 @@ router.post('/in-app-purchase', verifyToken, async (req, res) => {
             return res.status(404).json({ error: 'Subscription plan not found.' });
         }
 
-        const expiresAt = new Date();
-        expiresAt.setDate(expiresAt.getDate() + 30); // 30-day billing cycle
+        const expiresAt = calculatePlanExpiry(plan);
 
         const updatedUser = await prisma.user.update({
             where: { id: req.user.id },
@@ -254,8 +252,8 @@ router.post('/activate', verifyToken, async (req, res) => {
             return res.status(404).json({ error: 'No verified pending payment found.' });
         }
         
-        const expiresAt = new Date();
-        expiresAt.setDate(expiresAt.getDate() + 30); // Standard 30 day cycle
+        const plan = await prisma.subscriptionPlan.findUnique({ where: { id: payment.subscriptionPlanId } });
+        const expiresAt = calculatePlanExpiry(plan);
         
         const updatedUser = await prisma.user.update({
             where: { id: req.user.id },
@@ -332,12 +330,23 @@ router.get('/admin/revenue', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', '
 // Admin create a new plan
 router.post('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), async (req, res) => {
     try {
-        const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare, imageUrl, deliveryInfo } = req.body;
+        const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare, imageUrl, deliveryInfo, durationMonths, billingPeriod } = req.body;
+        
+        let months = 1;
+        if (durationMonths !== undefined && durationMonths !== null) {
+            months = parseInt(durationMonths, 10);
+        } else if (billingPeriod === 'yearly') {
+            months = 12;
+        }
+        const period = billingPeriod || (months === 12 ? 'yearly' : (months === 0 ? 'lifetime' : 'monthly'));
+
         const newPlan = await prisma.subscriptionPlan.create({
             data: {
                 name,
                 price: parseFloat(price),
                 maxQrCodes: parseInt(maxQrCodes, 10),
+                durationMonths: months,
+                billingPeriod: period,
                 benefits: JSON.stringify(benefits || []),
                 isActive: isActive ?? true,
                 allowAudioCall: allowAudioCall ?? false,
@@ -359,13 +368,27 @@ router.post('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), asy
 // Admin edit plan
 router.put('/:id', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), async (req, res) => {
     try {
-        const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare, imageUrl, deliveryInfo } = req.body;
+        const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare, imageUrl, deliveryInfo, durationMonths, billingPeriod } = req.body;
+        
+        const prevPlan = await prisma.subscriptionPlan.findUnique({ where: { id: req.params.id } });
+        if (!prevPlan) return res.status(404).json({ error: 'Subscription plan not found.' });
+
+        let months = durationMonths !== undefined ? parseInt(durationMonths, 10) : prevPlan.durationMonths;
+        let period = billingPeriod !== undefined ? billingPeriod : prevPlan.billingPeriod;
+        if (billingPeriod === 'yearly' && durationMonths === undefined) {
+            months = 12;
+        } else if (durationMonths === 12 && billingPeriod === undefined) {
+            period = 'yearly';
+        }
+
         const updatedPlan = await prisma.subscriptionPlan.update({
             where: { id: req.params.id },
             data: {
                 name,
                 price: price !== undefined ? parseFloat(price) : undefined,
                 maxQrCodes: maxQrCodes !== undefined ? parseInt(maxQrCodes, 10) : undefined,
+                durationMonths: months,
+                billingPeriod: period,
                 benefits: benefits ? JSON.stringify(benefits) : undefined,
                 isActive,
                 allowAudioCall,
@@ -377,6 +400,22 @@ router.put('/:id', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), a
                 deliveryInfo: deliveryInfo !== undefined ? deliveryInfo : undefined
             }
         });
+
+        // If duration or billing period changed, update active users currently on this plan
+        if (prevPlan.durationMonths !== months || prevPlan.billingPeriod !== period) {
+            const subscribedUsers = await prisma.user.findMany({
+                where: { subscriptionId: req.params.id, isPremium: true }
+            });
+            for (const user of subscribedUsers) {
+                const newExpiry = calculatePlanExpiry(updatedPlan, user.updatedAt || new Date());
+                await prisma.user.update({
+                    where: { id: user.id },
+                    data: { premiumExpiresAt: newExpiry }
+                });
+            }
+            console.log(`Updated expiration dates for ${subscribedUsers.length} subscribers of plan ${updatedPlan.name}`);
+        }
+
         res.json(updatedPlan);
     } catch (error) {
         res.status(500).json({ error: error.message });
