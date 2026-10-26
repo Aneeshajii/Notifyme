@@ -297,7 +297,9 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
         activeCalls.delete(socket.id);
       }
 
+      const callId = `call_${Date.now()}_${Math.random().toString(36).substr(2, 8)}`;
       const session = {
+        callId,
         callerSocketId: socket.id,
         scannerId: callerScannerId,
         tagId: tag.id,
@@ -311,13 +313,14 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
 
       if (isOwnerConnected) {
           io.to(ownerIdStr).to(`user-room-${ownerIdStr}`).emit('incoming-call', {
+            callId,
             signal: data.signalData,
             callerId: socket.id,
             scannerId: callerScannerId,
             tagId: tag.id,
             tagName: tag.name
           });
-          io.to(socket.id).emit('ringing');
+          io.to(socket.id).emit('ringing', { callId });
       }
       
       // Send Web Push notification for calls to wake up backgrounded PWAs
@@ -392,16 +395,32 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
     }
   });
 
-  // Owner answers the call
+  // Owner answers the call (pre-signaling alert for caller)
+  socket.on('call-answered', (data) => {
+    console.log(`[VoIP Server] Recipient answered call, notifying caller: ${data?.callerId}`);
+    if (data?.callerId) {
+      const session = activeCalls.get(data.callerId);
+      io.to(data.callerId).emit('recipient-answered', {
+        callerId: data.callerId,
+        callId: session?.callId || data.callId
+      });
+    }
+  });
+
+  // Owner answers the call with WebRTC answer signal
   socket.on('answer-call', (data) => {
-    console.log(`Owner answered call, bridging to caller: ${data.callerId}`);
-    const session = activeCalls.get(data.callerId);
+    console.log(`[VoIP Server] Answer SDP received, bridging to caller: ${data?.callerId}`);
+    const session = activeCalls.get(data?.callerId);
     if (session) {
       if (session.ringingTimer) clearTimeout(session.ringingTimer);
       session.status = 'connected';
       session.startedAt = Date.now();
     }
-    io.to(data.callerId).emit('call-accepted', data.signalData);
+    const signalData = data?.signalData || data;
+    io.to(data?.callerId).emit('call-accepted', {
+      callId: session?.callId || data?.callId,
+      signalData: signalData
+    });
   });
 
   // Owner rejects the call

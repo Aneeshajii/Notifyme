@@ -75,11 +75,13 @@ function ScannerProfile() {
   
   // WebRTC Call States
   const [isCalling, setIsCalling] = useState<boolean>(false);
+  const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [callAccepted, setCallAccepted] = useState<boolean>(false);
   const [isRingingConfirmed, setIsRingingConfirmed] = useState<boolean>(false);
   const [callDuration, setCallDuration] = useState<number>(0);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [stream, setStream] = useState<MediaStream | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const ownerAudio = useRef<HTMLAudioElement | null>(null);
   const connectionRef = useRef<any>(null);
 
@@ -137,9 +139,9 @@ function ScannerProfile() {
   }, [uuid]);
 
   useEffect(() => {
-    socket.on('call-accepted', (signal: any) => {
-      console.log('Scanner received call-accepted event:', signal);
-      setCallAccepted(true);
+    const handleCallAccepted = (signal: any) => {
+      console.log('[VoIP Scanner] Received call-accepted event from server:', signal);
+      setIsConnecting(true);
       setIsRingingConfirmed(true);
       if (connectionRef.current) {
         try {
@@ -150,59 +152,109 @@ function ScannerProfile() {
           if (s && s.signalData) s = s.signalData;
           if (s && s.signal) s = s.signal;
           connectionRef.current.signal(s);
-          console.log('Successfully signaled answer to connectionRef peer');
+          console.log('[VoIP Scanner] Successfully signaled answer to connectionRef peer');
         } catch (e) {
-          console.error('Error applying answer signal to peer:', e);
+          console.error('[VoIP Scanner] Error applying answer signal to peer:', e);
         }
       } else {
-        console.warn('connectionRef.current is not ready when call-accepted arrived');
+        console.warn('[VoIP Scanner] connectionRef.current is not ready when call-accepted arrived');
       }
-    });
-    socket.on('ringing', () => {
+    };
+
+    const handleRecipientAnswered = () => {
+      console.log('[VoIP Scanner] Recipient answered call notification! Transitioning to connecting...');
+      setIsConnecting(true);
       setIsRingingConfirmed(true);
-    });
-    socket.on('ringing-push', () => {
+    };
+
+    const handleRinging = () => {
+      console.log('[VoIP Scanner] Ringing confirmed by server');
       setIsRingingConfirmed(true);
-    });
-    socket.on('ice-candidate', (data: any) => {
+    };
+
+    const handleIceCandidate = (data: any) => {
       if (connectionRef.current && data?.candidate) {
         try {
           connectionRef.current.signal(data.candidate);
         } catch (e) {
-          console.log('Error adding ICE candidate to peer:', e);
+          console.log('[VoIP Scanner] Error adding ICE candidate to peer:', e);
         }
       }
-    });
-    socket.on('owner-offline', () => {
-        setIsCalling(false);
-        setIsRingingConfirmed(false);
-        if (stream) stream.getTracks().forEach(t => t.stop());
-        setStream(null);
-        fetchMessages();
-        alert('The owner is currently offline and cannot answer calls right now.');
-    });
-    socket.on('call-rejected', () => {
-        setIsCalling(false);
-        setCallAccepted(false);
-        setIsRingingConfirmed(false);
-        if (connectionRef.current) connectionRef.current.destroy();
-        connectionRef.current = null;
-        if (stream) stream.getTracks().forEach(t => t.stop());
-        setStream(null);
-        fetchMessages();
-        alert('The owner declined the call.');
-    });
-    socket.on('call-ended', () => {
-        setIsCalling(false);
-        setCallAccepted(false);
-        setIsRingingConfirmed(false);
-        if (connectionRef.current) connectionRef.current.destroy();
-        connectionRef.current = null;
-        if (stream) stream.getTracks().forEach(t => t.stop());
-        setStream(null);
-        fetchMessages();
-    });
+    };
 
+    const handleOwnerOffline = () => {
+      console.log('[VoIP Scanner] Owner offline');
+      setIsCalling(false);
+      setIsConnecting(false);
+      setIsRingingConfirmed(false);
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop());
+        streamRef.current = null;
+      }
+      setStream(null);
+      fetchMessages();
+      alert('The owner is currently offline and cannot answer calls right now.');
+    };
+
+    const handleCallRejected = () => {
+      console.log('[VoIP Scanner] Owner declined call');
+      setIsCalling(false);
+      setIsConnecting(false);
+      setCallAccepted(false);
+      setIsRingingConfirmed(false);
+      if (connectionRef.current) {
+        try { connectionRef.current.destroy(); } catch (e) {}
+        connectionRef.current = null;
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop());
+        streamRef.current = null;
+      }
+      setStream(null);
+      fetchMessages();
+      alert('The owner declined the call.');
+    };
+
+    const handleCallEnded = () => {
+      console.log('[VoIP Scanner] Remote ended the call');
+      setIsCalling(false);
+      setIsConnecting(false);
+      setCallAccepted(false);
+      setIsRingingConfirmed(false);
+      if (connectionRef.current) {
+        try { connectionRef.current.destroy(); } catch (e) {}
+        connectionRef.current = null;
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop());
+        streamRef.current = null;
+      }
+      setStream(null);
+      fetchMessages();
+    };
+
+    socket.on('call-accepted', handleCallAccepted);
+    socket.on('recipient-answered', handleRecipientAnswered);
+    socket.on('ringing', handleRinging);
+    socket.on('ringing-push', handleRinging);
+    socket.on('ice-candidate', handleIceCandidate);
+    socket.on('owner-offline', handleOwnerOffline);
+    socket.on('call-rejected', handleCallRejected);
+    socket.on('call-ended', handleCallEnded);
+
+    return () => {
+      socket.off('call-accepted', handleCallAccepted);
+      socket.off('recipient-answered', handleRecipientAnswered);
+      socket.off('ringing', handleRinging);
+      socket.off('ringing-push', handleRinging);
+      socket.off('ice-candidate', handleIceCandidate);
+      socket.off('owner-offline', handleOwnerOffline);
+      socket.off('call-rejected', handleCallRejected);
+      socket.off('call-ended', handleCallEnded);
+    };
+  }, []);
+
+  useEffect(() => {
     const handleScannerMsg = (msg: any) => {
       setChatMessages(prev => {
         if (prev.find(m => m.id === msg.id)) return prev;
@@ -212,38 +264,31 @@ function ScannerProfile() {
     socket.on(`scanner-${scannerId.current}-new-message`, handleScannerMsg);
 
     if (chatMessages.length > 0 && chatMessages[0].conversationId) {
-        socket.on(`conversation-${chatMessages[0].conversationId}`, (data: any) => {
-            if (data.action === 'status_changed') {
-                setChatStatus(data.status);
-            } else if (data.id) {
-                setChatMessages(prev => {
-                    if (prev.find((m: any) => m.id === data.id)) return prev;
-                    return [...prev, data];
-                });
-            }
-        });
+      socket.on(`conversation-${chatMessages[0].conversationId}`, (data: any) => {
+        if (data.action === 'status_changed') {
+          setChatStatus(data.status);
+        } else if (data.id) {
+          setChatMessages(prev => {
+            if (prev.find((m: any) => m.id === data.id)) return prev;
+            return [...prev, data];
+          });
+        }
+      });
     }
     socket.on('typing', (data: any) => {
-        if (data.from !== socket.id) setOwnerIsTyping(true);
+      if (data.from !== socket.id) setOwnerIsTyping(true);
     });
     socket.on('stop-typing', (data: any) => {
-        if (data.from !== socket.id) setOwnerIsTyping(false);
+      if (data.from !== socket.id) setOwnerIsTyping(false);
     });
-    
+
     return () => {
-      socket.off('call-accepted');
-      socket.off('ringing');
-      socket.off('ringing-push');
-      socket.off('ice-candidate');
-      socket.off('owner-offline');
-      socket.off('call-rejected');
-      socket.off('call-ended');
       socket.off(`scanner-${scannerId.current}-new-message`, handleScannerMsg);
       if (chatMessages.length > 0) socket.off(`conversation-${chatMessages[0].conversationId}`);
       socket.off('typing');
       socket.off('stop-typing');
     };
-  }, [stream, chatMessages, uuid]);
+  }, [chatMessages]);
 
   const initiateCall = () => {
     if (isCalling) {
@@ -280,6 +325,7 @@ function ScannerProfile() {
       }
     }).then((currentStream) => {
       setStream(currentStream);
+      streamRef.current = currentStream;
 
       const peer = new Peer({
         initiator: true,
@@ -300,6 +346,7 @@ function ScannerProfile() {
 
       peer.on('signal', (data: any) => {
         if (tagData) {
+            console.log('[VoIP Scanner] Emitting call-owner with SDP offer');
             socket.emit('call-owner', {
               tagId: tagData.id,
               signalData: data,
@@ -309,14 +356,22 @@ function ScannerProfile() {
         }
       });
 
+      peer.on('connect', () => {
+        console.log('[VoIP Scanner] WebRTC peer connected! Two-way audio channel established.');
+        setCallAccepted(true);
+        setIsConnecting(false);
+      });
+
       peer.on('stream', (remoteStream: MediaStream) => {
-        console.log('Caller received remote audio track count:', remoteStream.getAudioTracks().length);
+        console.log('[VoIP Scanner] Remote audio stream received! Audio track count:', remoteStream.getAudioTracks().length);
+        setCallAccepted(true);
+        setIsConnecting(false);
         if (ownerAudio.current) {
           ownerAudio.current.srcObject = remoteStream;
-          ownerAudio.current.play().catch(e => console.warn('HTML5 audio play error:', e));
+          ownerAudio.current.play().catch(e => console.warn('[VoIP Scanner] HTML5 audio play error:', e));
         }
 
-        // Web Audio API playback backup to guarantee audio output on iOS Safari & Chrome
+        // Web Audio API playback backup to guarantee audio output across mobile browsers
         try {
           const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
           if (AudioCtx) {
@@ -324,33 +379,36 @@ function ScannerProfile() {
             if (window.audioCtx.state === 'suspended') window.audioCtx.resume();
             const source = window.audioCtx.createMediaStreamSource(remoteStream);
             source.connect(window.audioCtx.destination);
-            console.log('AudioContext destination successfully routed for caller');
+            console.log('[VoIP Scanner] AudioContext destination successfully routed for caller');
           }
         } catch (e) {
-          console.warn('AudioContext routing error:', e);
+          console.warn('[VoIP Scanner] AudioContext routing error:', e);
         }
       });
 
       peer.on('error', (err: any) => {
-        console.warn('WebRTC peer error:', err);
+        console.warn('[VoIP Scanner] WebRTC peer error:', err);
       });
 
       peer.on('close', () => {
-        console.log('WebRTC peer connection closed');
+        console.log('[VoIP Scanner] WebRTC peer connection closed');
         endCall();
       });
 
       connectionRef.current = peer;
     }).catch(err => {
-      console.error('Microphone access denied:', err);
+      console.error('[VoIP Scanner] Microphone access denied:', err);
       setIsCalling(false);
+      setIsConnecting(false);
       setIsRingingConfirmed(false);
       alert('Please allow microphone access to call the owner.');
     });
   };
 
   const endCall = () => {
+    console.log('[VoIP Scanner] endCall releasing resources');
     setIsCalling(false);
+    setIsConnecting(false);
     setCallAccepted(false);
     setIsRingingConfirmed(false);
     setCallDuration(0);
@@ -362,6 +420,10 @@ function ScannerProfile() {
     if (stream) {
       stream.getTracks().forEach(track => track.stop());
       setStream(null);
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
     }
     if (tagData?.ownerId) {
       socket.emit('end-call', { to: tagData.ownerId, callerId: socket.id });
@@ -576,7 +638,7 @@ function ScannerProfile() {
         </div>
 
         {/* Full-Screen iPhone-style Caller Call Overlay */}
-        {isCalling && (
+        {(isCalling || callAccepted || isConnecting) && (
           <div style={{
             position: 'fixed',
             inset: 0,
@@ -648,8 +710,8 @@ function ScannerProfile() {
               <div>
                 {!callAccepted ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#94a3b8', fontSize: '15px' }}>
-                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: isRingingConfirmed ? '#10b981' : '#38bdf8', animation: 'ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite' }} />
-                    <span>{isRingingConfirmed ? "Ringing owner's phone..." : "Connecting secure line..."}</span>
+                    <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: isConnecting ? '#a855f7' : (isRingingConfirmed ? '#10b981' : '#38bdf8'), animation: 'ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite' }} />
+                    <span>{isConnecting ? "Connecting voice line..." : (isRingingConfirmed ? "Ringing owner's phone..." : "Connecting secure line...")}</span>
                   </div>
                 ) : (
                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', background: 'rgba(16, 185, 129, 0.15)', padding: '6px 18px', borderRadius: '20px', border: '1px solid rgba(16, 185, 129, 0.3)' }}>

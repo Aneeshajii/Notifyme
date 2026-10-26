@@ -57,7 +57,7 @@ export const CallScreenModal: React.FC<CallScreenModalProps> = ({
   return (
     <Modal
       visible={visible}
-      transparent={false}
+      transparent={true}
       animationType="fade"
       statusBarTranslucent={true}
     >

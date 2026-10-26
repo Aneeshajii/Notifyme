@@ -1,4 +1,4 @@
-import React, { useRef, useImperativeHandle, forwardRef, useState, useEffect } from 'react';
+import React, { useRef, useImperativeHandle, forwardRef, useState } from 'react';
 import { View, StyleSheet, Platform, PermissionsAndroid } from 'react-native';
 import { WebView } from 'react-native-webview';
 
@@ -18,8 +18,10 @@ interface Props {
   onError: (error: string) => void;
 }
 
-const WEBRTC_HTML = `
-<!DOCTYPE html>
+const AUDIO_ENGINE_PRIMARY_URI = 'https://notifymehh.vercel.app/audio-engine.html';
+const AUDIO_ENGINE_BACKUP_URI = 'https://notifyme-api-px9n.onrender.com/audio-engine.html';
+
+const WEBRTC_HTML = `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
@@ -31,57 +33,98 @@ const WEBRTC_HTML = `
   <audio id="remoteAudio" autoplay playsinline></audio>
 
   <script>
-    (function() {
-      function send(type, payload) {
-        if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
-          window.ReactNativeWebView.postMessage(JSON.stringify(Object.assign({ type: type }, payload)));
+    var msgQueue = [];
+    var bridgeReady = false;
+
+    function flushQueue() {
+      if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+        bridgeReady = true;
+        while (msgQueue.length > 0) {
+          var item = msgQueue.shift();
+          try {
+            window.ReactNativeWebView.postMessage(JSON.stringify(item));
+          } catch (e) {}
         }
       }
-      window.sendMessage = send;
+    }
 
+    function sendMessage(type, payload) {
+      var msg = Object.assign({ type: type }, payload);
+      msgQueue.push(msg);
+      flushQueue();
+    }
+    window.sendMessage = sendMessage;
+
+    (function() {
       var origLog = console.log;
       var origWarn = console.warn;
       var origError = console.error;
+
       console.log = function() {
         var str = Array.prototype.slice.call(arguments).map(function(a) {
           return typeof a === 'object' ? JSON.stringify(a) : String(a);
         }).join(' ');
         origLog.apply(console, arguments);
-        send('LOG', { msg: '[Engine] ' + str });
+        sendMessage('LOG', { msg: '[Engine] ' + str });
       };
+
       console.warn = function() {
         var str = Array.prototype.slice.call(arguments).map(function(a) {
           return typeof a === 'object' ? JSON.stringify(a) : String(a);
         }).join(' ');
         origWarn.apply(console, arguments);
-        send('LOG', { msg: '[Engine Warn] ' + str });
+        sendMessage('LOG', { msg: '[Engine Warn] ' + str });
       };
+
       console.error = function() {
         var str = Array.prototype.slice.call(arguments).map(function(a) {
           return typeof a === 'object' ? JSON.stringify(a) : String(a);
         }).join(' ');
         origError.apply(console, arguments);
-        send('LOG', { msg: '[Engine Err] ' + str });
+        sendMessage('LOG', { msg: '[Engine Err] ' + str });
       };
+
       window.onerror = function(msg, url, line, col, err) {
-        send('LOG', { msg: '[Engine Exception] ' + msg + ' at ' + line + ':' + col });
+        sendMessage('LOG', { msg: '[Engine Exception] ' + msg + ' at ' + line + ':' + col });
         return false;
       };
     })();
+
+    var readyCheckInterval = setInterval(function() {
+      flushQueue();
+      if (window.ReactNativeWebView && typeof window.ReactNativeWebView.postMessage === 'function') {
+        sendMessage('ENGINE_READY', { ts: Date.now() });
+      }
+    }, 150);
+
+    setTimeout(function() {
+      clearInterval(readyCheckInterval);
+      setInterval(flushQueue, 500);
+    }, 5000);
 
     window.pc = null;
     window.localStream = null;
     window.isConnecting = false;
 
+    var ICE_SERVERS = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun2.l.google.com:19302' },
+      { urls: 'stun:stun3.l.google.com:19302' },
+      { urls: 'stun:stun4.l.google.com:19302' },
+      { urls: 'stun:stun.services.mozilla.com' },
+      { urls: 'stun:stun.relay.metered.ca:80' }
+    ];
+
     async function handleStartCall(offerSignal) {
       if (window.isConnecting) {
-        console.log('handleStartCall: call already in progress or connecting, skipping');
-        return;
+        console.log('[Engine] handleStartCall: resetting previous peer');
+        handleEndCall();
       }
       window.isConnecting = true;
 
       try {
-        console.log('handleStartCall starting, parsing offer signal...');
+        console.log('[Engine] handleStartCall starting, parsing offerSignal...');
         var signal = offerSignal;
         if (typeof signal === 'string') {
           try { signal = JSON.parse(signal); } catch(e) {}
@@ -90,79 +133,76 @@ const WEBRTC_HTML = `
         if (signal && signal.signal) signal = signal.signal;
 
         if (!signal || !signal.sdp) {
-          throw new Error('Invalid offer signal received: ' + JSON.stringify(signal));
+          throw new Error('Invalid offer signal received');
         }
 
-        if (window.pc) {
-          try { window.pc.close(); } catch(e) {}
-          window.pc = null;
-        }
-        if (window.localStream) {
-          try { window.localStream.getTracks().forEach(function(t) { t.stop(); }); } catch(e) {}
-          window.localStream = null;
-        }
+        console.log('[Engine] Offer SDP type:', signal.type, 'SDP length:', signal.sdp.length);
 
-        // 1. Microphone capture
-        console.log('Capturing microphone stream...');
         var stream = null;
+        console.log('[Engine] Attempting microphone acquisition...');
         try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true
-            },
-            video: false
-          });
-          console.log('Microphone acquired with active DSP');
-        } catch(err1) {
-          console.warn('Advanced constraints rejected, falling back to audio: true', err1);
-          try {
-            stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-            console.log('Microphone acquired with basic audio: true');
-          } catch(err2) {
-            console.error('All getUserMedia attempts failed:', err2);
-            window.isConnecting = false;
-            sendMessage('ERROR', { message: 'Mic permission failed: ' + (err2.message || err2) });
-            return;
+          if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({
+                audio: {
+                  echoCancellation: true,
+                  noiseSuppression: true,
+                  autoGainControl: true
+                },
+                video: false
+              });
+              console.log('[Engine] Microphone acquired with DSP');
+            } catch(e1) {
+              console.warn('[Engine] DSP constraints rejected, retrying with audio: true', e1);
+              stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+              console.log('[Engine] Microphone acquired with basic audio: true');
+            }
+          } else if (navigator.getUserMedia || navigator.webkitGetUserMedia) {
+            var gum = navigator.getUserMedia || navigator.webkitGetUserMedia;
+            stream = await new Promise(function(resolve, reject) {
+              gum.call(navigator, { audio: true, video: false }, resolve, reject);
+            });
+            console.log('[Engine] Microphone acquired via legacy getUserMedia');
+          } else {
+            console.warn('[Engine] getUserMedia API not available in this context');
           }
+        } catch(micErr) {
+          console.error('[Engine] Microphone acquisition error (continuing with receive audio):', micErr);
+          sendMessage('LOG', { msg: '[Engine] Microphone warning: ' + (micErr.message || micErr) });
         }
+
         window.localStream = stream;
 
-        // 2. Initialize RTCPeerConnection with STUN
-        var pc = new RTCPeerConnection({
-          iceServers: [
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-            { urls: 'stun:stun2.l.google.com:19302' },
-            { urls: 'stun:stun3.l.google.com:19302' },
-            { urls: 'stun:stun4.l.google.com:19302' },
-            { urls: 'stun:stun.services.mozilla.com' },
-            { urls: 'stun:stun.relay.metered.ca:80' }
-          ]
-        });
+        var pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
         window.pc = pc;
 
-        // 3. Attach local tracks
-        stream.getTracks().forEach(function(track) {
-          pc.addTrack(track, stream);
-        });
+        if (stream && stream.getAudioTracks().length > 0) {
+          stream.getAudioTracks().forEach(function(track) {
+            pc.addTrack(track, stream);
+            console.log('[Engine] Added local audio track to pc:', track.id);
+          });
+        } else {
+          if (pc.addTransceiver) {
+            pc.addTransceiver('audio', { direction: 'recvonly' });
+            console.log('[Engine] Added recvonly audio transceiver to pc');
+          }
+        }
 
-        // 4. Remote audio playback
         pc.ontrack = function(event) {
-          console.log('pc.ontrack: remote audio track received!', event.track.id);
+          console.log('[Engine] Remote audio track received! Track ID:', event.track.id);
           var remoteAudio = document.getElementById('remoteAudio');
           if (remoteAudio) {
             var mediaStream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
             remoteAudio.srcObject = mediaStream;
+            remoteAudio.muted = false;
+            remoteAudio.volume = 1.0;
             remoteAudio.play().then(function() {
-              console.log('Remote audio element playing successfully');
+              console.log('[Engine] Remote audio <audio> element playing successfully');
             }).catch(function(e) {
-              console.warn('remoteAudio.play() error:', e);
+              console.warn('[Engine] remoteAudio.play() error:', e);
             });
           }
 
-          // Web Audio API routing backup
           try {
             var AudioCtx = window.AudioContext || window.webkitAudioContext;
             if (AudioCtx) {
@@ -171,17 +211,17 @@ const WEBRTC_HTML = `
               var audioStream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
               var source = window.audioCtx.createMediaStreamSource(audioStream);
               source.connect(window.audioCtx.destination);
-              console.log('AudioContext destination connected');
+              console.log('[Engine] Web AudioContext connected to destination');
             }
           } catch(e) {
-            console.warn('AudioContext routing error:', e);
+            console.warn('[Engine] AudioContext routing error:', e);
           }
 
           sendMessage('CONNECTED', {});
         };
 
         pc.onconnectionstatechange = function() {
-          console.log('pc connectionState change:', pc.connectionState);
+          console.log('[Engine] pc connectionState change:', pc.connectionState);
           sendMessage('STATE', { state: pc.connectionState });
           if (pc.connectionState === 'connected') {
             sendMessage('CONNECTED', {});
@@ -189,30 +229,27 @@ const WEBRTC_HTML = `
         };
 
         pc.oniceconnectionstatechange = function() {
-          console.log('pc iceConnectionState change:', pc.iceConnectionState);
+          console.log('[Engine] pc iceConnectionState change:', pc.iceConnectionState);
           sendMessage('ICE_STATE', { state: pc.iceConnectionState });
           if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
             sendMessage('CONNECTED', {});
           }
         };
 
-        // 5. Apply caller's offer
-        console.log('Applying remote description (offer)...');
+        console.log('[Engine] Applying remote description (offer)...');
         await pc.setRemoteDescription(new RTCSessionDescription(signal));
-        console.log('Remote description applied successfully');
+        console.log('[Engine] Remote description applied successfully');
 
-        // 6. Create Answer SDP
-        console.log('Generating answer SDP...');
+        console.log('[Engine] Generating answer SDP...');
         var answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        console.log('Local answer SDP set, collecting ICE candidates...');
+        console.log('[Engine] Local answer SDP set, gathering ICE candidates...');
 
-        // 7. Answer delivery handling
         var answerDelivered = false;
         function deliverAnswer() {
           if (answerDelivered) return;
           answerDelivered = true;
-          console.log('Delivering Answer SDP to React Native now!');
+          console.log('[Engine] Delivering Answer SDP to React Native now!');
           sendMessage('ANSWER_CREATED', {
             data: {
               type: pc.localDescription.type,
@@ -223,11 +260,13 @@ const WEBRTC_HTML = `
 
         pc.onicecandidate = function(event) {
           if (event.candidate) {
-            console.log('ICE candidate gathered:', event.candidate.candidate);
+            console.log('[Engine] Local ICE candidate gathered:', event.candidate.candidate);
             sendMessage('ICE_CANDIDATE', { candidate: event.candidate });
-            setTimeout(deliverAnswer, 200);
+            if (event.candidate.candidate && event.candidate.candidate.indexOf('srflx') !== -1) {
+              setTimeout(deliverAnswer, 100);
+            }
           } else {
-            console.log('ICE candidate gathering completed (null candidate)');
+            console.log('[Engine] Local ICE candidate gathering completed');
             deliverAnswer();
           }
         };
@@ -236,40 +275,49 @@ const WEBRTC_HTML = `
           deliverAnswer();
         } else {
           setTimeout(function() {
-            console.log('ICE gathering safety window elapsed, delivering current answer');
+            console.log('[Engine] Safety gathering timer elapsed, delivering answer SDP now');
             deliverAnswer();
-          }, 800);
+          }, 300);
         }
 
       } catch(err) {
-        console.error('Error starting call in audio engine:', err);
+        console.error('[Engine] Error in handleStartCall:', err);
         window.isConnecting = false;
         sendMessage('ERROR', { message: err.message || String(err) });
       }
     }
+    window.handleStartCall = handleStartCall;
 
     function handleAddIceCandidate(candidate) {
       if (window.pc && candidate) {
         try {
           window.pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(function(e) {
-            console.warn('Error adding remote ICE candidate:', e);
+            console.warn('[Engine] Error adding remote candidate:', e);
           });
-        } catch(e) {}
+        } catch(e) {
+          console.warn('[Engine] RTCIceCandidate parse error:', e);
+        }
       }
     }
+    window.handleAddIceCandidate = handleAddIceCandidate;
 
     function handleSetMute(muted) {
+      console.log('[Engine] handleSetMute:', muted);
       if (window.localStream) {
         window.localStream.getAudioTracks().forEach(function(t) {
           t.enabled = !muted;
         });
       }
     }
+    window.handleSetMute = handleSetMute;
 
     function handleEndCall() {
+      console.log('[Engine] handleEndCall terminating resources');
       window.isConnecting = false;
       if (window.localStream) {
-        try { window.localStream.getTracks().forEach(function(t) { t.stop(); }); } catch(e) {}
+        try {
+          window.localStream.getTracks().forEach(function(t) { t.stop(); });
+        } catch(e) {}
         window.localStream = null;
       }
       if (window.pc) {
@@ -282,11 +330,13 @@ const WEBRTC_HTML = `
       }
       sendMessage('ENDED', {});
     }
+    window.handleEndCall = handleEndCall;
 
     function handleMessage(event) {
       try {
         var msg = typeof event.data === 'string' ? JSON.parse(event.data) : event.data;
         if (!msg) return;
+        console.log('[Engine] Received message from React Native:', msg.type);
         if (msg.type === 'START_CALL') {
           handleStartCall(msg.offer);
         } else if (msg.type === 'ADD_CANDIDATE') {
@@ -297,24 +347,19 @@ const WEBRTC_HTML = `
           handleEndCall();
         }
       } catch(e) {
-        console.error('handleMessage parse error:', e);
+        console.error('[Engine] handleMessage parse error:', e);
       }
     }
+    window.handleMessage = handleMessage;
 
     window.addEventListener('message', handleMessage);
     document.addEventListener('message', handleMessage);
 
-    console.log('Audio engine script ready');
-    function announceReady() {
-      sendMessage('ENGINE_READY', {});
-    }
-    announceReady();
-    var readyInterval = setInterval(announceReady, 250);
-    setTimeout(function() { clearInterval(readyInterval); }, 3000);
+    console.log('[Engine] Script initialized, ready for calls');
+    sendMessage('ENGINE_READY', { ts: Date.now() });
   </script>
 </body>
-</html>
-`;
+</html>`;
 
 export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
   onAnswerCreated,
@@ -327,19 +372,26 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
   const isConnectingRef = useRef(false);
   const isEngineReadyRef = useRef(false);
   const pendingOfferRef = useRef<any>(null);
+  const [webViewUri, setWebViewUri] = useState<string>(AUDIO_ENGINE_PRIMARY_URI);
+  const [useInlineHtml, setUseInlineHtml] = useState<boolean>(false);
 
   const doInjectStartCall = (offerSignal: any) => {
     console.log('[WebRTC Engine RN] Injecting handleStartCall into WebView');
+    const signalStr = JSON.stringify(offerSignal);
     const script = `
-      try {
-        if (typeof handleStartCall === 'function') {
-          handleStartCall(${JSON.stringify(offerSignal)});
-        } else {
-          console.error('[Engine] handleStartCall function not defined in window');
+      (function() {
+        try {
+          if (typeof handleStartCall === 'function') {
+            handleStartCall(${signalStr});
+          } else if (window.handleStartCall) {
+            window.handleStartCall(${signalStr});
+          } else {
+            console.error('[Engine] handleStartCall function not defined in window');
+          }
+        } catch(err) {
+          console.error('[Engine] Injection error:', err);
         }
-      } catch(err) {
-        console.error('[Engine] Injection error:', err);
-      }
+      })();
       true;
     `;
     webViewRef.current?.injectJavaScript(script);
@@ -349,8 +401,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
   useImperativeHandle(ref, () => ({
     startCall: async (offerSignal: any) => {
       if (isConnectingRef.current) {
-        console.log('[WebRTC Engine RN] startCall already in progress, ignoring duplicate');
-        return;
+        console.log('[WebRTC Engine RN] startCall already in progress, resetting previous state');
       }
       isConnectingRef.current = true;
 
@@ -369,9 +420,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
               }
             );
             if (granted !== PermissionsAndroid.RESULTS.GRANTED) {
-              isConnectingRef.current = false;
-              onError('Microphone permission was denied.');
-              return;
+              console.warn('[WebRTC Engine RN] Android microphone permission denied by user');
             }
           }
         } catch (e) {
@@ -475,7 +524,9 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
     }
   };
 
-  const webViewSource = { html: WEBRTC_HTML, baseUrl: 'https://notifyme-api-px9n.onrender.com' };
+  const webViewSource = useInlineHtml
+    ? { html: WEBRTC_HTML, baseUrl: 'https://notifymehh.vercel.app' }
+    : { uri: webViewUri };
 
   return (
     <View style={styles.hiddenContainer} pointerEvents="none">
@@ -495,9 +546,19 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
             try { event.grant(event.resources); } catch(e) {}
           }
         }}
+        onError={(syntheticEvent) => {
+          const { nativeEvent } = syntheticEvent;
+          console.warn('[WebRTC Engine RN] WebView load error:', nativeEvent);
+          if (webViewUri === AUDIO_ENGINE_PRIMARY_URI) {
+            console.log('[WebRTC Engine RN] Switching to backup hosted audio engine');
+            setWebViewUri(AUDIO_ENGINE_BACKUP_URI);
+          } else if (!useInlineHtml) {
+            console.log('[WebRTC Engine RN] Switching to inline audio engine fallback');
+            setUseInlineHtml(true);
+          }
+        }}
         onLoadEnd={() => {
           console.log('[WebRTC Engine RN] WebView onLoadEnd fired');
-          // Fallback engine ready in case script postMessage delayed
           setTimeout(() => {
             if (!isEngineReadyRef.current) {
               isEngineReadyRef.current = true;
@@ -517,17 +578,18 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
 
 const styles = StyleSheet.create({
   hiddenContainer: {
-    width: 48,
-    height: 48,
-    opacity: 0.01,
     position: 'absolute',
-    bottom: 0,
-    right: 0,
+    bottom: -100,
+    left: -100,
+    width: 2,
+    height: 2,
+    opacity: 1, // Keep opacity 1 so Chromium compositor marks view active and doesn't throttle WebRTC
     overflow: 'hidden',
-    zIndex: -1,
+    zIndex: -999,
   },
   hiddenWebView: {
-    width: 48,
-    height: 48,
+    width: 2,
+    height: 2,
+    opacity: 1,
   }
 });

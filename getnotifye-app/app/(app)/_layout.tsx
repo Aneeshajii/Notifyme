@@ -90,22 +90,32 @@ export default function AppLayout() {
   }, [socket]);
 
   const handleAcceptCall = () => {
-    console.log('User answered call, setting callState to connecting');
+    console.log('[VoIP RN] User answered call, setting callState to connecting');
+    const activeCall = incomingCallRef.current;
+    const activeSocket = socketRef.current;
+    if (activeCall?.callerId && activeSocket) {
+      console.log('[VoIP RN] Emitting call-answered to callerId:', activeCall.callerId);
+      activeSocket.emit('call-answered', {
+        callerId: activeCall.callerId,
+        callId: activeCall.callId
+      });
+    }
     acceptCall();
   };
 
   const handleAnswerCreated = (answerSignal: any) => {
     const activeCall = incomingCallRef.current;
     const activeSocket = socketRef.current;
-    console.log('Answer SDP created by engine. Sending answer-call to callerId:', activeCall?.callerId);
+    console.log('[VoIP RN] Answer SDP created by engine. Sending answer-call to callerId:', activeCall?.callerId);
     if (activeCall?.callerId && activeSocket) {
       activeSocket.emit('answer-call', {
         callerId: activeCall.callerId,
+        callId: activeCall.callId,
         signalData: answerSignal
       });
-      console.log('answer-call event emitted successfully');
+      console.log('[VoIP RN] answer-call event emitted successfully');
     } else {
-      console.error('Cannot emit answer-call: missing callerId or socket!', activeCall, !!activeSocket);
+      console.error('[VoIP RN] Cannot emit answer-call: missing callerId or socket!', activeCall, !!activeSocket);
     }
   };
 
@@ -216,6 +226,22 @@ export default function AppLayout() {
 
   useEffect(() => {
     fetchAnnouncements();
+
+    if (Platform.OS === 'android') {
+      import('react-native').then(({ PermissionsAndroid }) => {
+        PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO).then(granted => {
+          if (!granted) {
+            PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO, {
+              title: 'Microphone Permission',
+              message: 'GetNotifye requires microphone access for two-way voice calling.',
+              buttonNeutral: 'Ask Later',
+              buttonNegative: 'Cancel',
+              buttonPositive: 'Allow',
+            }).catch(() => {});
+          }
+        }).catch(() => {});
+      });
+    }
 
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
