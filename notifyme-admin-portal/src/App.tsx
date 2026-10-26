@@ -35,6 +35,7 @@ interface UserType {
   premiumExpiresAt?: string;
   role?: string;
   profilePicUrl?: string;
+  payments?: any[];
 }
 
 interface TagType {
@@ -100,6 +101,7 @@ function App() {
   const [tags, setTags] = useState<TagType[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [subscriptions, setSubscriptions] = useState<any[]>([]);
+  const [totalRevenue, setTotalRevenue] = useState<number>(0);
   const [loading, setLoading] = useState(false);
     const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   
@@ -404,18 +406,47 @@ function App() {
     const fetchData = async () => {
       setLoading(true);
       try {
-        const [auditRes, tagRes, userRes, subRes, sessionsRes] = await Promise.all([
+        const [auditRes, tagRes, userRes, subRes, sessionsRes, revRes] = await Promise.allSettled([
           axios.get(`${API_BASE}/auth/audit-logs`),
           axios.get(`${API_BASE}/tags/admin/all`),
           axios.get(`${API_BASE}/auth/users`),
           axios.get(`${API_BASE}/subscriptions`),
-          axios.get(`${API_BASE}/auth/sessions`)
+          axios.get(`${API_BASE}/auth/sessions`),
+          axios.get(`${API_BASE}/subscriptions/admin/revenue`)
         ]);
-        setAuditLogs(Array.isArray(auditRes.data) ? auditRes.data : []);
-        setTags(Array.isArray(tagRes.data) ? tagRes.data : []);
-        setUsers(Array.isArray(userRes.data) ? userRes.data : []);
-        setSubscriptions(Array.isArray(subRes.data) ? subRes.data : []);
-        setSessions(Array.isArray(sessionsRes.data) ? sessionsRes.data : []);
+
+        const fetchedAudit = auditRes.status === 'fulfilled' && Array.isArray(auditRes.value.data) ? auditRes.value.data : [];
+        const fetchedTags = tagRes.status === 'fulfilled' && Array.isArray(tagRes.value.data) ? tagRes.value.data : [];
+        const fetchedUsers = userRes.status === 'fulfilled' && Array.isArray(userRes.value.data) ? userRes.value.data : [];
+        const fetchedSubs = subRes.status === 'fulfilled' && Array.isArray(subRes.value.data) ? subRes.value.data : [];
+        const fetchedSessions = sessionsRes.status === 'fulfilled' && Array.isArray(sessionsRes.value.data) ? sessionsRes.value.data : [];
+
+        setAuditLogs(fetchedAudit);
+        setTags(fetchedTags);
+        setUsers(fetchedUsers);
+        setSubscriptions(fetchedSubs);
+        setSessions(fetchedSessions);
+
+        // Identify and calculate actual premium revenue
+        let calculatedRevenue = 0;
+        if (revRes.status === 'fulfilled' && revRes.value?.data && typeof revRes.value.data.totalRevenue === 'number') {
+          calculatedRevenue = revRes.value.data.totalRevenue;
+        } else {
+          // Robust fallback across user payments and active subscriptions
+          calculatedRevenue = fetchedUsers.reduce((sum: number, u: any) => {
+            if (Array.isArray(u.payments) && u.payments.length > 0) {
+              const userPaid = u.payments
+                .filter((p: any) => p.status === 'completed')
+                .reduce((s: number, p: any) => s + (Number(p.amount) || 0), 0);
+              return sum + userPaid;
+            }
+            if (u.isPremium && u.subscription?.price) {
+              return sum + (Number(u.subscription.price) || 0);
+            }
+            return sum;
+          }, 0);
+        }
+        setTotalRevenue(calculatedRevenue);
       } catch (error) {
         console.error("Error fetching admin data", error);
         if (axios.isAxiosError(error) && error.response?.status === 401) {
@@ -716,7 +747,9 @@ const handleLogout = async () => {
                               <h3 style={{ color: '#64748b', margin: 0 }}>Premium Revenue</h3>
                               <div style={{ background: '#fef3c7', padding: '8px', borderRadius: '8px' }}><DollarSign color="#d97706" size={20} /></div>
                           </div>
-                          <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#0f172a' }}>$0.00</div>
+                          <div style={{ fontSize: '32px', fontWeight: 'bold', color: '#0f172a' }}>
+                              ₹{totalRevenue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </div>
                       </div>
                   </div>
                 </>

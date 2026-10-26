@@ -301,6 +301,33 @@ router.get('/admin/all', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), asyn
     }
 });
 
+// GET /api/subscriptions/admin/revenue
+// Admin route to view total subscription revenue and payments
+router.get('/admin/revenue', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), async (req, res) => {
+    try {
+        const completedPayments = await prisma.payment.findMany({
+            where: { status: 'completed' },
+            include: {
+                user: {
+                    select: { id: true, name: true, lastName: true, email: true }
+                }
+            },
+            orderBy: { createdAt: 'desc' }
+        });
+
+        const totalRevenue = completedPayments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
+
+        res.json({
+            totalRevenue,
+            totalCount: completedPayments.length,
+            currency: 'INR',
+            payments: completedPayments
+        });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 // POST /api/subscriptions
 // Admin create a new plan
 router.post('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), async (req, res) => {

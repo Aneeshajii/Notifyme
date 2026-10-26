@@ -979,7 +979,8 @@ router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (r
   try {
     const userQueryArgs = {
       include: {
-        subscription: true
+        subscription: true,
+        payments: true
       },
       orderBy: { createdAt: 'desc' }
     };

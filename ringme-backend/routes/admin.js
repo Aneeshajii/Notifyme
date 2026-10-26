@@ -49,4 +49,31 @@ router.put('/security-alerts/:id/status', verifyMasterAdmin, async (req, res) =>
     }
 });
 
+// GET /api/admin/revenue
+router.get('/revenue', verifyMasterAdmin, async (req, res) => {
+    try {
+        const completedPayments = await prisma.payment.findMany({
+            where: { status: 'completed' },
+            include: {
+                user: {
+                    select: { id: true, name: true, lastName: true, email: true }
+                }
+            },
+            orderBy: { createdAt: 'desc' }
+        });
+
+        const totalRevenue = completedPayments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
+
+        res.json({
+            totalRevenue,
+            totalCount: completedPayments.length,
+            currency: 'INR',
+            payments: completedPayments
+        });
+    } catch (error) {
+        console.error('Error fetching admin revenue:', error);
+        res.status(500).json({ error: 'Failed to calculate revenue' });
+    }
+});
+
 module.exports = router;
