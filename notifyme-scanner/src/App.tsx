@@ -153,10 +153,8 @@ function ScannerProfile() {
           if (s && s.signal) s = s.signal;
           connectionRef.current.signal(s);
           console.log('[VoIP Scanner] Successfully signaled answer to connectionRef peer');
-          setTimeout(() => {
-            setCallAccepted(true);
-            setIsConnecting(false);
-          }, 600);
+          setCallAccepted(true);
+          setIsConnecting(false);
         } catch (e) {
           console.error('[VoIP Scanner] Error applying answer signal to peer:', e);
         }
@@ -179,6 +177,7 @@ function ScannerProfile() {
     const handleIceCandidate = (data: any) => {
       if (connectionRef.current && data?.candidate) {
         try {
+          console.log('[VoIP Scanner] Applying incoming remote ICE candidate');
           connectionRef.current.signal(data.candidate);
         } catch (e) {
           console.log('[VoIP Scanner] Error adding ICE candidate to peer:', e);
@@ -333,7 +332,7 @@ function ScannerProfile() {
 
       const peer = new Peer({
         initiator: true,
-        trickle: false,
+        trickle: true,
         stream: currentStream,
         config: {
           iceServers: [
@@ -343,20 +342,43 @@ function ScannerProfile() {
             { urls: 'stun:stun3.l.google.com:19302' },
             { urls: 'stun:stun4.l.google.com:19302' },
             { urls: 'stun:stun.services.mozilla.com' },
-            { urls: 'stun:stun.relay.metered.ca:80' }
+            { urls: 'stun:stun.metered.ca:80' },
+            { urls: 'stun:relay.metered.ca:80' },
+            {
+              urls: 'turn:relay.metered.ca:80',
+              username: 'openrelayproject',
+              credential: 'openrelayproject'
+            },
+            {
+              urls: 'turn:relay.metered.ca:443?transport=tcp',
+              username: 'openrelayproject',
+              credential: 'openrelayproject'
+            },
+            {
+              urls: 'turn:staticauth.openrelay.metered.ca:80',
+              username: 'openrelayproject',
+              credential: 'openrelayprojectsecret'
+            }
           ]
         }
       });
 
       peer.on('signal', (data: any) => {
-        if (tagData) {
-            console.log('[VoIP Scanner] Emitting call-owner with SDP offer');
-            socket.emit('call-owner', {
-              tagId: tagData.id,
-              signalData: data,
-              callerId: socket.id,
-              scannerId: scannerId.current
-            });
+        if (!tagData) return;
+        if (data.type === 'offer') {
+          console.log('[VoIP Scanner] Emitting call-owner with SDP offer');
+          socket.emit('call-owner', {
+            tagId: tagData.id,
+            signalData: data,
+            callerId: socket.id,
+            scannerId: scannerId.current
+          });
+        } else if (data.candidate) {
+          console.log('[VoIP Scanner] Emitting trickle ICE candidate to owner');
+          socket.emit('ice-candidate', {
+            to: tagData.ownerId,
+            candidate: data.candidate
+          });
         }
       });
 
@@ -372,6 +394,8 @@ function ScannerProfile() {
         setIsConnecting(false);
         if (ownerAudio.current) {
           ownerAudio.current.srcObject = remoteStream;
+          ownerAudio.current.muted = false;
+          ownerAudio.current.volume = 1.0;
           ownerAudio.current.play().catch(e => console.warn('[VoIP Scanner] HTML5 audio play error:', e));
         }
 
@@ -396,7 +420,9 @@ function ScannerProfile() {
 
       peer.on('close', () => {
         console.log('[VoIP Scanner] WebRTC peer connection closed');
-        endCall();
+        if (callAccepted) {
+          endCall();
+        }
       });
 
       connectionRef.current = peer;

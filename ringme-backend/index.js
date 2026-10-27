@@ -499,7 +499,8 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
 
   socket.on('ice-candidate', (data) => {
     if (data?.to) {
-      io.to(data.to).emit('ice-candidate', {
+      const toStr = data.to.toString();
+      io.to(toStr).to(`user-room-${toStr}`).emit('ice-candidate', {
         candidate: data.candidate,
         from: socket.id
       });

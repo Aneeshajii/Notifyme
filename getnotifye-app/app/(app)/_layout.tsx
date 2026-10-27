@@ -114,13 +114,8 @@ export default function AppLayout() {
         signalData: answerSignal
       });
       console.log('[VoIP RN] answer-call event emitted successfully');
-      setTimeout(() => {
-        if (incomingCallRef.current) {
-          console.log('[VoIP RN] Transitioning callState to connected after answer-call delivered');
-          setCallAccepted(true);
-          setCallState('connected');
-        }
-      }, 1000);
+      setCallAccepted(true);
+      setCallState('connected');
     } else {
       console.error('[VoIP RN] Cannot emit answer-call: missing callerId or socket!', activeCall, !!activeSocket);
     }
@@ -148,8 +143,8 @@ export default function AppLayout() {
     if (state === 'connected') {
       setCallState('connected');
       setCallAccepted(true);
-    } else if (state === 'disconnected' || state === 'failed') {
-      setCallState('reconnecting');
+    } else if (state === 'disconnected') {
+      console.log('[VoIP RN] WebRTC transient disconnect, retaining call screen');
     }
   };
 
@@ -191,6 +186,9 @@ export default function AppLayout() {
     let isCancelled = false;
 
     if (incomingCall && !callAccepted) {
+      // Pre-warm audio engine mic immediately while phone rings so answering is instant
+      audioEngineRef.current?.preWarmMic();
+
       try {
         Vibration.vibrate([500, 1000, 500, 1000], true);
       } catch {}

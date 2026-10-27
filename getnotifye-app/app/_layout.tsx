@@ -4,9 +4,17 @@ import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { useRouter, useSegments } from 'expo-router';
-import { ActivityIndicator, View, Text, DeviceEventEmitter, TouchableOpacity, TextInput, Alert, ScrollView } from 'react-native';
+import { ActivityIndicator, View, Text, DeviceEventEmitter, TouchableOpacity, TextInput, Alert, ScrollView, LogBox } from 'react-native';
 import api from '../services/api';
 import * as SecureStore from 'expo-secure-store';
+
+LogBox.ignoreLogs([
+  'PushNotificationIOS has been extracted',
+  'InteractionManager has been deprecated',
+  'Clipboard has been extracted',
+  'SafeAreaView has been deprecated',
+  'ProgressBarAndroid has been extracted',
+]);
 
 // Note: expo-notifications is removed here because it breaks Expo Go on Android SDK 53+.
 // Push notifications will require a custom EAS development build.

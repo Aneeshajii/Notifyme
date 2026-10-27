@@ -4,6 +4,7 @@ import { WebView } from 'react-native-webview';
 
 export interface WebRTCAudioEngineRef {
   startCall: (offerSignal: any) => Promise<void>;
+  preWarmMic: () => void;
   endCall: () => void;
   setMuted: (muted: boolean) => void;
   setSpeaker: (speakerOn: boolean) => void;
@@ -109,8 +110,42 @@ const WEBRTC_HTML = `<!DOCTYPE html>
       { urls: 'stun:stun3.l.google.com:19302' },
       { urls: 'stun:stun4.l.google.com:19302' },
       { urls: 'stun:stun.services.mozilla.com' },
-      { urls: 'stun:stun.relay.metered.ca:80' }
+      { urls: 'stun:stun.metered.ca:80' },
+      { urls: 'stun:relay.metered.ca:80' },
+      {
+        urls: 'turn:relay.metered.ca:80',
+        username: 'openrelayproject',
+        credential: 'openrelayproject'
+      },
+      {
+        urls: 'turn:relay.metered.ca:443?transport=tcp',
+        username: 'openrelayproject',
+        credential: 'openrelayproject'
+      },
+      {
+        urls: 'turn:staticauth.openrelay.metered.ca:80',
+        username: 'openrelayproject',
+        credential: 'openrelayprojectsecret'
+      }
     ];
+
+    async function preWarmMic() {
+      console.log('[Engine] preWarmMic invoked');
+      if (window.localStream) {
+        console.log('[Engine] Microphone already pre-warmed');
+        return;
+      }
+      try {
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          var stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          window.localStream = stream;
+          console.log('[Engine] Pre-warmed microphone stream acquired! Tracks:', stream.getAudioTracks().length);
+        }
+      } catch (err) {
+        console.warn('[Engine] preWarmMic error:', err.message || err);
+      }
+    }
+    window.preWarmMic = preWarmMic;
 
     async function handleStartCall(offerSignal) {
       console.log('[Engine] handleStartCall invoked with offerSignal');
@@ -131,10 +166,6 @@ const WEBRTC_HTML = `<!DOCTYPE html>
         try { window.pc.close(); } catch(e) {}
         window.pc = null;
       }
-      if (window.localStream) {
-        try { window.localStream.getTracks().forEach(function(t) { t.stop(); }); } catch(e) {}
-        window.localStream = null;
-      }
       window.isConnecting = true;
 
       try {
@@ -142,7 +173,7 @@ const WEBRTC_HTML = `<!DOCTYPE html>
         var pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
         window.pc = pc;
 
-        // 2. Instantly add audio transceiver (sendrecv) so SDP offer/answer negotiate two-way audio
+        // 2. Setup bidirectional audio transceiver
         var transceiver = null;
         try {
           if (pc.addTransceiver) {
@@ -154,7 +185,43 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           console.warn('[Engine] addTransceiver error:', e);
         }
 
-        // 3. Setup remote audio listener immediately
+        // 3. Attach pre-warmed microphone track immediately if available
+        if (window.localStream) {
+          var track = window.localStream.getAudioTracks()[0];
+          if (track) {
+            try {
+              if (transceiver && transceiver.sender && transceiver.sender.replaceTrack) {
+                await transceiver.sender.replaceTrack(track);
+              } else {
+                pc.addTrack(track, window.localStream);
+              }
+              console.log('[Engine] Attached pre-warmed microphone track to connection');
+            } catch(e) {
+              console.warn('[Engine] Error attaching pre-warmed track:', e);
+            }
+          }
+        } else {
+          // Fast capture basic audio before createAnswer
+          try {
+            if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+              var stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+              window.localStream = stream;
+              var t = stream.getAudioTracks()[0];
+              if (t) {
+                if (transceiver && transceiver.sender && transceiver.sender.replaceTrack) {
+                  await transceiver.sender.replaceTrack(t);
+                } else {
+                  pc.addTrack(t, stream);
+                }
+                console.log('[Engine] Attached fresh microphone track to connection');
+              }
+            }
+          } catch(e) {
+            console.warn('[Engine] Fast mic capture error:', e.message || e);
+          }
+        }
+
+        // 4. Setup remote audio listener immediately
         pc.ontrack = function(event) {
           console.log('[Engine] Remote audio track received! ID:', event.track.id, 'Kind:', event.track.kind);
           var remoteAudio = document.getElementById('remoteAudio');
@@ -204,13 +271,13 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           }
         };
 
-        // 4. Answer delivery mechanism
+        // 5. Smart Answer delivery mechanism
         var answerDelivered = false;
         function deliverAnswer() {
           if (answerDelivered) return;
           answerDelivered = true;
           if (!pc.localDescription) return;
-          console.log('[Engine] Delivering Answer SDP to React Native now!');
+          console.log('[Engine] Delivering Answer SDP to React Native now (iceGatheringState: ' + pc.iceGatheringState + ')');
           sendMessage('ANSWER_CREATED', {
             data: {
               type: pc.localDescription.type,
@@ -223,81 +290,30 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           if (event.candidate) {
             console.log('[Engine] Local ICE candidate gathered:', event.candidate.candidate);
             sendMessage('ICE_CANDIDATE', { candidate: event.candidate });
-            setTimeout(deliverAnswer, 80);
+            var candStr = event.candidate.candidate || '';
+            // When public/relay candidate is discovered, wait briefly and deliver answer
+            if (candStr.indexOf('typ srflx') !== -1 || candStr.indexOf('typ relay') !== -1) {
+              setTimeout(deliverAnswer, 120);
+            }
           } else {
             console.log('[Engine] Local ICE candidate gathering completed');
             deliverAnswer();
           }
         };
 
-        // 5. Apply caller offer SDP immediately
+        // 6. Apply caller offer SDP immediately
         console.log('[Engine] Setting remote description (offer)...');
         await pc.setRemoteDescription(new RTCSessionDescription(signal));
         console.log('[Engine] Remote description applied successfully');
 
-        // 6. Create local Answer SDP immediately
+        // 7. Create local Answer SDP immediately
         console.log('[Engine] Generating answer SDP...');
         var answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         console.log('[Engine] Local answer SDP set successfully');
 
-        // Deliver answer within 200ms max (does not wait for slow ICE or mic capture!)
-        setTimeout(deliverAnswer, 200);
-
-        // 7. Non-blocking parallel microphone acquisition
-        (async function acquireMic() {
-          try {
-            console.log('[Engine] Acquiring local microphone in parallel...');
-            var gumPromise = null;
-            if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-              gumPromise = navigator.mediaDevices.getUserMedia({
-                audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-                video: false
-              });
-            } else if (navigator.getUserMedia) {
-              gumPromise = new Promise(function(res, rej) {
-                navigator.getUserMedia({ audio: true, video: false }, res, rej);
-              });
-            }
-
-            if (gumPromise) {
-              var timeoutPromise = new Promise(function(_, rej) {
-                setTimeout(function() { rej(new Error('Mic timeout 2500ms')); }, 2500);
-              });
-              var stream = await Promise.race([gumPromise, timeoutPromise]);
-              window.localStream = stream;
-              var track = stream.getAudioTracks()[0];
-              if (track) {
-                if (transceiver && transceiver.sender && transceiver.sender.replaceTrack) {
-                  await transceiver.sender.replaceTrack(track);
-                  console.log('[Engine] Local microphone track attached via transceiver.replaceTrack!');
-                } else if (window.pc) {
-                  window.pc.addTrack(track, stream);
-                  console.log('[Engine] Local microphone track attached via pc.addTrack!');
-                }
-              }
-            }
-          } catch(err) {
-            console.warn('[Engine] DSP microphone acquisition fallback:', err.message || err);
-            try {
-              if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-                var basicStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-                window.localStream = basicStream;
-                var t = basicStream.getAudioTracks()[0];
-                if (t) {
-                  if (transceiver && transceiver.sender && transceiver.sender.replaceTrack) {
-                    await transceiver.sender.replaceTrack(t);
-                  } else if (window.pc) {
-                    window.pc.addTrack(t, basicStream);
-                  }
-                  console.log('[Engine] Basic microphone track attached successfully');
-                }
-              }
-            } catch(e2) {
-              console.warn('[Engine] Basic mic fallback error:', e2.message || e2);
-            }
-          }
-        })();
+        // Deliver answer after gathering starts or maximum 1000ms
+        setTimeout(deliverAnswer, 1000);
 
       } catch(err) {
         console.error('[Engine] Error in handleStartCall:', err);
@@ -458,6 +474,11 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
       }
     },
 
+    preWarmMic: () => {
+      console.log('[WebRTC Engine RN] preWarmMic triggered');
+      webViewRef.current?.injectJavaScript('if (typeof preWarmMic === "function") preWarmMic(); true;');
+    },
+
     endCall: () => {
       isConnectingRef.current = false;
       pendingOfferRef.current = null;
@@ -570,17 +591,16 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
 const styles = StyleSheet.create({
   hiddenContainer: {
     position: 'absolute',
-    bottom: -100,
-    left: -100,
-    width: 2,
-    height: 2,
-    opacity: 1,
+    top: 0,
+    left: 0,
+    width: 1,
+    height: 1,
+    opacity: 0.01,
     overflow: 'hidden',
-    zIndex: -999,
+    zIndex: -1,
   },
   hiddenWebView: {
-    width: 2,
-    height: 2,
-    opacity: 1,
+    width: 1,
+    height: 1,
   }
 });
