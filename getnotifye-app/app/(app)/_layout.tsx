@@ -124,7 +124,7 @@ export default function AppLayout() {
       });
       console.log('[VoIP RN] answer-call event emitted successfully');
       setCallAccepted(true);
-      setCallState('connected');
+      // Retain callState as 'connecting' until WebRTC media connection connects
     } else {
       console.error('[VoIP RN] Cannot emit answer-call: missing callerId or socket!', activeCall, !!activeSocket);
     }

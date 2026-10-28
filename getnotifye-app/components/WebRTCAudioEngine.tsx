@@ -193,47 +193,50 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           console.warn('[Engine] addTransceiver error:', e);
         }
 
-        // 3. Ensure active microphone track is attached before generating SDP answer
-        async function ensureAndAttachMic() {
-          try {
-            if (!window.localStream || !window.localStream.getAudioTracks()[0] || window.localStream.getAudioTracks()[0].readyState === 'ended') {
-              console.log('[Engine] Acquiring active microphone stream for call...');
-              if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-                window.localStream = await navigator.mediaDevices.getUserMedia({
-                  audio: {
-                    echoCancellation: true,
-                    noiseSuppression: true,
-                    autoGainControl: true
-                  },
-                  video: false
+        // 3. Attach microphone stream non-blockingly via replaceTrack / addTrack
+        function attachMicTrack(stream) {
+          if (!stream || !window.pc) return;
+          var t = stream.getAudioTracks()[0];
+          if (t) {
+            t.enabled = true;
+            try {
+              if (window.audioTransceiver && window.audioTransceiver.sender && window.audioTransceiver.sender.replaceTrack) {
+                window.audioTransceiver.sender.replaceTrack(t).then(function() {
+                  console.log('[Engine] Attached microphone track via replaceTrack successfully');
+                }).catch(function(e) {
+                  console.warn('[Engine] replaceTrack error:', e);
                 });
-                console.log('[Engine] Microphone stream acquired! Tracks:', window.localStream.getAudioTracks().length);
+              } else {
+                window.pc.addTrack(t, stream);
+                console.log('[Engine] Attached microphone track via addTrack');
               }
-            }
-          } catch(e) {
-            console.warn('[Engine] getUserMedia error:', e.message || e);
-          }
-
-          if (window.localStream && window.pc) {
-            var t = window.localStream.getAudioTracks()[0];
-            if (t) {
-              t.enabled = true;
-              try {
-                if (window.audioTransceiver && window.audioTransceiver.sender && window.audioTransceiver.sender.replaceTrack) {
-                  await window.audioTransceiver.sender.replaceTrack(t);
-                  console.log('[Engine] Attached microphone track to audioTransceiver');
-                } else {
-                  window.pc.addTrack(t, window.localStream);
-                  console.log('[Engine] Attached microphone track to pc via addTrack');
-                }
-              } catch(e) {
-                console.warn('[Engine] Error attaching mic track:', e);
-              }
+            } catch(e) {
+              console.warn('[Engine] Error attaching mic track:', e);
             }
           }
         }
 
-        await ensureAndAttachMic();
+        // Check if pre-warmed mic stream is available, or request in parallel
+        if (window.localStream && window.localStream.getAudioTracks()[0] && window.localStream.getAudioTracks()[0].readyState === 'live') {
+          console.log('[Engine] Attaching pre-warmed microphone track to connection');
+          attachMicTrack(window.localStream);
+        } else if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          console.log('[Engine] Initiating parallel microphone acquisition...');
+          navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+            },
+            video: false
+          }).then(function(stream) {
+            window.localStream = stream;
+            console.log('[Engine] Parallel microphone stream acquired! Tracks:', stream.getAudioTracks().length);
+            attachMicTrack(stream);
+          }).catch(function(err) {
+            console.warn('[Engine] Parallel microphone capture error:', err.message || err);
+          });
+        }
 
         // 4. Setup remote audio listener immediately
         pc.ontrack = function(event) {
@@ -660,16 +663,15 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
 const styles = StyleSheet.create({
   hiddenContainer: {
     position: 'absolute',
-    bottom: 0,
-    right: 0,
-    width: 8,
-    height: 8,
-    opacity: 0.01,
-    overflow: 'hidden',
-    zIndex: 9999,
+    top: -1000,
+    left: -1000,
+    width: 64,
+    height: 64,
+    opacity: 1,
+    zIndex: -1,
   },
   hiddenWebView: {
-    width: 8,
-    height: 8,
+    width: 64,
+    height: 64,
   }
 });
