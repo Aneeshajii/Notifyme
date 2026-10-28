@@ -91,6 +91,15 @@ export default function AppLayout() {
 
   const handleAcceptCall = () => {
     console.log('[VoIP RN] User answered call, setting callState to connecting');
+    try {
+      import('expo-audio').then(({ setAudioModeAsync }) => {
+        setAudioModeAsync({
+          playsInSilentMode: true,
+          allowsRecording: true,
+          shouldRouteThroughEarpiece: false,
+        }).catch(() => {});
+      }).catch(() => {});
+    } catch {}
     const activeCall = incomingCallRef.current;
     const activeSocket = socketRef.current;
     if (activeCall?.callerId && activeSocket) {

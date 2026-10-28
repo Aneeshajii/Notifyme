@@ -175,13 +175,26 @@ function ScannerProfile() {
     };
 
     const handleIceCandidate = (data: any) => {
-      if (connectionRef.current && data?.candidate) {
-        try {
-          console.log('[VoIP Scanner] Applying incoming remote ICE candidate');
-          connectionRef.current.signal(data.candidate);
-        } catch (e) {
-          console.log('[VoIP Scanner] Error adding ICE candidate to peer:', e);
+      if (!connectionRef.current || !data) return;
+      try {
+        let cand = data.candidate || data;
+        if (!cand) return;
+        console.log('[VoIP Scanner] Applying incoming remote ICE candidate:', cand);
+
+        // simple-peer expects an object with .candidate property containing the RTCIceCandidateInit object or null
+        if (cand.candidate && typeof cand.candidate === 'object') {
+          // Already wrapped: { candidate: { candidate: "...", sdpMid: "...", sdpMLineIndex: 0 } }
+          connectionRef.current.signal(cand);
+        } else if (typeof cand === 'object' && ('sdpMid' in cand || 'sdpMLineIndex' in cand || 'candidate' in cand)) {
+          // It's the RTCIceCandidate object: { candidate: "...", sdpMid: "...", sdpMLineIndex: 0 }
+          connectionRef.current.signal({ candidate: cand });
+        } else if (typeof cand === 'string') {
+          connectionRef.current.signal({ candidate: { candidate: cand } });
+        } else {
+          connectionRef.current.signal(cand);
         }
+      } catch (e) {
+        console.warn('[VoIP Scanner] Error adding ICE candidate to peer:', e);
       }
     };
 
@@ -301,6 +314,13 @@ function ScannerProfile() {
     setIsCalling(true);
     setIsRingingConfirmed(false);
 
+    // Unlock HTML5 <audio> element during direct user touch gesture to comply with iOS Safari autoplay policy
+    if (ownerAudio.current) {
+      try {
+        ownerAudio.current.play().catch(() => {});
+      } catch (e) {}
+    }
+
     // Unlock Web Audio API context during user gesture to comply with mobile autoplay policies
     try {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
@@ -390,27 +410,41 @@ function ScannerProfile() {
 
       peer.on('stream', (remoteStream: MediaStream) => {
         console.log('[VoIP Scanner] Remote audio stream received! Audio track count:', remoteStream.getAudioTracks().length);
+        const tracks = remoteStream.getAudioTracks();
+        tracks.forEach(track => {
+          track.enabled = true;
+          console.log('[VoIP Scanner] Remote track:', track.id, 'enabled:', track.enabled, 'readyState:', track.readyState, 'muted:', track.muted);
+          track.onunmute = () => console.log('[VoIP Scanner] Remote track unmuted');
+        });
+
         setCallAccepted(true);
         setIsConnecting(false);
+
         if (ownerAudio.current) {
           ownerAudio.current.srcObject = remoteStream;
           ownerAudio.current.muted = false;
           ownerAudio.current.volume = 1.0;
-          ownerAudio.current.play().catch(e => console.warn('[VoIP Scanner] HTML5 audio play error:', e));
-        }
-
-        // Web Audio API playback backup to guarantee audio output across mobile browsers
-        try {
-          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-          if (AudioCtx) {
-            if (!window.audioCtx) window.audioCtx = new AudioCtx();
-            if (window.audioCtx.state === 'suspended') window.audioCtx.resume();
-            const source = window.audioCtx.createMediaStreamSource(remoteStream);
-            source.connect(window.audioCtx.destination);
-            console.log('[VoIP Scanner] AudioContext destination successfully routed for caller');
+          const playPromise = ownerAudio.current.play();
+          if (playPromise !== undefined) {
+            playPromise.then(() => {
+              console.log('[VoIP Scanner] HTML5 remote audio playing successfully');
+            }).catch(e => {
+              console.warn('[VoIP Scanner] HTML5 audio play error, attempting fallback:', e);
+              // Fallback to Web Audio only if HTML5 audio play was rejected
+              try {
+                const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+                if (AudioCtx) {
+                  if (!window.audioCtx) window.audioCtx = new AudioCtx();
+                  if (window.audioCtx.state === 'suspended') window.audioCtx.resume();
+                  const source = window.audioCtx.createMediaStreamSource(remoteStream);
+                  source.connect(window.audioCtx.destination);
+                  console.log('[VoIP Scanner] Fallback AudioContext destination routed for caller');
+                }
+              } catch (err) {
+                console.warn('[VoIP Scanner] AudioContext fallback error:', err);
+              }
+            });
           }
-        } catch (e) {
-          console.warn('[VoIP Scanner] AudioContext routing error:', e);
         }
       });
 

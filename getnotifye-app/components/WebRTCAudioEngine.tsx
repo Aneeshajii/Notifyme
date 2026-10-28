@@ -102,6 +102,7 @@ const WEBRTC_HTML = `<!DOCTYPE html>
     window.localStream = null;
     window.audioTransceiver = null;
     window.isConnecting = false;
+    var pendingCandidates = [];
 
     var ICE_SERVERS = [
       { urls: 'stun:stun.l.google.com:19302' },
@@ -137,7 +138,14 @@ const WEBRTC_HTML = `<!DOCTYPE html>
       }
       try {
         if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-          var stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          var stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true
+            },
+            video: false
+          });
           window.localStream = stream;
           console.log('[Engine] Pre-warmed microphone stream acquired! Tracks:', stream.getAudioTracks().length);
         }
@@ -185,38 +193,56 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           console.warn('[Engine] addTransceiver error:', e);
         }
 
-        // 3. Attach pre-warmed microphone track immediately, or capture in background
-        function attachMicTrack(stream) {
-          if (!stream || !window.pc) return;
-          var t = stream.getAudioTracks()[0];
-          if (t) {
-            try {
-              if (window.audioTransceiver && window.audioTransceiver.sender && window.audioTransceiver.sender.replaceTrack) {
-                window.audioTransceiver.sender.replaceTrack(t);
-              } else {
-                window.pc.addTrack(t, stream);
+        // 3. Ensure active microphone track is attached before generating SDP answer
+        async function ensureAndAttachMic() {
+          try {
+            if (!window.localStream || !window.localStream.getAudioTracks()[0] || window.localStream.getAudioTracks()[0].readyState === 'ended') {
+              console.log('[Engine] Acquiring active microphone stream for call...');
+              if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                window.localStream = await navigator.mediaDevices.getUserMedia({
+                  audio: {
+                    echoCancellation: true,
+                    noiseSuppression: true,
+                    autoGainControl: true
+                  },
+                  video: false
+                });
+                console.log('[Engine] Microphone stream acquired! Tracks:', window.localStream.getAudioTracks().length);
               }
-              console.log('[Engine] Attached microphone track successfully to connection');
-            } catch(e) {
-              console.warn('[Engine] Error attaching mic track:', e);
+            }
+          } catch(e) {
+            console.warn('[Engine] getUserMedia error:', e.message || e);
+          }
+
+          if (window.localStream && window.pc) {
+            var t = window.localStream.getAudioTracks()[0];
+            if (t) {
+              t.enabled = true;
+              try {
+                if (window.audioTransceiver && window.audioTransceiver.sender && window.audioTransceiver.sender.replaceTrack) {
+                  await window.audioTransceiver.sender.replaceTrack(t);
+                  console.log('[Engine] Attached microphone track to audioTransceiver');
+                } else {
+                  window.pc.addTrack(t, window.localStream);
+                  console.log('[Engine] Attached microphone track to pc via addTrack');
+                }
+              } catch(e) {
+                console.warn('[Engine] Error attaching mic track:', e);
+              }
             }
           }
         }
 
-        if (window.localStream) {
-          attachMicTrack(window.localStream);
-        } else if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-          navigator.mediaDevices.getUserMedia({ audio: true, video: false }).then(function(stream) {
-            window.localStream = stream;
-            attachMicTrack(stream);
-          }).catch(function(e) {
-            console.warn('[Engine] Background mic capture error:', e.message || e);
-          });
-        }
+        await ensureAndAttachMic();
 
         // 4. Setup remote audio listener immediately
         pc.ontrack = function(event) {
           console.log('[Engine] Remote audio track received! ID:', event.track.id, 'Kind:', event.track.kind);
+          var track = event.track;
+          if (track) {
+            track.enabled = true;
+            track.onunmute = function() { console.log('[Engine] Remote track unmuted'); };
+          }
           var remoteAudio = document.getElementById('remoteAudio');
           if (remoteAudio) {
             var mediaStream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
@@ -224,25 +250,22 @@ const WEBRTC_HTML = `<!DOCTYPE html>
             remoteAudio.muted = false;
             remoteAudio.volume = 1.0;
             remoteAudio.play().then(function() {
-              console.log('[Engine] Remote audio <audio> element playing');
+              console.log('[Engine] Remote audio <audio> element playing successfully');
             }).catch(function(e) {
-              console.warn('[Engine] remoteAudio.play() error:', e);
+              console.warn('[Engine] remoteAudio.play() error, attempting AudioContext fallback:', e);
+              try {
+                var AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (AudioCtx) {
+                  if (!window.audioCtx) window.audioCtx = new AudioCtx();
+                  if (window.audioCtx.state === 'suspended') window.audioCtx.resume();
+                  var source = window.audioCtx.createMediaStreamSource(mediaStream);
+                  source.connect(window.audioCtx.destination);
+                  console.log('[Engine] Fallback AudioContext destination connected for remote audio');
+                }
+              } catch(err) {
+                console.warn('[Engine] AudioContext fallback routing error:', err);
+              }
             });
-          }
-
-          // Web Audio routing backup
-          try {
-            var AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (AudioCtx) {
-              if (!window.audioCtx) window.audioCtx = new AudioCtx();
-              if (window.audioCtx.state === 'suspended') window.audioCtx.resume();
-              var audioStream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
-              var source = window.audioCtx.createMediaStreamSource(audioStream);
-              source.connect(window.audioCtx.destination);
-              console.log('[Engine] AudioContext destination connected for remote audio');
-            }
-          } catch(e) {
-            console.warn('[Engine] AudioContext routing error:', e);
           }
 
           sendMessage('CONNECTED', {});
@@ -299,6 +322,20 @@ const WEBRTC_HTML = `<!DOCTYPE html>
         await pc.setRemoteDescription(new RTCSessionDescription(signal));
         console.log('[Engine] Remote description applied successfully');
 
+        // Apply any queued ICE candidates that arrived before setRemoteDescription
+        if (pendingCandidates.length > 0) {
+          console.log('[Engine] Draining ' + pendingCandidates.length + ' queued ICE candidates...');
+          while (pendingCandidates.length > 0) {
+            var queuedCand = pendingCandidates.shift();
+            try {
+              await pc.addIceCandidate(new RTCIceCandidate(queuedCand));
+              console.log('[Engine] Successfully applied queued ICE candidate');
+            } catch(err) {
+              console.warn('[Engine] Error applying queued candidate:', err);
+            }
+          }
+        }
+
         // 7. Create local Answer SDP immediately
         console.log('[Engine] Generating answer SDP...');
         var answer = await pc.createAnswer();
@@ -317,14 +354,27 @@ const WEBRTC_HTML = `<!DOCTYPE html>
     window.handleStartCall = handleStartCall;
 
     function handleAddIceCandidate(candidate) {
-      if (window.pc && candidate) {
+      if (!candidate) return;
+      var candObj = candidate;
+      if (typeof candObj === 'string') {
+        try { candObj = JSON.parse(candObj); } catch(e) {}
+      }
+      if (candObj && candObj.candidate && typeof candObj.candidate === 'object') {
+        candObj = candObj.candidate;
+      }
+      if (window.pc && window.pc.remoteDescription && window.pc.remoteDescription.type) {
         try {
-          window.pc.addIceCandidate(new RTCIceCandidate(candidate)).catch(function(e) {
+          window.pc.addIceCandidate(new RTCIceCandidate(candObj)).then(function() {
+            console.log('[Engine] Remote ICE candidate applied successfully');
+          }).catch(function(e) {
             console.warn('[Engine] Error adding remote candidate:', e);
           });
         } catch(e) {
           console.warn('[Engine] RTCIceCandidate parse error:', e);
         }
+      } else {
+        console.log('[Engine] Queueing ICE candidate (remoteDescription not ready)');
+        pendingCandidates.push(candObj);
       }
     }
     window.handleAddIceCandidate = handleAddIceCandidate;
@@ -342,6 +392,7 @@ const WEBRTC_HTML = `<!DOCTYPE html>
     function handleEndCall() {
       console.log('[Engine] handleEndCall terminating resources');
       window.isConnecting = false;
+      pendingCandidates = [];
       if (window.localStream) {
         try {
           window.localStream.getTracks().forEach(function(t) { t.stop(); });
@@ -399,6 +450,19 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
   const isConnectingRef = useRef(false);
   const isEngineReadyRef = useRef(false);
   const pendingOfferRef = useRef<any>(null);
+  const pendingCandidatesRNRef = useRef<any[]>([]);
+
+  const flushPendingCandidatesRN = () => {
+    if (!isEngineReadyRef.current) return;
+    while (pendingCandidatesRNRef.current.length > 0) {
+      const cand = pendingCandidatesRNRef.current.shift();
+      if (cand) {
+        console.log('[WebRTC Engine RN] Flushing queued candidate to WebView engine');
+        const script = `handleAddIceCandidate(${JSON.stringify(cand)}); true;`;
+        webViewRef.current?.injectJavaScript(script);
+      }
+    }
+  };
 
   const doInjectStartCall = (offerSignal: any) => {
     console.log('[WebRTC Engine RN] Injecting handleStartCall into WebView');
@@ -420,6 +484,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
       true;
     `;
     webViewRef.current?.injectJavaScript(script);
+    flushPendingCandidatesRN();
   };
 
   useImperativeHandle(ref, () => ({
@@ -475,6 +540,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
     endCall: () => {
       isConnectingRef.current = false;
       pendingOfferRef.current = null;
+      pendingCandidatesRNRef.current = [];
       webViewRef.current?.injectJavaScript('handleEndCall(); true;');
       try {
         import('expo-audio').then(({ setAudioModeAsync }) => {
@@ -505,9 +571,13 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
     },
 
     addIceCandidate: (candidate: any) => {
-      if (candidate) {
+      if (!candidate) return;
+      if (isEngineReadyRef.current) {
         const script = `handleAddIceCandidate(${JSON.stringify(candidate)}); true;`;
         webViewRef.current?.injectJavaScript(script);
+      } else {
+        console.log('[WebRTC Engine RN] Engine not ready, queueing ICE candidate in RN');
+        pendingCandidatesRNRef.current.push(candidate);
       }
     }
   }));
@@ -520,6 +590,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
       } else if (data.type === 'ENGINE_READY') {
         console.log('[WebRTC Engine RN] Engine ready signal received');
         isEngineReadyRef.current = true;
+        flushPendingCandidatesRN();
         if (pendingOfferRef.current) {
           const offer = pendingOfferRef.current;
           pendingOfferRef.current = null;
@@ -571,6 +642,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
           setTimeout(() => {
             if (!isEngineReadyRef.current) {
               isEngineReadyRef.current = true;
+              flushPendingCandidatesRN();
               if (pendingOfferRef.current) {
                 const offer = pendingOfferRef.current;
                 pendingOfferRef.current = null;
