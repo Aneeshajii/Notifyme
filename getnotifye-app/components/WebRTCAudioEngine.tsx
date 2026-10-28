@@ -185,40 +185,33 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           console.warn('[Engine] addTransceiver error:', e);
         }
 
-        // 3. Attach pre-warmed microphone track immediately if available
-        if (window.localStream) {
-          var track = window.localStream.getAudioTracks()[0];
-          if (track) {
+        // 3. Attach pre-warmed microphone track immediately, or capture in background
+        function attachMicTrack(stream) {
+          if (!stream || !window.pc) return;
+          var t = stream.getAudioTracks()[0];
+          if (t) {
             try {
-              if (transceiver && transceiver.sender && transceiver.sender.replaceTrack) {
-                await transceiver.sender.replaceTrack(track);
+              if (window.audioTransceiver && window.audioTransceiver.sender && window.audioTransceiver.sender.replaceTrack) {
+                window.audioTransceiver.sender.replaceTrack(t);
               } else {
-                pc.addTrack(track, window.localStream);
+                window.pc.addTrack(t, stream);
               }
-              console.log('[Engine] Attached pre-warmed microphone track to connection');
+              console.log('[Engine] Attached microphone track successfully to connection');
             } catch(e) {
-              console.warn('[Engine] Error attaching pre-warmed track:', e);
+              console.warn('[Engine] Error attaching mic track:', e);
             }
           }
-        } else {
-          // Fast capture basic audio before createAnswer
-          try {
-            if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-              var stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-              window.localStream = stream;
-              var t = stream.getAudioTracks()[0];
-              if (t) {
-                if (transceiver && transceiver.sender && transceiver.sender.replaceTrack) {
-                  await transceiver.sender.replaceTrack(t);
-                } else {
-                  pc.addTrack(t, stream);
-                }
-                console.log('[Engine] Attached fresh microphone track to connection');
-              }
-            }
-          } catch(e) {
-            console.warn('[Engine] Fast mic capture error:', e.message || e);
-          }
+        }
+
+        if (window.localStream) {
+          attachMicTrack(window.localStream);
+        } else if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          navigator.mediaDevices.getUserMedia({ audio: true, video: false }).then(function(stream) {
+            window.localStream = stream;
+            attachMicTrack(stream);
+          }).catch(function(e) {
+            console.warn('[Engine] Background mic capture error:', e.message || e);
+          });
         }
 
         // 4. Setup remote audio listener immediately
@@ -569,6 +562,10 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
         allowsInlineMediaPlayback={true}
         mediaPlaybackRequiresUserAction={false}
         mediaCapturePermissionGrantType="grant"
+        onPermissionRequest={(request) => {
+          console.log('[WebRTC Engine RN] Granting WebView native permissions:', request.resources);
+          request.grant(request.resources);
+        }}
         onLoadEnd={() => {
           console.log('[WebRTC Engine RN] WebView onLoadEnd fired');
           setTimeout(() => {
@@ -591,16 +588,16 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
 const styles = StyleSheet.create({
   hiddenContainer: {
     position: 'absolute',
-    top: 0,
-    left: 0,
-    width: 1,
-    height: 1,
+    bottom: 0,
+    right: 0,
+    width: 8,
+    height: 8,
     opacity: 0.01,
     overflow: 'hidden',
-    zIndex: -1,
+    zIndex: 9999,
   },
   hiddenWebView: {
-    width: 1,
-    height: 1,
+    width: 8,
+    height: 8,
   }
 });
