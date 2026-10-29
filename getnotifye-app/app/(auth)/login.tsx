@@ -163,8 +163,12 @@ export default function LoginScreen() {
     try {
       if (isRegister) {
         const res = await api.post('/auth/register', { email: cleanEmail, password, name, lastName });
-        await SecureStore.setItemAsync('userToken', res.data.accessToken);
-        await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
+        if (res.data?.accessToken && typeof res.data.accessToken === 'string') {
+          await SecureStore.setItemAsync('userToken', res.data.accessToken);
+        }
+        if (res.data?.refreshToken && typeof res.data.refreshToken === 'string') {
+          await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
+        }
         await login(cleanEmail, password);
       } else {
         await login(cleanEmail, password);

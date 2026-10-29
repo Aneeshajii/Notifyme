@@ -242,41 +242,77 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = async (email: string, password: string) => {
     const res = await api.post('/auth/login', { email, password });
-    await SecureStore.setItemAsync('userToken', res.data.accessToken);
-    await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
+    if (!res.data?.accessToken) {
+      if (res.data?.mfaRequired) {
+        throw new Error('Two-factor authentication is required. Please sign in via the admin portal.');
+      }
+      throw new Error(res.data?.message || 'Login failed. Please check your credentials.');
+    }
+    if (typeof res.data.accessToken === 'string') {
+      await SecureStore.setItemAsync('userToken', res.data.accessToken);
+    }
+    if (typeof res.data.refreshToken === 'string') {
+      await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
+    }
     setUser(res.data.user);
     setIsAuthenticated(true);
-    await fetchTagsAndMessages(res.data.user.id);
-    connectSocket(res.data.user.id, res.data.accessToken);
+    if (res.data.user?.id) {
+      await fetchTagsAndMessages(res.data.user.id);
+      connectSocket(res.data.user.id, res.data.accessToken);
+    }
   };
 
   const loginWithGoogle = async (token: string) => {
     const res = await api.post('/auth/google/verify', { token });
-    await SecureStore.setItemAsync('userToken', res.data.accessToken);
-    await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
+    if (!res.data?.accessToken) {
+      throw new Error(res.data?.message || 'Google Sign-In failed.');
+    }
+    if (typeof res.data.accessToken === 'string') {
+      await SecureStore.setItemAsync('userToken', res.data.accessToken);
+    }
+    if (typeof res.data.refreshToken === 'string') {
+      await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
+    }
     setUser(res.data.user);
     setIsAuthenticated(true);
-    await fetchTagsAndMessages(res.data.user.id);
-    connectSocket(res.data.user.id, res.data.accessToken);
+    if (res.data.user?.id) {
+      await fetchTagsAndMessages(res.data.user.id);
+      connectSocket(res.data.user.id, res.data.accessToken);
+    }
   };
 
   const loginWithApple = async (identityToken: string) => {
     const res = await api.post('/auth/apple/verify', { identityToken });
-    await SecureStore.setItemAsync('userToken', res.data.accessToken);
-    await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
+    if (!res.data?.accessToken) {
+      throw new Error(res.data?.message || 'Apple Sign-In failed.');
+    }
+    if (typeof res.data.accessToken === 'string') {
+      await SecureStore.setItemAsync('userToken', res.data.accessToken);
+    }
+    if (typeof res.data.refreshToken === 'string') {
+      await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
+    }
     setUser(res.data.user);
     setIsAuthenticated(true);
-    await fetchTagsAndMessages(res.data.user.id);
-    connectSocket(res.data.user.id, res.data.accessToken);
+    if (res.data.user?.id) {
+      await fetchTagsAndMessages(res.data.user.id);
+      connectSocket(res.data.user.id, res.data.accessToken);
+    }
   };
 
   const setAuthenticatedSession = async (userData: User, accessToken: string, refreshToken?: string) => {
-    await SecureStore.setItemAsync('userToken', accessToken);
-    if (refreshToken) await SecureStore.setItemAsync('refreshToken', refreshToken);
+    if (typeof accessToken === 'string' && accessToken) {
+      await SecureStore.setItemAsync('userToken', accessToken);
+    }
+    if (typeof refreshToken === 'string' && refreshToken) {
+      await SecureStore.setItemAsync('refreshToken', refreshToken);
+    }
     setUser(userData);
     setIsAuthenticated(true);
-    await fetchTagsAndMessages(userData.id);
-    connectSocket(userData.id, accessToken);
+    if (userData?.id) {
+      await fetchTagsAndMessages(userData.id);
+      connectSocket(userData.id, accessToken);
+    }
   };
 
   const logout = async () => {

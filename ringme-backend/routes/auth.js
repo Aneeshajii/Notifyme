@@ -367,8 +367,8 @@ router.post('/login', loginLimiter, async (req, res) => {
 
             if (user.isBlocked && user.role !== 'MASTER_ADMIN') return res.status(403).json({ message: 'Account is blocked' });
 
-            // Check if MFA is enabled
-            if (user.mfaEnabled) {
+            // Check if MFA is enabled (specifically for Admin Portal login)
+            if (user.mfaEnabled && role === 'MASTER_ADMIN') {
                 // Generate a temporary JWT for the MFA verification step
                 const mfaTempToken = jwt.sign(
                     { id: user.id, role: user.role, mfaPending: true },
@@ -553,6 +553,9 @@ router.post('/reset-password', async (req, res) => {
         await prisma.otpVerification.deleteMany({
             where: { userId: user.id, phone: email }
         });
+
+        // Clear brute-force lockout for this account
+        accountFailedAttempts.delete(email.toLowerCase().trim());
 
         res.json({ message: 'Password has been successfully reset' });
     } catch (error) {
