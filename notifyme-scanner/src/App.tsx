@@ -3,12 +3,24 @@ import { Routes, Route, useParams, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { io, Socket } from 'socket.io-client';
 import Peer from 'simple-peer/simplepeer.min.js';
-import { Shield, Phone, MessageSquare, MapPin, Send, CheckCircle, PhoneOff, Camera, Image as ImageIcon, Lock, ScanLine, ShieldCheck, ChevronRight, Mic, MicOff, Paperclip, X } from 'lucide-react';
+import { Shield, Phone, MessageSquare, MapPin, Send, CheckCircle, PhoneOff, Camera, Image as ImageIcon, Lock, ScanLine, ShieldCheck, ChevronRight, Mic, MicOff, Paperclip, X, CheckCheck } from 'lucide-react';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import './index.css';
 
 const API_BASE = 'https://notifyme-api-px9n.onrender.com/api';
 const socket = io('https://notifyme-api-px9n.onrender.com');
+
+// Helper for WhatsApp-style message time (e.g., "10:45 AM")
+const formatMessageTime = (dateStr?: string) => {
+  if (!dateStr) return '';
+  try {
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+  } catch {
+    return '';
+  }
+};
 
 interface TagData {
   id: string;
@@ -1036,6 +1048,14 @@ function ScannerProfile() {
                                             {msg.content && (msg.mediaType !== 'audio' || msg.content !== 'Voice Message') && <div style={{ fontSize: '15px', lineHeight: '1.5' }}>{msg.content}</div>}
                                         </>
                                     )}
+                                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '3px', marginTop: '4px', alignSelf: 'flex-end' }}>
+                                        <span style={{ fontSize: '11px', color: msg.senderRole === 'scanner' ? 'rgba(255, 255, 255, 0.75)' : '#94a3b8', lineHeight: 1 }}>
+                                            {formatMessageTime(msg.createdAt)}
+                                        </span>
+                                        {msg.senderRole === 'scanner' && (
+                                            <CheckCheck size={13} color="rgba(255, 255, 255, 0.75)" style={{ display: 'inline-block' }} />
+                                        )}
+                                    </div>
                                 </div>
                             ))
                         )}

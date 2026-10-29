@@ -23,6 +23,18 @@ const getRelativeTime = (dateStr: string) => {
   return `${Math.floor(hrs / 24)}d ago`;
 };
 
+// Helper for WhatsApp-style message time (e.g., "10:45 AM")
+const formatMessageTime = (dateStr?: string) => {
+  if (!dateStr) return '';
+  try {
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true });
+  } catch {
+    return '';
+  }
+};
+
 export default function InboxScreen() {
   const { user, tags, messages, fetchTagsAndMessages, socket } = useAuth();
   const [selectedConv, setSelectedConv] = useState<any>(null);
@@ -698,6 +710,14 @@ export default function InboxScreen() {
                           )}
                         </>
                       )}
+                      <View style={[styles.bubbleTimeRow, isOwner ? styles.bubbleTimeRowOwner : styles.bubbleTimeRowScanner]}>
+                        <Text style={[styles.bubbleTimeText, isOwner ? styles.bubbleTimeTextOwner : styles.bubbleTimeTextScanner]}>
+                          {formatMessageTime(item.createdAt)}
+                        </Text>
+                        {isOwner && (
+                          <Ionicons name="checkmark-done" size={14} color="rgba(255, 255, 255, 0.75)" style={{ marginLeft: 3 }} />
+                        )}
+                      </View>
                     </View>
                   );
                 }}
@@ -810,6 +830,30 @@ const styles = StyleSheet.create({
   bubbleOwner: { backgroundColor: '#007AFF', alignSelf: 'flex-end', borderBottomRightRadius: 4 },
   bubbleText: { fontSize: 16, color: '#000', lineHeight: 22 },
   bubbleTextOwner: { color: 'white' },
+  bubbleTimeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    alignSelf: 'flex-end',
+    marginTop: 4,
+    marginLeft: 14,
+  },
+  bubbleTimeRowScanner: {
+    justifyContent: 'flex-end',
+  },
+  bubbleTimeRowOwner: {
+    justifyContent: 'flex-end',
+  },
+  bubbleTimeText: {
+    fontSize: 11,
+    lineHeight: 13,
+  },
+  bubbleTimeTextScanner: {
+    color: '#8e8e93',
+  },
+  bubbleTimeTextOwner: {
+    color: 'rgba(255, 255, 255, 0.75)',
+  },
   bubbleImage: { 
     width: 200, 
     height: 200, 
