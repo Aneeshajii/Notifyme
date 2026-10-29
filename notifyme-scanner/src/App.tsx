@@ -14,6 +14,7 @@ interface TagData {
   id: string;
   name: string;
   status: string;
+  ownerId?: string;
   ownerName: string;
   isPremium?: boolean;
   allowMessages?: boolean;
@@ -86,6 +87,7 @@ function ScannerProfile() {
   const connectionRef = useRef<any>(null);
   const pendingAnswerRef = useRef<any>(null);
   const pendingCandidatesRef = useRef<any[]>([]);
+  const recipientTargetRef = useRef<string | null>(null);
 
   useEffect(() => {
     let timer: any = null;
@@ -145,6 +147,11 @@ function ScannerProfile() {
       console.log('[VoIP Scanner] Received call-accepted event from server:', signal);
       setIsConnecting(true);
       setIsRingingConfirmed(true);
+      if (signal?.recipientSocketId) {
+        recipientTargetRef.current = signal.recipientSocketId;
+      } else if (signal?.ownerId) {
+        recipientTargetRef.current = signal.ownerId;
+      }
       let s = signal;
       if (typeof s === 'string') {
         try { s = JSON.parse(s); } catch (e) {}
@@ -165,8 +172,11 @@ function ScannerProfile() {
       }
     };
 
-    const handleRecipientAnswered = () => {
-      console.log('[VoIP Scanner] Recipient answered call notification! Transitioning to connecting...');
+    const handleRecipientAnswered = (data?: any) => {
+      console.log('[VoIP Scanner] Recipient answered call notification! Transitioning to connecting...', data);
+      if (data?.recipientSocketId) {
+        recipientTargetRef.current = data.recipientSocketId;
+      }
       setIsConnecting(true);
       setIsRingingConfirmed(true);
     };
@@ -180,6 +190,7 @@ function ScannerProfile() {
       if (!data) return;
       let cand = data.candidate || data;
       if (!cand) return;
+      if (typeof cand === 'object' && cand.candidate === '') return;
       console.log('[VoIP Scanner] Received incoming remote ICE candidate:', cand);
 
       if (!connectionRef.current) {
@@ -189,12 +200,9 @@ function ScannerProfile() {
       }
 
       try {
-        // simple-peer expects an object with .candidate property containing the RTCIceCandidateInit object or null
         if (cand.candidate && typeof cand.candidate === 'object') {
-          // Already wrapped: { candidate: { candidate: "...", sdpMid: "...", sdpMLineIndex: 0 } }
           connectionRef.current.signal(cand);
         } else if (typeof cand === 'object' && ('sdpMid' in cand || 'sdpMLineIndex' in cand || 'candidate' in cand)) {
-          // It's the RTCIceCandidate object: { candidate: "...", sdpMid: "...", sdpMLineIndex: 0 }
           connectionRef.current.signal({ candidate: cand });
         } else if (typeof cand === 'string') {
           connectionRef.current.signal({ candidate: { candidate: cand } });
@@ -425,6 +433,15 @@ function ScannerProfile() {
       // Underlying RTCPeerConnection state monitoring
       if ((peer as any)._pc) {
         const pc = (peer as any)._pc;
+        try {
+          const origAdd = pc.addIceCandidate.bind(pc);
+          pc.addIceCandidate = function(cand: any) {
+            return origAdd(cand).catch((err: any) => {
+              console.warn('[VoIP Scanner] Harmless ICE candidate addition ignored:', err?.message || err);
+            });
+          };
+        } catch(e) {}
+
         pc.onconnectionstatechange = () => {
           console.log('[VoIP Scanner] Underlying peer connectionState:', pc.connectionState);
           if (pc.connectionState === 'connected') {
@@ -454,7 +471,8 @@ function ScannerProfile() {
         } else if (data.candidate) {
           console.log('[VoIP Scanner] Emitting trickle ICE candidate to owner');
           socket.emit('ice-candidate', {
-            to: tagData.ownerId,
+            to: recipientTargetRef.current || (tagData ? tagData.ownerId : undefined),
+            tagId: tagData.id,
             candidate: data.candidate
           });
         }

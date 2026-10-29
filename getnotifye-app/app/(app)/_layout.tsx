@@ -91,13 +91,17 @@ export default function AppLayout() {
 
   const handleAcceptCall = () => {
     console.log('[VoIP RN] User answered call, setting callState to connecting');
+    audioEngineRef.current?.unlockAudio();
     try {
-      import('expo-audio').then(({ setAudioModeAsync }) => {
-        setAudioModeAsync({
-          playsInSilentMode: true,
-          allowsRecording: true,
-          shouldRouteThroughEarpiece: false,
-        }).catch(() => {});
+      import('expo-audio').then(({ AudioModule }) => {
+        if (AudioModule?.setAudioModeAsync) {
+          AudioModule.setAudioModeAsync({
+            playsInSilentMode: true,
+            interruptionMode: 'doNotMix',
+            allowsRecording: true,
+            shouldRouteThroughEarpiece: false,
+          }).catch(() => {});
+        }
       }).catch(() => {});
     } catch {}
     const activeCall = incomingCallRef.current;
@@ -204,11 +208,14 @@ export default function AppLayout() {
 
       (async () => {
         try {
-          const { createAudioPlayer, setAudioModeAsync } = await import('expo-audio');
-          await setAudioModeAsync({
-            playsInSilentMode: true,
-            allowsRecording: false,
-          });
+          const { createAudioPlayer, AudioModule } = await import('expo-audio');
+          if (AudioModule?.setAudioModeAsync) {
+            await AudioModule.setAudioModeAsync({
+              playsInSilentMode: true,
+              interruptionMode: 'duckOthers',
+              allowsRecording: false,
+            }).catch(() => {});
+          }
           const player = createAudioPlayer('https://www.soundjay.com/phone/sounds/phone-calling-1.mp3');
           player.loop = true;
           player.play();

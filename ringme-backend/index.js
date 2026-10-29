@@ -400,9 +400,13 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
     console.log(`[VoIP Server] Recipient answered call, notifying caller: ${data?.callerId}`);
     if (data?.callerId) {
       const session = activeCalls.get(data.callerId);
+      if (session) {
+        session.recipientSocketId = socket.id;
+      }
       io.to(data.callerId).emit('recipient-answered', {
         callerId: data.callerId,
-        callId: session?.callId || data.callId
+        callId: session?.callId || data.callId,
+        recipientSocketId: socket.id
       });
     }
   });
@@ -415,11 +419,14 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
       if (session.ringingTimer) clearTimeout(session.ringingTimer);
       session.status = 'connected';
       session.startedAt = Date.now();
+      session.recipientSocketId = socket.id;
     }
     const signalData = data?.signalData || data;
     io.to(data?.callerId).emit('call-accepted', {
       callId: session?.callId || data?.callId,
-      signalData: signalData
+      signalData: signalData,
+      recipientSocketId: socket.id,
+      ownerId: session?.ownerId
     });
   });
 
@@ -498,12 +505,38 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
   });
 
   socket.on('ice-candidate', (data) => {
+    const candidate = data?.candidate;
+    if (!candidate) return;
+
+    // 1. If sender is caller in activeCalls
+    const callerSession = activeCalls.get(socket.id);
+    if (callerSession) {
+      if (callerSession.recipientSocketId) {
+        io.to(callerSession.recipientSocketId).emit('ice-candidate', { candidate, from: socket.id });
+      }
+      if (callerSession.ownerId) {
+        const oStr = callerSession.ownerId.toString();
+        io.to(oStr).to(`user-room-${oStr}`).emit('ice-candidate', { candidate, from: socket.id });
+      }
+      return;
+    }
+
+    // 2. If target 'to' was explicitly specified (e.g. from recipient targeting callerId)
     if (data?.to) {
       const toStr = data.to.toString();
       io.to(toStr).to(`user-room-${toStr}`).emit('ice-candidate', {
-        candidate: data.candidate,
+        candidate,
         from: socket.id
       });
+      return;
+    }
+
+    // 3. If sender is recipient answering an active call
+    for (const s of activeCalls.values()) {
+      if (s.recipientSocketId === socket.id || (socket.userId && s.ownerId && s.ownerId.toString() === socket.userId.toString())) {
+        io.to(s.callerSocketId).emit('ice-candidate', { candidate, from: socket.id });
+        return;
+      }
     }
   });
 

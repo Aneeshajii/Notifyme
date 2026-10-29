@@ -162,6 +162,7 @@ router.get('/:uuid', qrScanLimiter, async (req, res) => {
         id: tag.id,
         name: tag.name,
         status: tag.status,
+        ownerId: tag.owner.id,
         ownerName: tag.owner.name,
         isPremium: isOwnerPremium,
         placeholderMessage: tag.placeholderMessage,
