@@ -264,12 +264,37 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           }
         };
 
-        // 3. Apply caller offer SDP immediately (associates the media line)
+        // 3. Acquire live microphone stream BEFORE creating the answer SDP
+        var micStream = window.localStream;
+        if (!micStream || !micStream.getAudioTracks()[0] || micStream.getAudioTracks()[0].readyState !== 'live') {
+          console.log('[Engine] Acquiring live microphone stream...');
+          try {
+            micStream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true
+              },
+              video: false
+            });
+            window.localStream = micStream;
+            console.log('[Engine] Live mic stream ready, tracks: ' + micStream.getAudioTracks().length);
+          } catch(micErr) {
+            console.warn('[Engine] getUserMedia error:', micErr);
+          }
+        }
+        var micTrack = (micStream && micStream.getAudioTracks()[0]) ? micStream.getAudioTracks()[0] : null;
+        if (micTrack) {
+          micTrack.enabled = true;
+          console.log('[Engine] Local mic track ready: id=' + micTrack.id + ', readyState=' + micTrack.readyState + ', enabled=' + micTrack.enabled);
+        }
+
+        // 4. Apply caller offer SDP immediately (associates the media line)
         console.log('[Engine] Setting remote description (offer)...');
         await pc.setRemoteDescription(new RTCSessionDescription(signal));
         console.log('[Engine] Remote description applied successfully');
 
-        // 4. Match the audio transceiver created by remote offer
+        // 5. Match audio transceiver and attach local mic track with stream association
         var transceivers = pc.getTransceivers ? pc.getTransceivers() : [];
         var audioTransceiver = transceivers.find(function(t) {
           return t.receiver && t.receiver.track && t.receiver.track.kind === 'audio';
@@ -279,51 +304,27 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           audioTransceiver.direction = 'sendrecv';
           window.audioTransceiver = audioTransceiver;
           console.log('[Engine] Paired audio transceiver set to sendrecv');
-        }
-
-        // 5. Attach microphone track non-blockingly via replaceTrack / addTrack
-        function attachMicTrack(stream) {
-          if (!stream || !window.pc) return;
-          var t = stream.getAudioTracks()[0];
-          if (t) {
-            t.enabled = true;
+          if (audioTransceiver.sender && micTrack) {
             try {
-              if (window.audioTransceiver && window.audioTransceiver.sender && window.audioTransceiver.sender.replaceTrack) {
-                window.audioTransceiver.sender.replaceTrack(t).then(function() {
-                  console.log('[Engine] Attached microphone track via replaceTrack successfully');
-                }).catch(function(e) {
-                  console.warn('[Engine] replaceTrack error:', e);
-                });
-              } else {
-                window.pc.addTrack(t, stream);
-                console.log('[Engine] Attached microphone track via addTrack');
-              }
+              await audioTransceiver.sender.replaceTrack(micTrack);
+              console.log('[Engine] audioTransceiver.sender.replaceTrack completed');
             } catch(e) {
-              console.warn('[Engine] Error attaching mic track:', e);
+              console.warn('[Engine] replaceTrack error:', e);
             }
           }
         }
 
-        // Check if pre-warmed mic stream is available, or request in parallel
-        if (window.localStream && window.localStream.getAudioTracks()[0] && window.localStream.getAudioTracks()[0].readyState === 'live') {
-          console.log('[Engine] Attaching pre-warmed microphone track to connection');
-          attachMicTrack(window.localStream);
-        } else if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-          console.log('[Engine] Initiating parallel microphone acquisition...');
-          navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true
-            },
-            video: false
-          }).then(function(stream) {
-            window.localStream = stream;
-            console.log('[Engine] Parallel microphone stream acquired! Tracks:', stream.getAudioTracks().length);
-            attachMicTrack(stream);
-          }).catch(function(err) {
-            console.warn('[Engine] Parallel microphone capture error:', err.message || err);
-          });
+        // Add track to peer connection with stream association (ensures a=msid & SSRC in SDP answer)
+        if (micTrack && micStream) {
+          var senderTracks = pc.getSenders ? pc.getSenders().map(function(s) { return s.track; }) : [];
+          if (senderTracks.indexOf(micTrack) === -1) {
+            try {
+              pc.addTrack(micTrack, micStream);
+              console.log('[Engine] pc.addTrack associated with micStream');
+            } catch(e) {
+              console.log('[Engine] pc.addTrack info:', e.message || e);
+            }
+          }
         }
 
         // 6. Apply any queued ICE candidates that arrived before setRemoteDescription
@@ -340,9 +341,15 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           }
         }
 
-        // 7. Create local Answer SDP immediately
+        // 7. Create local Answer SDP with guaranteed sendrecv direction
         console.log('[Engine] Generating answer SDP...');
         var answer = await pc.createAnswer();
+        var sdpStr = answer.sdp || '';
+        if (sdpStr.indexOf('a=recvonly') !== -1) {
+          console.log('[Engine] Correcting a=recvonly to a=sendrecv in answer SDP');
+          sdpStr = sdpStr.replace(/a=recvonly/g, 'a=sendrecv');
+          answer = new RTCSessionDescription({ type: answer.type, sdp: sdpStr });
+        }
         await pc.setLocalDescription(answer);
         console.log('[Engine] Local answer SDP set successfully');
 
@@ -403,6 +410,13 @@ const WEBRTC_HTML = `<!DOCTYPE html>
       if (window.localStream) {
         window.localStream.getAudioTracks().forEach(function(t) {
           t.enabled = !muted;
+        });
+      }
+      if (window.pc && window.pc.getSenders) {
+        window.pc.getSenders().forEach(function(s) {
+          if (s.track && s.track.kind === 'audio') {
+            s.track.enabled = !muted;
+          }
         });
       }
     }

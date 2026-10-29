@@ -484,7 +484,8 @@ function ScannerProfile() {
         setIsConnecting(false);
       });
 
-      peer.on('stream', (remoteStream: MediaStream) => {
+      const handleRemoteStream = (remoteStream: MediaStream) => {
+        if (!remoteStream) return;
         console.log('[VoIP Scanner] Remote audio stream received! Audio track count:', remoteStream.getAudioTracks().length);
         const tracks = remoteStream.getAudioTracks();
         tracks.forEach(track => {
@@ -522,7 +523,18 @@ function ScannerProfile() {
             });
           }
         }
-      });
+      };
+
+      peer.on('stream', handleRemoteStream);
+
+      if ((peer as any)._pc) {
+        const pc = (peer as any)._pc;
+        pc.addEventListener('track', (event: RTCTrackEvent) => {
+          console.log('[VoIP Scanner] Underlying pc track event fired! Kind:', event.track?.kind, 'ID:', event.track?.id);
+          const s = (event.streams && event.streams[0]) ? event.streams[0] : new MediaStream([event.track]);
+          handleRemoteStream(s);
+        });
+      }
 
       peer.on('error', (err: any) => {
         console.warn('[VoIP Scanner] WebRTC peer error:', err);

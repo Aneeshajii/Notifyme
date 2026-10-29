@@ -38,6 +38,7 @@ export default function AppLayout() {
   const incomingCallRef = useRef<any>(null);
   const socketRef = useRef<any>(null);
   const callStartedRef = useRef(false);
+  const ringtonePlayerRef = useRef<any>(null);
 
   useEffect(() => {
     incomingCallRef.current = incomingCall;
@@ -89,20 +90,27 @@ export default function AppLayout() {
     };
   }, [socket]);
 
-  const handleAcceptCall = () => {
+  const handleAcceptCall = async () => {
     console.log('[VoIP RN] User answered call, setting callState to connecting');
+    try { Vibration.cancel(); } catch {}
+    if (ringtonePlayerRef.current) {
+      try {
+        if (typeof ringtonePlayerRef.current.pause === 'function') ringtonePlayerRef.current.pause();
+        if (typeof ringtonePlayerRef.current.remove === 'function') ringtonePlayerRef.current.remove();
+      } catch (e) {}
+      ringtonePlayerRef.current = null;
+    }
     audioEngineRef.current?.unlockAudio();
     try {
-      import('expo-audio').then(({ AudioModule }) => {
-        if (AudioModule?.setAudioModeAsync) {
-          AudioModule.setAudioModeAsync({
-            playsInSilentMode: true,
-            interruptionMode: 'doNotMix',
-            allowsRecording: true,
-            shouldRouteThroughEarpiece: false,
-          }).catch(() => {});
-        }
-      }).catch(() => {});
+      const { AudioModule } = await import('expo-audio');
+      if (AudioModule?.setAudioModeAsync) {
+        await AudioModule.setAudioModeAsync({
+          playsInSilentMode: true,
+          interruptionMode: 'doNotMix',
+          allowsRecording: true,
+          shouldRouteThroughEarpiece: false,
+        });
+      }
     } catch {}
     const activeCall = incomingCallRef.current;
     const activeSocket = socketRef.current;
@@ -213,7 +221,7 @@ export default function AppLayout() {
             await AudioModule.setAudioModeAsync({
               playsInSilentMode: true,
               interruptionMode: 'duckOthers',
-              allowsRecording: false,
+              allowsRecording: true,
             }).catch(() => {});
           }
           const player = createAudioPlayer('https://www.soundjay.com/phone/sounds/phone-calling-1.mp3');
@@ -221,6 +229,7 @@ export default function AppLayout() {
           player.play();
           if (!isCancelled) {
             soundObj = player;
+            ringtonePlayerRef.current = player;
           } else {
             player.remove();
           }
@@ -242,6 +251,7 @@ export default function AppLayout() {
           else if (typeof soundObj.stopAsync === 'function') soundObj.stopAsync().catch(() => {}).then(() => soundObj.unloadAsync().catch(() => {}));
         } catch {}
       }
+      ringtonePlayerRef.current = null;
     };
   }, [incomingCall, callAccepted]);
 
