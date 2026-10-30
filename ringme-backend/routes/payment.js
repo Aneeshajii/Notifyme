@@ -37,11 +37,9 @@ const getRazorpayInstance = (customCreds) => {
 const KNOWN_RZP_PLANS = {
   'GetNotifye - Golden Plan': 'plan_Tu2MXagrhR3t35',
   'GetNotifye - Premium Plan': 'plan_Tu2JGnqHmw4tNG',
-  'GetNotifye Tag Protection': 'plan_Tu24CICPNLsHqC',
   'Golden Plan': 'plan_Tu2MXagrhR3t35',
   'Gold': 'plan_Tu2MXagrhR3t35',
   'Premium Plan': 'plan_Tu2JGnqHmw4tNG',
-  'Tag Protection': 'plan_Tu24CICPNLsHqC',
 };
 
 // Cache for Razorpay Plan IDs so we reuse them instead of creating duplicates
