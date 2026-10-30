@@ -17,6 +17,8 @@ import api from '../services/api';
 
 export interface RazorpayOrderInfo {
   orderId: string;
+  subscriptionId?: string | null;
+  isSubscription?: boolean;
   amount: number; // in paise or rupees
   key: string;
   currency?: string;
@@ -54,6 +56,8 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
   }
 
   const { orderId, key, currency = 'INR' } = orderInfo;
+  const isSub = Boolean(orderInfo.isSubscription || orderInfo.subscriptionId || (orderId && orderId.startsWith('sub_')));
+  const subId = orderInfo.subscriptionId || (orderId && orderId.startsWith('sub_') ? orderId : null);
   // Ensure amount is in paise (e.g. ₹9 = 900 paise)
   const amountInPaise = orderInfo.amount < 100 ? Math.round(planPrice * 100) : orderInfo.amount;
 
@@ -137,13 +141,13 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
           return;
         }
 
+        var isSub = ${JSON.stringify(isSub)};
+        var subId = ${JSON.stringify(subId)};
+
         var options = {
           key: ${JSON.stringify(key)},
-          amount: ${amountInPaise},
-          currency: ${JSON.stringify(currency)},
           name: "GetNotifye",
-          description: ${JSON.stringify(planName + ' Subscription')},
-          order_id: ${JSON.stringify(orderId)},
+          description: ${JSON.stringify(planName + (isSub ? ' Autopay Subscription' : ' Subscription'))},
           prefill: {
             name: ${JSON.stringify(prefillName)},
             email: ${JSON.stringify(prefillEmail)},
@@ -163,11 +167,20 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
             document.getElementById('statusMessage').innerText = 'Payment received. Finalizing with server...';
             postBack('SUCCESS', {
               razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_order_id: response.razorpay_order_id,
+              razorpay_order_id: response.razorpay_order_id || (isSub ? subId : ''),
+              razorpay_subscription_id: response.razorpay_subscription_id || (isSub ? subId : ''),
               razorpay_signature: response.razorpay_signature
             });
           }
         };
+
+        if (isSub && subId) {
+          options.subscription_id = subId;
+        } else {
+          options.order_id = ${JSON.stringify(orderId)};
+          options.amount = ${amountInPaise};
+          options.currency = ${JSON.stringify(currency)};
+        }
 
         var rzpInstance = new Razorpay(options);
 
@@ -196,14 +209,18 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
           // Call backend verification
           const verifyRes = await api.post('/verify-payment', {
             razorpay_order_id: payload.razorpay_order_id,
+            razorpay_subscription_id: payload.razorpay_subscription_id,
             razorpay_payment_id: payload.razorpay_payment_id,
             razorpay_signature: payload.razorpay_signature,
           });
 
           setIsVerifying(false);
+          const isAutopay = Boolean(payload.razorpay_subscription_id || verifyRes.data?.isAutopay);
           Alert.alert(
             'Payment Successful! 🎉',
-            verifyRes.data?.message || `Your ${planName} subscription is now active! All vehicle safety features are unlocked.`,
+            verifyRes.data?.message || (isAutopay
+              ? `Your ${planName} autopay subscription is active! Your plan will renew automatically so your windshield tag never expires.`
+              : `Your ${planName} subscription is now active! All vehicle safety features are unlocked.`),
             [{ text: 'Continue', onPress: onSuccess }]
           );
         } catch (verifyErr: any) {

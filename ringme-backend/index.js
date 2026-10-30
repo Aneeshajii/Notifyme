@@ -32,7 +32,12 @@ const PORT = process.env.PORT || 5000;
 // Security Middleware
 app.use(helmet()); // Secure HTTP headers
 app.use(cors({ origin: true, credentials: true })); // Allow all origins dynamically for Vercel/Localhost
-app.use(express.json({ limit: '10kb' })); // Limit body size to prevent payload too large
+app.use(express.json({
+  limit: '100kb',
+  verify: (req, res, buf) => {
+    req.rawBody = buf.toString();
+  }
+}));
 
 // Admin setup route - ensures only aneesha6868@gmail.com is MASTER_ADMIN
 app.get('/api/admin-setup', async (req, res) => {

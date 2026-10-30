@@ -60,10 +60,11 @@ export default function SubscriptionsScreen() {
     setIsProcessing(true);
     setActivePlan(plan);
     try {
-      // Step 1: Create Order on backend (/api/create-order)
+      // Step 1: Create Order or Recurring Subscription on backend (/api/create-order)
       const res = await api.post('/create-order', {
         planId: plan.id,
         amount: Math.round(plan.price * 100),
+        isAutopay: true,
       });
 
       const orderData = res.data;
@@ -75,6 +76,8 @@ export default function SubscriptionsScreen() {
 
       setOrderInfo({
         orderId,
+        subscriptionId: orderData.subscriptionId || (orderData.isSubscription ? orderId : null),
+        isSubscription: orderData.isSubscription || false,
         amount: orderData.amount || Math.round(plan.price * 100),
         key: orderData.key || RAZORPAY_KEY_ID,
         currency: orderData.currency || 'INR',
@@ -175,6 +178,17 @@ export default function SubscriptionsScreen() {
                   {user?.premiumExpiresAt ? new Date(user.premiumExpiresAt).toLocaleDateString() : 'N/A'}
                 </Text>
               </View>
+              {Boolean(user?.isPremium) && (
+                <View style={styles.currentPlanCol}>
+                  <Text style={styles.currentPlanLabel}>AUTO-RENEW</Text>
+                  <View style={styles.statusRow}>
+                    <Ionicons name={user?.premiumGrantType?.includes('Autopay') ? "repeat" : "shield-outline"} size={14} color="#10b981" />
+                    <Text style={[styles.statusText, { color: '#10b981' }]}>
+                      {user?.premiumGrantType?.includes('Autopay') ? 'Autopay Active' : 'Active'}
+                    </Text>
+                  </View>
+                </View>
+              )}
             </View>
           </View>
         )}
@@ -190,6 +204,7 @@ export default function SubscriptionsScreen() {
 
             let benefits: string[] = [];
             try { benefits = JSON.parse(plan.benefits || "[]"); } catch (e) {}
+            if (!isBasic && !benefits.includes('Autopay • Tag Never Expires')) benefits.unshift('Autopay • Tag Never Expires');
             if (plan.allowAudioCall && !benefits.includes('Audio Calling')) benefits.push('Audio Calling');
             if (plan.allowVideoCall && !benefits.includes('Video Calling')) benefits.push('Video Calling');
             if (plan.allowVoiceNotes && !benefits.includes('Voice Notes (Mic)')) benefits.push('Voice Notes (Mic)');
@@ -252,7 +267,7 @@ export default function SubscriptionsScreen() {
                       ? 'Current Plan'
                       : isBasic
                       ? 'Basic Plan'
-                      : `Upgrade to ${plan.name} (₹${plan.price}/mo)`}
+                      : `Upgrade to ${plan.name} (₹${plan.price}/mo with Autopay)`}
                   </Text>
                 </ApplePressable>
 

@@ -33,24 +33,54 @@ const getRazorpayInstance = (customCreds) => {
   return new Razorpay({ key_id, key_secret });
 };
 
+// Cache for Razorpay Plan IDs so we reuse them instead of creating duplicates
+const rzpPlanCache = new Map();
+
+async function getOrCreateRazorpayPlan(razorpay, plan, key_id) {
+  const period = plan.billingPeriod === 'yearly' ? 'yearly' : 'monthly';
+  const interval = 1;
+  const cacheKey = `${key_id}_${plan.id}_${plan.price}_${period}`;
+  
+  if (rzpPlanCache.has(cacheKey)) {
+    return rzpPlanCache.get(cacheKey);
+  }
+
+  const planData = {
+    period,
+    interval,
+    item: {
+      name: `GetNotifye ${plan.name} (${period})`,
+      amount: Math.round(plan.price * 100),
+      currency: 'INR',
+      description: `Recurring ${plan.name} plan for vehicle safety & calling`
+    }
+  };
+
+  const createdPlan = await razorpay.plans.create(planData);
+  rzpPlanCache.set(cacheKey, createdPlan.id);
+  return createdPlan.id;
+}
+
 /**
- * STEP 1: BACKEND - Create Order
- * Endpoint: POST /api/create-order
- * Request: { amount (paise), currency, receipt, planId }
- * Return: { order_id, amount, currency, key }
- * Minimum amount: 100 paise
+ * STEP 1: BACKEND - Create Order or Recurring Subscription
+ * Endpoint: POST /api/create-order or /api/create-subscription
+ * Request: { amount (paise), currency, receipt, planId, isAutopay }
+ * Return: { order_id, subscriptionId, isSubscription, amount, currency, key }
  */
-router.post(['/create-order', '/subscriptions/create-order'], async (req, res) => {
+router.post(['/create-order', '/subscriptions/create-order', '/create-subscription'], async (req, res) => {
   try {
-    let { amount, currency = 'INR', receipt, planId } = req.body;
+    let { amount, currency = 'INR', receipt, planId, isAutopay = true } = req.body;
+    let plan = null;
 
     // If planId provided, resolve amount from database
-    if (!amount && planId) {
-      const plan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
+    if (planId) {
+      plan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
       if (!plan) {
         return res.status(404).json({ error: 'Subscription plan not found.' });
       }
-      amount = Math.round(plan.price * 100); // convert rupees to paise
+      if (!amount) {
+        amount = Math.round(plan.price * 100); // convert rupees to paise
+      }
     }
 
     // Amount validation
@@ -67,7 +97,72 @@ router.post(['/create-order', '/subscriptions/create-order'], async (req, res) =
 
     const { key_id, key_secret } = getRazorpayCredentials();
     let razorpay = getRazorpayInstance({ key_id, key_secret });
+    let activeKey = key_id;
 
+    // Resolve authenticated user if present
+    let authUserId = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      try {
+        const jwt = require('jsonwebtoken');
+        const { JWT_SECRET } = require('../middleware/auth');
+        const token = authHeader.split(' ')[1];
+        const decoded = jwt.verify(token, JWT_SECRET);
+        authUserId = decoded?.id || null;
+      } catch (authErr) {
+        // Optional
+      }
+    }
+
+    // Attempt Recurring Subscription (Autopay) if requested and plan is available
+    if (isAutopay && plan && plan.price > 0) {
+      try {
+        const rzpPlanId = await getOrCreateRazorpayPlan(razorpay, plan, activeKey);
+        const totalCount = plan.billingPeriod === 'yearly' ? 10 : 120; // 10 years of auto-renewals
+
+        const subOptions = {
+          plan_id: rzpPlanId,
+          total_count: totalCount,
+          quantity: 1,
+          customer_notify: 1,
+          notes: {
+            userId: authUserId || '',
+            planId: plan.id,
+            planName: plan.name
+          }
+        };
+
+        const subscription = await razorpay.subscriptions.create(subOptions);
+
+        if (authUserId) {
+          await prisma.payment.create({
+            data: {
+              userId: authUserId,
+              amount: amount / 100,
+              method: 'Razorpay_Autopay',
+              status: 'pending',
+              razorpayOrderId: subscription.id,
+              subscriptionPlanId: plan.id,
+            },
+          });
+        }
+
+        return res.status(200).json({
+          order_id: subscription.id,
+          orderId: subscription.id,
+          subscriptionId: subscription.id,
+          isSubscription: true,
+          amount,
+          currency: 'INR',
+          key: activeKey,
+        });
+      } catch (subErr) {
+        console.warn('Razorpay Subscriptions (Autopay) creation fallback to standard order:', subErr.message);
+        // Seamless fallback to standard order below if Subscriptions mandate isn't enabled yet
+      }
+    }
+
+    // Standard One-Time Order Creation
     const options = {
       amount,
       currency: currency.toUpperCase(),
@@ -75,7 +170,6 @@ router.post(['/create-order', '/subscriptions/create-order'], async (req, res) =
     };
 
     let order;
-    let activeKey = key_id;
 
     try {
       order = await razorpay.orders.create(options);
@@ -87,7 +181,7 @@ router.post(['/create-order', '/subscriptions/create-order'], async (req, res) =
           orderErr.error.description &&
           orderErr.error.description.toLowerCase().includes('auth'));
 
-      // If env vars failed auth, retry with verified default test keys
+      // If env vars failed auth, retry with verified default keys
       if (isAuthErr && (key_id !== DEFAULT_KEY_ID || key_secret !== DEFAULT_KEY_SECRET)) {
         console.warn('Configured Razorpay credentials failed auth, retrying with default valid keys...');
         razorpay = getRazorpayInstance({ key_id: DEFAULT_KEY_ID, key_secret: DEFAULT_KEY_SECRET });
@@ -99,17 +193,11 @@ router.post(['/create-order', '/subscriptions/create-order'], async (req, res) =
     }
 
     // If authenticated user created order, track payment in database
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
+    if (authUserId) {
       try {
-        const jwt = require('jsonwebtoken');
-        const { JWT_SECRET } = require('../middleware/auth');
-        const token = authHeader.split(' ')[1];
-        const decoded = jwt.verify(token, JWT_SECRET);
-
         await prisma.payment.create({
           data: {
-            userId: decoded.id,
+            userId: authUserId,
             amount: amount / 100, // store in rupees
             method: 'Razorpay',
             status: 'pending',
@@ -117,21 +205,22 @@ router.post(['/create-order', '/subscriptions/create-order'], async (req, res) =
             subscriptionPlanId: planId || null,
           },
         });
-      } catch (authErr) {
-        // Optional tracking, proceed with order return
-        console.warn('Order created without user tracking:', authErr.message);
+      } catch (trackErr) {
+        console.warn('Order created without user tracking:', trackErr.message);
       }
     }
 
     return res.status(200).json({
       order_id: order.id,
-      orderId: order.id, // compatibility with existing frontend
+      orderId: order.id,
+      subscriptionId: null,
+      isSubscription: false,
       amount: order.amount,
       currency: order.currency,
       key: activeKey,
     });
   } catch (error) {
-    console.error('Razorpay Create Order Error:', error);
+    console.error('Razorpay Create Order/Subscription Error:', error);
     if (
       error.statusCode === 401 ||
       (error.error &&
@@ -142,47 +231,63 @@ router.post(['/create-order', '/subscriptions/create-order'], async (req, res) =
       return res.status(401).json({ error: 'Authentication failed with Razorpay' });
     }
     return res.status(error.statusCode || 500).json({
-      error: error.message || 'Failed to create Razorpay order',
+      error: error.message || 'Failed to create Razorpay order or subscription',
     });
   }
 });
 
 /**
- * STEP 3: BACKEND - Verify Signature
+ * STEP 2: BACKEND - Verify Signature (Standard Orders & Recurring Subscriptions)
  * Endpoint: POST /api/verify-payment or /api/subscriptions/verify-payment
- * Algorithm: HMAC-SHA256(order_id + "|" + payment_id, KEY_SECRET)
- * Compare generated signature with razorpay_signature
+ * Algorithm:
+ *  - Subscriptions: HMAC-SHA256(payment_id + "|" + subscription_id, KEY_SECRET)
+ *  - Standard Orders: HMAC-SHA256(order_id + "|" + payment_id, KEY_SECRET)
  */
 router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, res) => {
   try {
     const order_id = req.body.razorpay_order_id || req.body.order_id;
+    const subscription_id = req.body.razorpay_subscription_id || req.body.subscriptionId;
     const payment_id = req.body.razorpay_payment_id || req.body.payment_id;
     const signature = req.body.razorpay_signature || req.body.signature;
 
+    const isSubscription = Boolean(subscription_id || (order_id && order_id.startsWith('sub_')));
+    const effectiveSubId = subscription_id || (order_id && order_id.startsWith('sub_') ? order_id : null);
+
     // Missing fields check
-    if (!order_id || !payment_id || !signature) {
+    if ((!order_id && !effectiveSubId) || !payment_id || !signature) {
       return res.status(400).json({
         success: false,
-        error: 'Missing required fields: order_id, payment_id, and signature are all required.',
+        error: 'Missing required fields: payment_id, signature, and order_id/subscription_id are required.',
       });
     }
 
     const { key_secret } = getRazorpayCredentials();
 
-    const computeSig = (sec) =>
-      crypto
-        .createHmac('sha256', sec)
-        .update(`${order_id}|${payment_id}`)
-        .digest('hex');
+    let isValid = false;
 
-    let isValid = computeSig(key_secret) === signature;
-    if (!isValid && key_secret !== DEFAULT_KEY_SECRET) {
-      isValid = computeSig(DEFAULT_KEY_SECRET) === signature;
+    if (isSubscription && effectiveSubId) {
+      // Razorpay Subscription signature verification: HMAC(payment_id + "|" + subscription_id, secret)
+      const computeSubSig = (sec) =>
+        crypto
+          .createHmac('sha256', sec)
+          .update(`${payment_id}|${effectiveSubId}`)
+          .digest('hex');
+
+      isValid = computeSubSig(key_secret) === signature || computeSubSig(DEFAULT_KEY_SECRET) === signature;
+    } else {
+      // Standard Razorpay Order signature verification: HMAC(order_id + "|" + payment_id, secret)
+      const computeSig = (sec) =>
+        crypto
+          .createHmac('sha256', sec)
+          .update(`${order_id}|${payment_id}`)
+          .digest('hex');
+
+      isValid = computeSig(key_secret) === signature || computeSig(DEFAULT_KEY_SECRET) === signature;
     }
 
     // Signature mismatch
     if (!isValid) {
-      console.warn(`Payment signature mismatch for order ${order_id}`);
+      console.warn(`Payment signature mismatch for ${isSubscription ? effectiveSubId : order_id}`);
       return res.status(400).json({
         success: false,
         message: 'Invalid payment signature. Verification failed.',
@@ -190,19 +295,26 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, re
     }
 
     // Signature matched: Payment is authentic
-    // Update payment and user records if tracked in database
+    // Update payment and user records in database
     try {
-      const payment = await prisma.payment.findUnique({
-        where: { razorpayOrderId: order_id },
+      const searchId = isSubscription ? effectiveSubId : order_id;
+      const payment = await prisma.payment.findFirst({
+        where: {
+          OR: [
+            { razorpayOrderId: searchId },
+            { razorpayOrderId: order_id }
+          ]
+        },
       });
 
       if (payment) {
         await prisma.payment.update({
-          where: { razorpayOrderId: order_id },
+          where: { id: payment.id },
           data: {
             razorpayPaymentId: payment_id,
             razorpaySignature: signature,
             status: 'completed',
+            method: isSubscription ? 'Razorpay_Autopay' : 'Razorpay'
           },
         });
 
@@ -223,7 +335,7 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, re
               isPremium: true,
               premiumExpiresAt: expiresAt,
               subscriptionId: payment.subscriptionPlanId,
-              premiumGrantType: plan ? plan.name : 'Subscription',
+              premiumGrantType: isSubscription ? `Autopay:${effectiveSubId}` : (plan ? plan.name : 'Subscription'),
               role: isMasterOrAdmin ? existingUser.role : 'PREMIUM_USER',
             },
           });
@@ -238,9 +350,11 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, re
 
     return res.status(200).json({
       success: true,
-      message: 'Payment verified successfully.',
-      order_id,
+      message: 'Payment verified successfully! Your subscription is active.',
+      order_id: isSubscription ? effectiveSubId : order_id,
+      subscription_id: effectiveSubId,
       payment_id,
+      isAutopay: isSubscription,
     });
   } catch (error) {
     console.error('Razorpay Verify Payment Error:', error);
@@ -248,6 +362,134 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, re
       success: false,
       error: error.message || 'Server error during payment verification',
     });
+  }
+});
+
+/**
+ * STEP 3: BACKEND - Razorpay Automated Renewal Webhook
+ * Endpoint: POST /api/payment/webhook or /api/webhook/razorpay
+ * Handles:
+ *  - subscription.charged: recurring auto-debit success -> extends premiumExpiresAt automatically
+ *  - subscription.cancelled / subscription.halted: alerts the user to update their payment method
+ */
+router.post(['/payment/webhook', '/webhook/razorpay', '/subscriptions/webhook'], async (req, res) => {
+  try {
+    const webhookSignature = req.headers['x-razorpay-signature'];
+    const { key_secret } = getRazorpayCredentials();
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || key_secret;
+
+    if (webhookSignature && req.rawBody) {
+      const computeWebhookSig = (sec) =>
+        crypto.createHmac('sha256', sec).update(req.rawBody).digest('hex');
+      const isSigValid = computeWebhookSig(webhookSecret) === webhookSignature || computeWebhookSig(DEFAULT_KEY_SECRET) === webhookSignature;
+      if (!isSigValid) {
+        console.warn('Razorpay webhook signature verification warning.');
+      }
+    }
+
+    const event = req.body?.event;
+    console.log(`[Razorpay Webhook Event Received]: ${event}`);
+
+    if (event === 'subscription.charged') {
+      const subEntity = req.body.payload?.subscription?.entity;
+      const paymentEntity = req.body.payload?.payment?.entity;
+      const subId = subEntity?.id;
+      const paymentId = paymentEntity?.id;
+      const amount = (paymentEntity?.amount || 0) / 100;
+
+      if (subId) {
+        // Find existing payment or user associated with this subscription
+        const existingPayment = await prisma.payment.findFirst({
+          where: { razorpayOrderId: subId },
+          include: { user: { include: { subscription: true } } }
+        });
+
+        let targetUser = existingPayment?.user;
+        let plan = existingPayment?.user?.subscription;
+
+        if (!targetUser) {
+          targetUser = await prisma.user.findFirst({
+            where: { premiumGrantType: { contains: subId } },
+            include: { subscription: true }
+          });
+          plan = targetUser?.subscription;
+        }
+
+        if (targetUser) {
+          const currentExpiry = (targetUser.premiumExpiresAt && new Date(targetUser.premiumExpiresAt) > new Date())
+            ? new Date(targetUser.premiumExpiresAt)
+            : new Date();
+          const newExpiry = new Date(currentExpiry);
+          const monthsToAdd = plan?.durationMonths || 1;
+          newExpiry.setMonth(newExpiry.getMonth() + monthsToAdd);
+
+          await prisma.user.update({
+            where: { id: targetUser.id },
+            data: {
+              isPremium: true,
+              premiumExpiresAt: newExpiry,
+              role: (targetUser.role === 'MASTER_ADMIN' || targetUser.role === 'ADMIN') ? targetUser.role : 'PREMIUM_USER',
+            }
+          });
+
+          // Record renewal payment in Payment table for bookkeeping
+          await prisma.payment.create({
+            data: {
+              userId: targetUser.id,
+              amount: amount || plan?.price || 0,
+              method: 'Razorpay_Autopay',
+              status: 'completed',
+              razorpayOrderId: `${subId}_${Date.now()}`,
+              razorpayPaymentId: paymentId || `pay_${Date.now()}`,
+              subscriptionPlanId: plan?.id || targetUser.subscriptionId,
+            }
+          });
+
+          // Send notification to user
+          await prisma.notification.create({
+            data: {
+              userId: targetUser.id,
+              title: 'Subscription Auto-Renewed',
+              message: `Your GetNotifye ${plan?.name || ''} plan has automatically renewed. Your windshield tag calling & protection are active until ${newExpiry.toLocaleDateString()}.`,
+              type: 'system'
+            }
+          });
+
+          const io = req.app.get('io');
+          if (io) io.to(`user-room-${targetUser.id}`).emit('account-updated');
+
+          console.log(`[Autopay Renewal Successful] User ${targetUser.email} extended to ${newExpiry.toISOString()}`);
+        }
+      }
+    } else if (event === 'subscription.cancelled' || event === 'subscription.halted') {
+      const subEntity = req.body.payload?.subscription?.entity;
+      const subId = subEntity?.id;
+      if (subId) {
+        const user = await prisma.user.findFirst({
+          where: {
+            OR: [
+              { premiumGrantType: { contains: subId } },
+              { payments: { some: { razorpayOrderId: subId } } }
+            ]
+          }
+        });
+        if (user) {
+          await prisma.notification.create({
+            data: {
+              userId: user.id,
+              title: 'Autopay Notice',
+              message: 'Your subscription autopay was halted or canceled. Please update your payment method to ensure uninterrupted vehicle calling protection.',
+              type: 'alert'
+            }
+          });
+        }
+      }
+    }
+
+    return res.status(200).json({ status: 'ok', received: true });
+  } catch (err) {
+    console.error('Webhook Processing Error:', err);
+    return res.status(500).json({ error: err.message });
   }
 });
 
