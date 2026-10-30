@@ -33,10 +33,25 @@ const getRazorpayInstance = (customCreds) => {
   return new Razorpay({ key_id, key_secret });
 };
 
+// Preconfigured Razorpay Plan IDs from Dashboard
+const KNOWN_RZP_PLANS = {
+  'GetNotifye - Golden Plan': 'plan_Tu2MXagrhR3t35',
+  'GetNotifye - Premium Plan': 'plan_Tu2JGnqHmw4tNG',
+  'GetNotifye Tag Protection': 'plan_Tu24CICPNLsHqC',
+  'Golden Plan': 'plan_Tu2MXagrhR3t35',
+  'Gold': 'plan_Tu2MXagrhR3t35',
+  'Premium Plan': 'plan_Tu2JGnqHmw4tNG',
+  'Tag Protection': 'plan_Tu24CICPNLsHqC',
+};
+
 // Cache for Razorpay Plan IDs so we reuse them instead of creating duplicates
 const rzpPlanCache = new Map();
 
 async function getOrCreateRazorpayPlan(razorpay, plan, key_id) {
+  if (KNOWN_RZP_PLANS[plan.name]) {
+    return KNOWN_RZP_PLANS[plan.name];
+  }
+
   const period = plan.billingPeriod === 'yearly' ? 'yearly' : 'monthly';
   const interval = 1;
   const cacheKey = `${key_id}_${plan.id}_${plan.price}_${period}`;
