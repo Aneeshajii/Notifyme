@@ -35,11 +35,11 @@ const getRazorpayInstance = (customCreds) => {
 
 // Preconfigured Razorpay Plan IDs from Dashboard
 const KNOWN_RZP_PLANS = {
-  'GetNotifye - Golden Plan': 'plan_Tu2MXagrhR3t35',
-  'GetNotifye - Premium Plan': 'plan_Tu2JGnqHmw4tNG',
+  'GetNotifye - Golden Plan': 'plan_Tu2MXagrhR3t35', // Monthly (₹19/mo)
+  'GetNotifye - Premium Plan': 'plan_Tud4VADDlU5R5X', // Official Yearly (₹299/yr)
   'Golden Plan': 'plan_Tu2MXagrhR3t35',
   'Gold': 'plan_Tu2MXagrhR3t35',
-  'Premium Plan': 'plan_Tu2JGnqHmw4tNG',
+  'Premium Plan': 'plan_Tud4VADDlU5R5X',
 };
 
 // Cache for Razorpay Plan IDs so we reuse them instead of creating duplicates

@@ -22,6 +22,7 @@ interface User {
   subscription?: any;
   subscriptionId?: string;
   premiumExpiresAt?: string;
+  premiumGrantType?: string;
 }
 
 interface AuthContextType {

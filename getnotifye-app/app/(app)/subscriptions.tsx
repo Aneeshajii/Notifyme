@@ -222,11 +222,11 @@ export default function SubscriptionsScreen() {
                 <Text style={styles.planName}>{plan.name}</Text>
                 <View style={styles.priceContainer}>
                   <Text style={styles.price}>{String.fromCharCode(8377)} {plan.price}</Text>
-                  <Text style={styles.period}>/mo</Text>
+                  <Text style={styles.period}>{plan.billingPeriod === 'yearly' ? '/yr' : '/mo'}</Text>
                 </View>
                 
                 <Text style={styles.planDesc}>
-                  Up to <Text style={styles.planDescBold}>{plan.maxQrCodes}</Text> secure QR tags. Perfect for {plan.name.toLowerCase()} usage.
+                  Up to <Text style={styles.planDescBold}>{plan.maxQrCodes}</Text> secure QR tags. {plan.billingPeriod === 'yearly' ? 'Full 1-year coverage with physical delivery.' : `Perfect for ${plan.name.toLowerCase()} usage.`}
                 </Text>
 
                 {!!plan.imageUrl && (
@@ -267,7 +267,7 @@ export default function SubscriptionsScreen() {
                       ? 'Current Plan'
                       : isBasic
                       ? 'Basic Plan'
-                      : `Upgrade to ${plan.name} (₹${plan.price}/mo with Autopay)`}
+                      : `Upgrade to ${plan.name} (₹${plan.price}${plan.billingPeriod === 'yearly' ? '/yr' : '/mo'} with Autopay)`}
                   </Text>
                 </ApplePressable>
 
