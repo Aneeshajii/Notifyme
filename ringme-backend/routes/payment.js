@@ -37,6 +37,8 @@ const getRazorpayInstance = (customCreds) => {
 const KNOWN_RZP_PLANS = {
   'GetNotifye - Golden Plan': 'plan_Tu2MXagrhR3t35', // Monthly (₹19/mo)
   'GetNotifye - Premium Plan': 'plan_Tud4VADDlU5R5X', // Official Yearly (₹299/yr)
+  'GetNotifye - Weekly Demo Plan': 'plan_TvJwE5PucYEo2Q', // Demo Weekly (₹5/wk)
+  'Weekly Demo Plan': 'plan_TvJwE5PucYEo2Q',
   'Golden Plan': 'plan_Tu2MXagrhR3t35',
   'Gold': 'plan_Tu2MXagrhR3t35',
   'Premium Plan': 'plan_Tud4VADDlU5R5X',
@@ -50,7 +52,7 @@ async function getOrCreateRazorpayPlan(razorpay, plan, key_id) {
     return KNOWN_RZP_PLANS[plan.name];
   }
 
-  const period = plan.billingPeriod === 'yearly' ? 'yearly' : 'monthly';
+  const period = plan.billingPeriod === 'yearly' ? 'yearly' : (plan.billingPeriod === 'weekly' ? 'weekly' : 'monthly');
   const interval = 1;
   const cacheKey = `${key_id}_${plan.id}_${plan.price}_${period}`;
   
@@ -131,7 +133,9 @@ router.post(['/create-order', '/subscriptions/create-order', '/create-subscripti
     if (isAutopay && plan && plan.price > 0) {
       try {
         const rzpPlanId = await getOrCreateRazorpayPlan(razorpay, plan, activeKey);
-        const totalCount = plan.billingPeriod === 'yearly' ? 10 : 120; // 10 years of auto-renewals
+        const totalCount = plan.billingPeriod === 'yearly' 
+          ? 3   // 3 years maximum (3 yearly debits)
+          : (plan.billingPeriod === 'weekly' ? 4 : 24); // 4 weeks for demo, 24 months (2 years) for monthly
 
         const subOptions = {
           plan_id: rzpPlanId,
@@ -433,8 +437,12 @@ router.post(['/payment/webhook', '/webhook/razorpay', '/subscriptions/webhook'],
             ? new Date(targetUser.premiumExpiresAt)
             : new Date();
           const newExpiry = new Date(currentExpiry);
-          const monthsToAdd = plan?.durationMonths || 1;
-          newExpiry.setMonth(newExpiry.getMonth() + monthsToAdd);
+          if (plan?.billingPeriod === 'weekly') {
+            newExpiry.setDate(newExpiry.getDate() + 7);
+          } else {
+            const monthsToAdd = plan?.durationMonths || (plan?.billingPeriod === 'yearly' ? 12 : 1);
+            newExpiry.setMonth(newExpiry.getMonth() + monthsToAdd);
+          }
 
           await prisma.user.update({
             where: { id: targetUser.id },

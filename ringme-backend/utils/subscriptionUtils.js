@@ -16,8 +16,14 @@ function calculatePlanExpiry(plan, fromDate = new Date()) {
         return null;
     }
 
+    if (plan.billingPeriod === 'weekly') {
+        const expiresAt = new Date(fromDate);
+        expiresAt.setDate(expiresAt.getDate() + 7);
+        return expiresAt;
+    }
+
     let months = 1;
-    if (plan.durationMonths !== undefined && plan.durationMonths !== null) {
+    if (plan.durationMonths !== undefined && plan.durationMonths !== null && plan.durationMonths > 0) {
         months = parseInt(plan.durationMonths, 10);
     } else if (plan.billingPeriod === 'yearly') {
         months = 12;
