@@ -130,7 +130,7 @@ router.post(['/create-order', '/subscriptions/create-order', '/create-subscripti
     }
 
     // Attempt Recurring Subscription (Autopay) if requested and plan is available
-    if (isAutopay && plan && plan.price > 0) {
+    if (isAutopay && plan && plan.price > 0 && plan.billingPeriod !== '3_days') {
       try {
         const rzpPlanId = await getOrCreateRazorpayPlan(razorpay, plan, activeKey);
         const totalCount = plan.billingPeriod === 'yearly' 

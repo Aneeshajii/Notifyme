@@ -222,11 +222,11 @@ export default function SubscriptionsScreen() {
                 <Text style={styles.planName}>{plan.name}</Text>
                 <View style={styles.priceContainer}>
                   <Text style={styles.price}>{String.fromCharCode(8377)} {plan.price}</Text>
-                  <Text style={styles.period}>{plan.billingPeriod === 'yearly' ? '/yr' : (plan.billingPeriod === 'weekly' ? '/wk' : '/mo')}</Text>
+                  <Text style={styles.period}>{plan.billingPeriod === '3_days' ? '/3 days' : (plan.billingPeriod === 'yearly' ? '/yr' : (plan.billingPeriod === 'weekly' ? '/wk' : '/mo'))}</Text>
                 </View>
                 
                 <Text style={styles.planDesc}>
-                  Up to <Text style={styles.planDescBold}>{plan.maxQrCodes}</Text> secure QR tags. {plan.billingPeriod === 'yearly' ? 'Full 1-year coverage with physical delivery.' : (plan.billingPeriod === 'weekly' ? 'Weekly demo test plan (auto-renews every 7 days).' : `Perfect for ${plan.name.toLowerCase()} usage.`)}
+                  Up to <Text style={styles.planDescBold}>{plan.maxQrCodes}</Text> secure QR tags. {plan.billingPeriod === '3_days' ? 'Quick 3-day demo plan • Full VIP protection for 72 hours.' : (plan.billingPeriod === 'yearly' ? 'Full 1-year coverage with physical delivery.' : (plan.billingPeriod === 'weekly' ? 'Weekly demo test plan (auto-renews every 7 days).' : `Perfect for ${plan.name.toLowerCase()} usage.`))}
                 </Text>
 
                 {!!plan.imageUrl && (
@@ -267,6 +267,8 @@ export default function SubscriptionsScreen() {
                       ? 'Current Plan'
                       : isBasic
                       ? 'Basic Plan'
+                      : plan.billingPeriod === '3_days'
+                      ? `Upgrade to ${plan.name} (₹${plan.price} for 3 Days)`
                       : `Upgrade to ${plan.name} (₹${plan.price}${plan.billingPeriod === 'yearly' ? '/yr' : (plan.billingPeriod === 'weekly' ? '/wk' : '/mo')} with Autopay)`}
                   </Text>
                 </ApplePressable>

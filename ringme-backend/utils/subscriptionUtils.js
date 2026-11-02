@@ -16,6 +16,12 @@ function calculatePlanExpiry(plan, fromDate = new Date()) {
         return null;
     }
 
+    if (plan.billingPeriod === '3_days' || plan.billingPeriod === 'three_days' || plan.durationMonths === -3) {
+        const expiresAt = new Date(fromDate);
+        expiresAt.setDate(expiresAt.getDate() + 3);
+        return expiresAt;
+    }
+
     if (plan.billingPeriod === 'weekly') {
         const expiresAt = new Date(fromDate);
         expiresAt.setDate(expiresAt.getDate() + 7);

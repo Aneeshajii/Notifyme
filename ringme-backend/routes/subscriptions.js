@@ -333,12 +333,14 @@ router.post('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), asy
         const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare, imageUrl, deliveryInfo, durationMonths, billingPeriod } = req.body;
         
         let months = 1;
-        if (durationMonths !== undefined && durationMonths !== null) {
+        if (billingPeriod === '3_days' || durationMonths === -3) {
+            months = -3;
+        } else if (durationMonths !== undefined && durationMonths !== null) {
             months = parseInt(durationMonths, 10);
         } else if (billingPeriod === 'yearly') {
             months = 12;
         }
-        const period = billingPeriod || (months === 12 ? 'yearly' : (months === 0 ? 'lifetime' : 'monthly'));
+        const period = billingPeriod || (months === -3 ? '3_days' : (months === 12 ? 'yearly' : (months === 0 ? 'lifetime' : 'monthly')));
 
         const newPlan = await prisma.subscriptionPlan.create({
             data: {
@@ -396,7 +398,10 @@ router.put('/:id', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), a
 
         let months = durationMonths !== undefined ? parseInt(durationMonths, 10) : prevPlan.durationMonths;
         let period = billingPeriod !== undefined ? billingPeriod : prevPlan.billingPeriod;
-        if (billingPeriod === 'yearly' && durationMonths === undefined) {
+        if (billingPeriod === '3_days' || durationMonths === -3) {
+            months = -3;
+            period = '3_days';
+        } else if (billingPeriod === 'yearly' && durationMonths === undefined) {
             months = 12;
         } else if (durationMonths === 12 && billingPeriod === undefined) {
             period = 'yearly';

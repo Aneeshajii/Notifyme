@@ -407,62 +407,64 @@ function App() {
     }
   }, [token]);
 
+  const fetchData = async () => {
+    if (!token) return;
+    setLoading(true);
+    try {
+      const [auditRes, tagRes, userRes, subRes, sessionsRes, revRes] = await Promise.allSettled([
+        axios.get(`${API_BASE}/auth/audit-logs`),
+        axios.get(`${API_BASE}/tags/admin/all`),
+        axios.get(`${API_BASE}/auth/users`),
+        axios.get(`${API_BASE}/subscriptions`),
+        axios.get(`${API_BASE}/auth/sessions`),
+        axios.get(`${API_BASE}/subscriptions/admin/revenue`)
+      ]);
+
+      const fetchedAudit = auditRes.status === 'fulfilled' && Array.isArray(auditRes.value.data) ? auditRes.value.data : [];
+      const fetchedTags = tagRes.status === 'fulfilled' && Array.isArray(tagRes.value.data) ? tagRes.value.data : [];
+      const fetchedUsers = userRes.status === 'fulfilled' && Array.isArray(userRes.value.data) ? userRes.value.data : [];
+      const fetchedSubs = subRes.status === 'fulfilled' && Array.isArray(subRes.value.data) ? subRes.value.data : [];
+      const fetchedSessions = sessionsRes.status === 'fulfilled' && Array.isArray(sessionsRes.value.data) ? sessionsRes.value.data : [];
+
+      setAuditLogs(fetchedAudit);
+      setTags(fetchedTags);
+      setUsers(fetchedUsers);
+      setSubscriptions(fetchedSubs);
+      setSessions(fetchedSessions);
+
+      // Identify and calculate actual premium revenue
+      let calculatedRevenue = 0;
+      if (revRes.status === 'fulfilled' && revRes.value?.data && typeof revRes.value.data.totalRevenue === 'number') {
+        calculatedRevenue = revRes.value.data.totalRevenue;
+      } else {
+        // Robust fallback across user payments and active subscriptions
+        calculatedRevenue = fetchedUsers.reduce((sum: number, u: any) => {
+          if (Array.isArray(u.payments) && u.payments.length > 0) {
+            const userPaid = u.payments
+              .filter((p: any) => p.status === 'completed')
+              .reduce((s: number, p: any) => s + (Number(p.amount) || 0), 0);
+            return sum + userPaid;
+          }
+          if (u.isPremium && u.subscription?.price) {
+            return sum + (Number(u.subscription.price) || 0);
+          }
+          return sum;
+        }, 0);
+      }
+      setTotalRevenue(calculatedRevenue);
+    } catch (error) {
+      console.error("Error fetching admin data", error);
+      if (axios.isAxiosError(error) && error.response?.status === 401) {
+          handleLogout();
+      }
+    } finally {
+      setLoading(false);
+      setIsCheckingSession(false);
+    }
+  };
+
   useEffect(() => {
     if (!token) return;
-    const fetchData = async () => {
-      setLoading(true);
-      try {
-        const [auditRes, tagRes, userRes, subRes, sessionsRes, revRes] = await Promise.allSettled([
-          axios.get(`${API_BASE}/auth/audit-logs`),
-          axios.get(`${API_BASE}/tags/admin/all`),
-          axios.get(`${API_BASE}/auth/users`),
-          axios.get(`${API_BASE}/subscriptions`),
-          axios.get(`${API_BASE}/auth/sessions`),
-          axios.get(`${API_BASE}/subscriptions/admin/revenue`)
-        ]);
-
-        const fetchedAudit = auditRes.status === 'fulfilled' && Array.isArray(auditRes.value.data) ? auditRes.value.data : [];
-        const fetchedTags = tagRes.status === 'fulfilled' && Array.isArray(tagRes.value.data) ? tagRes.value.data : [];
-        const fetchedUsers = userRes.status === 'fulfilled' && Array.isArray(userRes.value.data) ? userRes.value.data : [];
-        const fetchedSubs = subRes.status === 'fulfilled' && Array.isArray(subRes.value.data) ? subRes.value.data : [];
-        const fetchedSessions = sessionsRes.status === 'fulfilled' && Array.isArray(sessionsRes.value.data) ? sessionsRes.value.data : [];
-
-        setAuditLogs(fetchedAudit);
-        setTags(fetchedTags);
-        setUsers(fetchedUsers);
-        setSubscriptions(fetchedSubs);
-        setSessions(fetchedSessions);
-
-        // Identify and calculate actual premium revenue
-        let calculatedRevenue = 0;
-        if (revRes.status === 'fulfilled' && revRes.value?.data && typeof revRes.value.data.totalRevenue === 'number') {
-          calculatedRevenue = revRes.value.data.totalRevenue;
-        } else {
-          // Robust fallback across user payments and active subscriptions
-          calculatedRevenue = fetchedUsers.reduce((sum: number, u: any) => {
-            if (Array.isArray(u.payments) && u.payments.length > 0) {
-              const userPaid = u.payments
-                .filter((p: any) => p.status === 'completed')
-                .reduce((s: number, p: any) => s + (Number(p.amount) || 0), 0);
-              return sum + userPaid;
-            }
-            if (u.isPremium && u.subscription?.price) {
-              return sum + (Number(u.subscription.price) || 0);
-            }
-            return sum;
-          }, 0);
-        }
-        setTotalRevenue(calculatedRevenue);
-      } catch (error) {
-        console.error("Error fetching admin data", error);
-        if (axios.isAxiosError(error) && error.response?.status === 401) {
-            handleLogout();
-        }
-      } finally {
-        setLoading(false);
-        setIsCheckingSession(false);
-      }
-    };
     fetchData();
   }, [token]);
 

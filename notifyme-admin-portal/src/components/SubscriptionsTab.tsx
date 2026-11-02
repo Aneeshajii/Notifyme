@@ -153,8 +153,9 @@ const SubscriptionsTab: React.FC = () => {
 
     const handleEditClick = (plan: SubscriptionPlan) => {
         setIsEditing(plan.id);
-        const duration = plan.durationMonths !== undefined ? plan.durationMonths : (plan.billingPeriod === 'yearly' ? 12 : 1);
-        const period = plan.billingPeriod || (duration === 12 ? 'yearly' : 'monthly');
+        const is3Days = plan.durationMonths === -3 || plan.billingPeriod === '3_days';
+        const duration = is3Days ? -3 : (plan.durationMonths !== undefined ? plan.durationMonths : (plan.billingPeriod === 'yearly' ? 12 : 1));
+        const period = is3Days ? '3_days' : (plan.billingPeriod || (duration === 12 ? 'yearly' : 'monthly'));
         setFormData({
             name: plan.name,
             price: plan.price,
@@ -236,18 +237,24 @@ const SubscriptionsTab: React.FC = () => {
                                 Duration / Renewal Cycle
                             </label>
                             <select 
-                                value={formData.durationMonths} 
+                                value={formData.billingPeriod === '3_days' || formData.durationMonths === -3 ? '3_days' : formData.durationMonths} 
                                 onChange={e => {
-                                    const months = Number(e.target.value);
-                                    let period = 'monthly';
-                                    if (months === 12) period = 'yearly';
-                                    else if (months === 3) period = 'quarterly';
-                                    else if (months === 6) period = 'half_yearly';
-                                    else if (months === 0) period = 'lifetime';
-                                    setFormData({ ...formData, durationMonths: months, billingPeriod: period });
+                                    const val = e.target.value;
+                                    if (val === '3_days') {
+                                        setFormData({ ...formData, durationMonths: -3, billingPeriod: '3_days' });
+                                    } else {
+                                        const months = Number(val);
+                                        let period = 'monthly';
+                                        if (months === 12) period = 'yearly';
+                                        else if (months === 3) period = 'quarterly';
+                                        else if (months === 6) period = 'half_yearly';
+                                        else if (months === 0) period = 'lifetime';
+                                        setFormData({ ...formData, durationMonths: months, billingPeriod: period });
+                                    }
                                 }} 
                                 style={{ width: '100%', padding: '12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: 'white', fontWeight: '600', color: '#0f172a' }}
                             >
+                                <option value="3_days">3 Days (Demo / Test - Expires in 3 Days)</option>
                                 <option value={1}>1 Month (Monthly - Renews in 30 Days)</option>
                                 <option value={3}>3 Months (Quarterly - Renews in 90 Days)</option>
                                 <option value={6}>6 Months (Half-Yearly - Renews in 180 Days)</option>
@@ -419,6 +426,7 @@ const SubscriptionsTab: React.FC = () => {
                                 parsedBenefits = [];
                             }
 
+                            const is3Days = plan.durationMonths === -3 || plan.billingPeriod === '3_days';
                             const isYearly = plan.durationMonths === 12 || plan.billingPeriod === 'yearly';
                             const isLifetime = plan.durationMonths === 0 || plan.billingPeriod === 'lifetime';
                             const isQuarterly = plan.durationMonths === 3 || plan.billingPeriod === 'quarterly';
@@ -447,15 +455,15 @@ const SubscriptionsTab: React.FC = () => {
                                             display: 'inline-flex', 
                                             alignItems: 'center', 
                                             gap: '5px', 
-                                            background: isYearly ? '#e0e7ff' : isLifetime ? '#fef3c7' : '#f1f5f9', 
-                                            color: isYearly ? '#4338ca' : isLifetime ? '#b45309' : '#475569', 
+                                            background: is3Days ? '#fef3c7' : isYearly ? '#e0e7ff' : isLifetime ? '#fef3c7' : '#f1f5f9', 
+                                            color: is3Days ? '#b45309' : isYearly ? '#4338ca' : isLifetime ? '#b45309' : '#475569', 
                                             padding: '4px 10px', 
                                             borderRadius: '6px', 
                                             fontSize: '12px', 
                                             fontWeight: '700' 
                                         }}>
                                             <Calendar size={13} />
-                                            {isYearly ? '1 Year (Yearly)' : isLifetime ? 'Lifetime' : isQuarterly ? '3 Months' : isHalfYearly ? '6 Months' : `${plan.durationMonths || 1} Month (Monthly)`}
+                                            {is3Days ? '3 Days (Demo)' : isYearly ? '1 Year (Yearly)' : isLifetime ? 'Lifetime' : isQuarterly ? '3 Months' : isHalfYearly ? '6 Months' : `${plan.durationMonths || 1} Month (Monthly)`}
                                         </span>
                                     </td>
                                     <td style={{ padding: '16px 20px', color: '#475569', fontWeight: '700' }}>
