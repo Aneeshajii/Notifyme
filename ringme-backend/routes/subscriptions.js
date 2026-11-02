@@ -358,6 +358,27 @@ router.post('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), asy
                 deliveryInfo: deliveryInfo || null
             }
         });
+
+        // Automatically register plan with Razorpay API so it appears in Razorpay Dashboard
+        if (parseFloat(price) > 0) {
+            try {
+                const rzpPeriod = period === 'yearly' ? 'yearly' : (period === 'weekly' ? 'weekly' : 'monthly');
+                const rzpPlan = await razorpay.plans.create({
+                    period: rzpPeriod,
+                    interval: 1,
+                    item: {
+                        name: `GetNotifye ${name} (${rzpPeriod})`,
+                        amount: Math.round(parseFloat(price) * 100),
+                        currency: 'INR',
+                        description: `${name} recurring plan for vehicle safety & calling`
+                    }
+                });
+                console.log(`[Auto-Razorpay Sync] Created Razorpay Plan ${rzpPlan.id} for "${name}"`);
+            } catch (rzpErr) {
+                console.warn('[Auto-Razorpay Sync Warning]:', rzpErr.message);
+            }
+        }
+
         res.status(201).json(newPlan);
     } catch (error) {
         res.status(500).json({ error: error.message });
