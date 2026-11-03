@@ -237,7 +237,7 @@ function ScannerProfile() {
       }
       setStream(null);
       fetchMessages();
-      alert('The owner is currently offline and cannot answer calls right now.');
+      alert('The vehicle owner could not be reached right now. You can leave an urgent message in the chat below.');
     };
 
     const handleCallRejected = () => {

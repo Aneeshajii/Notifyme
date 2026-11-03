@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import { io, Socket } from 'socket.io-client';
 import api from '../services/api';
 import { SOCKET_URL } from '../constants/config';
+import { registerForPushNotificationsAsync } from '../services/notifications';
 
 export type CallVisualState = 'idle' | 'ringing' | 'connecting' | 'connected' | 'reconnecting' | 'ended';
 
@@ -200,6 +201,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setIsAuthenticated(true);
           await fetchTagsAndMessages(res.data.id);
           connectSocket(res.data.id, token);
+          registerForPushNotificationsAsync().catch(() => {});
         }
       } catch {
         await SecureStore.deleteItemAsync('userToken');
@@ -260,6 +262,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (res.data.user?.id) {
       await fetchTagsAndMessages(res.data.user.id);
       connectSocket(res.data.user.id, res.data.accessToken);
+      registerForPushNotificationsAsync().catch(() => {});
     }
   };
 
@@ -279,6 +282,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (res.data.user?.id) {
       await fetchTagsAndMessages(res.data.user.id);
       connectSocket(res.data.user.id, res.data.accessToken);
+      registerForPushNotificationsAsync().catch(() => {});
     }
   };
 
@@ -298,6 +302,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (res.data.user?.id) {
       await fetchTagsAndMessages(res.data.user.id);
       connectSocket(res.data.user.id, res.data.accessToken);
+      registerForPushNotificationsAsync().catch(() => {});
     }
   };
 
@@ -313,6 +318,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (userData?.id) {
       await fetchTagsAndMessages(userData.id);
       connectSocket(userData.id, accessToken);
+      registerForPushNotificationsAsync().catch(() => {});
     }
   };
 
@@ -349,4 +355,3 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 }
 
 export const useAuth = () => useContext(AuthContext);
-

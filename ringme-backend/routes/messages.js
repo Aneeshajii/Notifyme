@@ -250,45 +250,35 @@ const sendMessageHandler = async (req, res) => {
             io.emit(`user-${tag.ownerId}-new-message`, msg);
         }
 
-        // Web Push Notification
+        // Push Notification & In-App Alert
         try {
-            const webpush = require('web-push');
-            
-            // Determine recipient based on senderRole
-            let recipientId = null;
-            if (senderRole === 'scanner') {
-                recipientId = tag.ownerId; // Message sent to owner
-            }
-            
+            const { sendUserPushNotification } = require('../utils/pushHelper');
+            const recipientId = senderRole === 'scanner' ? tag.ownerId : null;
             if (recipientId) {
-                const subscriptions = await prisma.pushSubscription.findMany({
-                    where: { userId: recipientId }
-                });
+                const notifTitle = `💬 New Message for ${tag.name}`;
+                const notifBody = msg.mediaType ? 'Sent an attachment' : (msg.content || 'New message from scanner');
 
-                if (subscriptions.length > 0) {
-                    const payload = JSON.stringify({
+                sendUserPushNotification(recipientId, {
+                    title: notifTitle,
+                    body: notifBody,
+                    data: {
                         type: 'MESSAGE',
-                        title: `New message from ${msg.senderInfo}`,
-                        body: msg.mediaType ? `Sent an attachment` : msg.content.substring(0, 50),
-                        data: {
-                            conversationId: msg.conversationId,
-                            tagId: msg.tagId
-                        }
-                    });
+                        conversationId: msg.conversationId,
+                        tagId: msg.tagId
+                    },
+                    channelId: 'messages',
+                    priority: 'high'
+                }).catch(() => {});
 
-                    for (const sub of subscriptions) {
-                        try {
-                            await webpush.sendNotification({
-                                endpoint: sub.endpoint,
-                                keys: { p256dh: sub.p256dh, auth: sub.auth }
-                            }, payload);
-                        } catch (err) {
-                            if (err.statusCode === 410 || err.statusCode === 404) {
-                                await prisma.pushSubscription.delete({ where: { endpoint: sub.endpoint } });
-                            }
-                        }
+                // In-App Notification in DB
+                prisma.notification.create({
+                    data: {
+                        userId: recipientId,
+                        title: notifTitle,
+                        message: notifBody,
+                        type: 'message'
                     }
-                }
+                }).catch(() => {});
             }
         } catch (pushErr) {
             console.error("Failed to send push notification for message:", pushErr);

@@ -24,29 +24,34 @@ router.get('/vapid-public-key', (req, res) => {
     res.json({ publicKey: process.env.VAPID_PUBLIC_KEY });
 });
 
-// POST /api/push/subscribe
-// Save a push subscription for the logged-in user
-router.post('/subscribe', verifyToken, async (req, res) => {
+// POST /api/push/subscribe or /api/push/register-device
+// Save a push subscription (Web Push or Expo Mobile Push) for the logged-in user
+router.post(['/subscribe', '/register-device'], verifyToken, async (req, res) => {
     try {
-        const { subscription } = req.body;
+        const { subscription, pushToken } = req.body;
+        const endpoint = pushToken || subscription?.endpoint;
         
-        if (!subscription || !subscription.endpoint) {
-            return res.status(400).json({ error: 'Invalid subscription object.' });
+        if (!endpoint) {
+            return res.status(400).json({ error: 'Invalid subscription object or pushToken.' });
         }
+
+        const isExpo = Boolean(pushToken || subscription?.auth === 'expo' || endpoint.startsWith('ExponentPushToken'));
+        const p256dh = isExpo ? 'expo' : (subscription?.keys?.p256dh || '');
+        const auth = isExpo ? 'expo' : (subscription?.keys?.auth || '');
 
         // Upsert subscription based on endpoint to avoid duplicates
         const savedSubscription = await prisma.pushSubscription.upsert({
-            where: { endpoint: subscription.endpoint },
+            where: { endpoint },
             update: {
                 userId: req.user.id,
-                p256dh: subscription.keys?.p256dh || '',
-                auth: subscription.keys?.auth || ''
+                p256dh,
+                auth
             },
             create: {
                 userId: req.user.id,
-                endpoint: subscription.endpoint,
-                p256dh: subscription.keys?.p256dh || '',
-                auth: subscription.keys?.auth || ''
+                endpoint,
+                p256dh,
+                auth
             }
         });
 

@@ -125,13 +125,24 @@ io.on('connection', (socket) => {
       socket.join(`user-room-${userIdStr}`);
       console.log(`User ${userIdStr} securely joined their rooms for incoming calls and updates (socket: ${socket.id}).`);
 
-      // Resume any active calls if owner was temporarily reconnecting
+      // Resume any active calls if owner was temporarily reconnecting or woke up
       const ownerCalls = [...activeCalls.values()].filter(c => c.ownerId && c.ownerId.toString() === userIdStr);
       for (const c of ownerCalls) {
         if (c.disconnectTimer) {
           clearTimeout(c.disconnectTimer);
           c.disconnectTimer = null;
           console.log(`Cleared disconnectTimer for call with caller ${c.callerSocketId} due to owner reconnection`);
+        }
+        if (c.status === 'ringing') {
+          console.log(`[VoIP Server] Delivering active ringing call ${c.callId} to reconnected owner socket: ${socket.id}`);
+          socket.emit('incoming-call', {
+            callId: c.callId,
+            signal: c.signalData,
+            callerId: c.callerSocketId,
+            scannerId: c.scannerId,
+            tagId: c.tagId,
+            tagName: c.tagName
+          });
         }
       }
     } catch (e) {
@@ -146,6 +157,17 @@ io.on('connection', (socket) => {
           if (c.disconnectTimer) {
             clearTimeout(c.disconnectTimer);
             c.disconnectTimer = null;
+          }
+          if (c.status === 'ringing') {
+            console.log(`[VoIP Server] Delivering active ringing call ${c.callId} to reconnected owner socket: ${socket.id}`);
+            socket.emit('incoming-call', {
+              callId: c.callId,
+              signal: c.signalData,
+              callerId: c.callerSocketId,
+              scannerId: c.scannerId,
+              tagId: c.tagId,
+              tagName: c.tagName
+            });
           }
         }
       }
@@ -316,67 +338,56 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
         logged: false
       };
 
-      if (isOwnerConnected) {
-          io.to(ownerIdStr).to(`user-room-${ownerIdStr}`).emit('incoming-call', {
-            callId,
-            signal: data.signalData,
-            callerId: socket.id,
-            scannerId: callerScannerId,
-            tagId: tag.id,
-            tagName: tag.name
-          });
-          io.to(socket.id).emit('ringing', { callId });
-      }
-      
-      // Send Web Push notification for calls to wake up backgrounded PWAs
-      const subscriptions = await prisma.pushSubscription.findMany({
-          where: { userId: tag.ownerId }
+      // 1. Store session in activeCalls with signalData preserved
+      session.signalData = data.signalData;
+      activeCalls.set(socket.id, session);
+
+      // 2. Always emit incoming-call to the owner's socket room so any connected socket rings immediately
+      io.to(ownerIdStr).to(`user-room-${ownerIdStr}`).emit('incoming-call', {
+        callId,
+        signal: data.signalData,
+        callerId: socket.id,
+        scannerId: callerScannerId,
+        tagId: tag.id,
+        tagName: tag.name
       });
 
-      if (subscriptions.length > 0) {
-          const payload = JSON.stringify({
-              type: 'CALL',
-              title: 'Incoming NotifyMe call',
-              body: `Call for tag: ${tag.name}`,
-              data: {
-                  tagId: tag.id,
-                  callerId: socket.id,
-                  scannerId: callerScannerId,
-                  signal: data.signalData
-              }
-          });
+      // 3. Always confirm ringing to the caller immediately so they hear the ringing tone
+      io.to(socket.id).emit('ringing', { callId });
 
-          for (const sub of subscriptions) {
-              try {
-                  await webpush.sendNotification({
-                      endpoint: sub.endpoint,
-                      keys: { p256dh: sub.p256dh, auth: sub.auth }
-                  }, payload);
-              } catch (err) {
-                  console.error('Push error:', err);
-                  if (err.statusCode === 410 || err.statusCode === 404) {
-                      await prisma.pushSubscription.delete({ where: { endpoint: sub.endpoint } });
-                  }
-              }
-          }
-          
-          if (!isOwnerConnected) {
-             io.to(socket.id).emit('ringing-push');
-          }
-      } else if (!isOwnerConnected) {
-          // No push subscription AND offline, log as missed immediately
-          await recordCallEvent({
+      // 4. Send High-Priority Push Notification (Expo Mobile Push + Web Push) to wake up screen
+      try {
+        const { sendUserPushNotification } = require('./utils/pushHelper');
+        sendUserPushNotification(tag.ownerId, {
+          title: '🚨 Incoming Call for Vehicle Tag!',
+          body: `Someone scanned "${tag.name}" and is calling you right now! Tap to answer.`,
+          data: {
+            type: 'CALL',
+            callId,
             tagId: tag.id,
-            ownerId: tag.ownerId,
+            tagName: tag.name,
+            callerId: socket.id,
             scannerId: callerScannerId,
-            status: 'missed',
-            duration: 0
-          });
-          session.logged = true;
-          return io.to(socket.id).emit('owner-offline');
+            signal: data.signalData
+          },
+          channelId: 'calls',
+          priority: 'high'
+        }).catch(err => console.error('[Push Service] Call push notification error:', err));
+      } catch (pushErr) {
+        console.error('[Push Service] Push dispatch error:', pushErr);
       }
 
-      // Ringing timeout: 45 seconds if owner doesn't answer
+      // 5. Create in-app system notification in database
+      prisma.notification.create({
+        data: {
+          userId: tag.ownerId,
+          title: '🚨 Incoming Call for Vehicle',
+          message: `Someone scanned your tag "${tag.name}" and is calling you right now.`,
+          type: 'call'
+        }
+      }).catch(() => {});
+
+      // 6. Ringing timeout: 45 seconds if owner doesn't answer
       session.ringingTimer = setTimeout(async () => {
         const cur = activeCalls.get(socket.id);
         if (cur && cur.status === 'ringing' && !cur.logged) {
@@ -393,8 +404,6 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
           activeCalls.delete(cur.callerSocketId);
         }
       }, 45000);
-
-      activeCalls.set(socket.id, session);
     } catch (e) {
       console.error('Call routing error', e);
     }
