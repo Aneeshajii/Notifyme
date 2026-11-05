@@ -143,7 +143,9 @@ const WEBRTC_HTML = `<!DOCTYPE html>
             audio: {
               echoCancellation: true,
               noiseSuppression: true,
-              autoGainControl: true
+              autoGainControl: true,
+              channelCount: 1,
+              sampleRate: 48000
             },
             video: false
           });
@@ -187,7 +189,9 @@ const WEBRTC_HTML = `<!DOCTYPE html>
               audio: {
                 echoCancellation: true,
                 noiseSuppression: true,
-                autoGainControl: true
+                autoGainControl: true,
+                channelCount: 1,
+                sampleRate: 48000
               },
               video: false
             });
@@ -235,7 +239,7 @@ const WEBRTC_HTML = `<!DOCTYPE html>
             });
           }
 
-          // Unconditionally connect to Web Audio API destination for hardware loudspeaker output
+          // Unconditionally connect to Web Audio API destination with Studio Voice Dynamics & 3.0x Gain Boost
           try {
             var AudioCtx = window.AudioContext || window.webkitAudioContext;
             if (AudioCtx) {
@@ -246,9 +250,32 @@ const WEBRTC_HTML = `<!DOCTYPE html>
                 window.audioCtx.resume();
               }
               if (!window.remoteAudioSource) {
-                window.remoteAudioSource = window.audioCtx.createMediaStreamSource(mediaStream);
-                window.remoteAudioSource.connect(window.audioCtx.destination);
-                console.log('[Engine] Web Audio direct routing connected to destination');
+                var source = window.audioCtx.createMediaStreamSource(mediaStream);
+                
+                // 80Hz Highpass filter to eliminate low handling rumble
+                var highpass = window.audioCtx.createBiquadFilter();
+                highpass.type = 'highpass';
+                highpass.frequency.setValueAtTime(80, window.audioCtx.currentTime);
+
+                // Studio voice dynamics compressor to normalize speech
+                var compressor = window.audioCtx.createDynamicsCompressor();
+                compressor.threshold.setValueAtTime(-22, window.audioCtx.currentTime);
+                compressor.knee.setValueAtTime(25, window.audioCtx.currentTime);
+                compressor.ratio.setValueAtTime(10, window.audioCtx.currentTime);
+                compressor.attack.setValueAtTime(0.003, window.audioCtx.currentTime);
+                compressor.release.setValueAtTime(0.2, window.audioCtx.currentTime);
+
+                // High gain boost (+9.5dB / 300% maximum volume)
+                var gainNode = window.audioCtx.createGain();
+                gainNode.gain.setValueAtTime(3.0, window.audioCtx.currentTime);
+                window.gainNode = gainNode;
+
+                source.connect(highpass);
+                highpass.connect(compressor);
+                compressor.connect(gainNode);
+                gainNode.connect(window.audioCtx.destination);
+                window.remoteAudioSource = source;
+                console.log('[Engine] Studio crystal-clear high-gain voice chain connected to destination');
               }
             }
           } catch(err) {
@@ -349,11 +376,22 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           }
         }
 
-        // 7. Create local Answer SDP - naturally sendrecv
+        // 7. Create local Answer SDP - naturally sendrecv with 128kbps crystal-clear Opus voice
         console.log('[Engine] Generating answer SDP...');
         var answer = await pc.createAnswer();
+        var sdpStr = answer.sdp || '';
+        sdpStr = sdpStr.replace(/a=fmtp:(\d+) (.*)/g, function(match, pt, params) {
+          if (params.indexOf('minptime') !== -1 || params.indexOf('useinbandfec') !== -1 || sdpStr.indexOf('opus/48000') !== -1) {
+            var p = params;
+            if (p.indexOf('maxaveragebitrate') === -1) p += ';maxaveragebitrate=128000';
+            if (p.indexOf('useinbandfec') === -1) p += ';useinbandfec=1';
+            return 'a=fmtp:' + pt + ' ' + p;
+          }
+          return match;
+        });
+        answer = new RTCSessionDescription({ type: answer.type, sdp: sdpStr });
         await pc.setLocalDescription(answer);
-        console.log('[Engine] Local answer SDP set successfully');
+        console.log('[Engine] Local answer SDP set successfully with Opus HD voice');
 
         // Deliver answer after gathering starts or maximum 200ms
         setTimeout(deliverAnswer, 200);
@@ -424,10 +462,26 @@ const WEBRTC_HTML = `<!DOCTYPE html>
     }
     window.handleSetMute = handleSetMute;
 
+    function handleSetSpeaker(speakerOn) {
+      console.log('[Engine] handleSetSpeaker:', speakerOn);
+      if (window.gainNode && window.audioCtx) {
+        window.gainNode.gain.setValueAtTime(speakerOn ? 3.0 : 0.3, window.audioCtx.currentTime);
+      }
+      var remoteAudio = document.getElementById('remoteAudio');
+      if (remoteAudio) {
+        remoteAudio.volume = speakerOn ? 1.0 : 0.2;
+      }
+    }
+    window.handleSetSpeaker = handleSetSpeaker;
+
     function handleEndCall() {
       console.log('[Engine] handleEndCall terminating resources');
       window.isConnecting = false;
       pendingCandidates = [];
+      if (window.gainNode) {
+        try { window.gainNode.disconnect(); } catch(e) {}
+        window.gainNode = null;
+      }
       if (window.remoteAudioSource) {
         try { window.remoteAudioSource.disconnect(); } catch(e) {}
         window.remoteAudioSource = null;
@@ -625,6 +679,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
       } catch (e) {
         console.log('[WebRTC Engine RN] Speaker setup error:', e);
       }
+      webViewRef.current?.injectJavaScript(`if (typeof handleSetSpeaker === "function") handleSetSpeaker(${speakerOn}); true;`);
     },
 
     addIceCandidate: (candidate: any) => {

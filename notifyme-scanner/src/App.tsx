@@ -3,7 +3,7 @@ import { Routes, Route, useParams, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { io, Socket } from 'socket.io-client';
 import Peer from 'simple-peer/simplepeer.min.js';
-import { Shield, Phone, MessageSquare, MapPin, Send, CheckCircle, PhoneOff, Camera, Image as ImageIcon, Lock, ScanLine, ShieldCheck, ChevronRight, Mic, MicOff, Paperclip, X, CheckCheck } from 'lucide-react';
+import { Shield, Phone, MessageSquare, MapPin, Send, CheckCircle, PhoneOff, Camera, Image as ImageIcon, Lock, ScanLine, ShieldCheck, ChevronRight, Mic, MicOff, Volume2, VolumeX, Paperclip, X, CheckCheck } from 'lucide-react';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import './index.css';
 
@@ -93,6 +93,7 @@ function ScannerProfile() {
   const [isRingingConfirmed, setIsRingingConfirmed] = useState<boolean>(false);
   const [callDuration, setCallDuration] = useState<number>(0);
   const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [isSpeakerOn, setIsSpeakerOn] = useState<boolean>(true);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const ownerAudio = useRef<HTMLAudioElement | null>(null);
@@ -102,6 +103,7 @@ function ScannerProfile() {
   const recipientTargetRef = useRef<string | null>(null);
   const remoteAudioSourceRef = useRef<any>(null);
   const remoteStreamAttachedRef = useRef<boolean>(false);
+  const gainNodeRef = useRef<GainNode | null>(null);
 
   useEffect(() => {
     let timer: any = null;
@@ -112,6 +114,7 @@ function ScannerProfile() {
     } else {
       setCallDuration(0);
       setIsMuted(false);
+      setIsSpeakerOn(true);
     }
     return () => {
       if (timer) clearInterval(timer);
@@ -119,13 +122,31 @@ function ScannerProfile() {
   }, [callAccepted]);
 
   const toggleMute = () => {
+    const next = !isMuted;
     if (stream) {
-      const next = !isMuted;
       stream.getAudioTracks().forEach(track => {
         track.enabled = !next;
       });
-      setIsMuted(next);
     }
+    if (streamRef.current) {
+      streamRef.current.getAudioTracks().forEach(track => {
+        track.enabled = !next;
+      });
+    }
+    setIsMuted(next);
+  };
+
+  const toggleSpeaker = () => {
+    setIsSpeakerOn(prev => {
+      const next = !prev;
+      if (gainNodeRef.current && window.audioCtx) {
+        gainNodeRef.current.gain.setValueAtTime(next ? 3.0 : 0.3, window.audioCtx.currentTime);
+      }
+      if (ownerAudio.current) {
+        ownerAudio.current.volume = next ? 1.0 : 0.2;
+      }
+      return next;
+    });
   };
 
   const formatDuration = (secs: number) => {
@@ -393,7 +414,9 @@ function ScannerProfile() {
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true
+        autoGainControl: true,
+        channelCount: 1,
+        sampleRate: 48000
       }
     }).then((currentStream) => {
       setStream(currentStream);
@@ -495,6 +518,17 @@ function ScannerProfile() {
         if (!tagData) return;
         if (data.type === 'offer') {
           console.log('[VoIP Scanner] Emitting call-owner with SDP offer');
+          if (data.sdp) {
+            data.sdp = data.sdp.replace(/a=fmtp:(\d+) (.*)/g, (match: string, pt: string, params: string) => {
+              if (params.indexOf('minptime') !== -1 || params.indexOf('useinbandfec') !== -1) {
+                let p = params;
+                if (p.indexOf('maxaveragebitrate') === -1) p += ';maxaveragebitrate=128000';
+                if (p.indexOf('useinbandfec') === -1) p += ';useinbandfec=1';
+                return `a=fmtp:${pt} ${p}`;
+              }
+              return match;
+            });
+          }
           socket.emit('call-owner', {
             tagId: tagData.id,
             signalData: data,
@@ -547,7 +581,7 @@ function ScannerProfile() {
           }
         }
 
-        // Unconditionally connect to Web Audio API AudioContext for direct hardware speaker routing
+        // Unconditionally connect to Web Audio API AudioContext with Studio Voice Dynamics & 3.0x Gain Boost
         try {
           const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
           if (AudioCtx) {
@@ -555,9 +589,31 @@ function ScannerProfile() {
             if (window.audioCtx.state === 'suspended') window.audioCtx.resume();
             if (!remoteAudioSourceRef.current) {
               const source = window.audioCtx.createMediaStreamSource(remoteStream);
-              source.connect(window.audioCtx.destination);
+              
+              // 80Hz Highpass filter to eliminate low rumble
+              const highpass = window.audioCtx.createBiquadFilter();
+              highpass.type = 'highpass';
+              highpass.frequency.setValueAtTime(80, window.audioCtx.currentTime);
+
+              // Studio Voice Dynamics Compressor
+              const compressor = window.audioCtx.createDynamicsCompressor();
+              compressor.threshold.setValueAtTime(-22, window.audioCtx.currentTime);
+              compressor.knee.setValueAtTime(25, window.audioCtx.currentTime);
+              compressor.ratio.setValueAtTime(10, window.audioCtx.currentTime);
+              compressor.attack.setValueAtTime(0.003, window.audioCtx.currentTime);
+              compressor.release.setValueAtTime(0.2, window.audioCtx.currentTime);
+
+              // High-gain output boost (+9.5dB / 3.0x volume)
+              const gain = window.audioCtx.createGain();
+              gain.gain.setValueAtTime(isSpeakerOn ? 3.0 : 0.3, window.audioCtx.currentTime);
+              gainNodeRef.current = gain;
+
+              source.connect(highpass);
+              highpass.connect(compressor);
+              compressor.connect(gain);
+              gain.connect(window.audioCtx.destination);
               remoteAudioSourceRef.current = source;
-              console.log('[VoIP Scanner] Direct Web Audio routing connected for remote audio');
+              console.log('[VoIP Scanner] Studio crystal-clear high-gain voice chain connected');
             }
           }
         } catch (err) {
@@ -605,6 +661,10 @@ function ScannerProfile() {
     pendingAnswerRef.current = null;
     pendingCandidatesRef.current = [];
     remoteStreamAttachedRef.current = false;
+    if (gainNodeRef.current) {
+      try { gainNodeRef.current.disconnect(); } catch (e) {}
+      gainNodeRef.current = null;
+    }
     if (remoteAudioSourceRef.current) {
       try { remoteAudioSourceRef.current.disconnect(); } catch (e) {}
       remoteAudioSourceRef.current = null;
@@ -925,28 +985,58 @@ function ScannerProfile() {
 
             {/* Bottom Call Controls */}
             <div style={{ width: '100%', maxWidth: '320px', display: 'flex', flexDirection: 'column', gap: '28px', alignItems: 'center' }}>
-              {/* Utility Row (Mute) */}
+              {/* Utility Row (Mute & Speaker) */}
               {callAccepted && (
                 <div style={{ display: 'flex', justifyContent: 'center', gap: '32px' }}>
-                  <button
-                    onClick={toggleMute}
-                    style={{
-                      width: '64px',
-                      height: '64px',
-                      borderRadius: '50%',
-                      background: isMuted ? 'white' : 'rgba(255, 255, 255, 0.12)',
-                      color: isMuted ? '#0f172a' : 'white',
-                      border: 'none',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      cursor: 'pointer',
-                      transition: 'all 0.2s',
-                      backdropFilter: 'blur(10px)'
-                    }}
-                  >
-                    {isMuted ? <MicOff size={26} /> : <Mic size={26} />}
-                  </button>
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+                    <button
+                      onClick={toggleMute}
+                      style={{
+                        width: '64px',
+                        height: '64px',
+                        borderRadius: '50%',
+                        background: isMuted ? 'white' : 'rgba(255, 255, 255, 0.12)',
+                        color: isMuted ? '#0f172a' : 'white',
+                        border: 'none',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        transition: 'all 0.2s',
+                        backdropFilter: 'blur(10px)'
+                      }}
+                    >
+                      {isMuted ? <MicOff size={26} /> : <Mic size={26} />}
+                    </button>
+                    <span style={{ color: 'rgba(255, 255, 255, 0.7)', fontSize: '12px', fontWeight: '500' }}>
+                      {isMuted ? 'Unmute' : 'Mute'}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
+                    <button
+                      onClick={toggleSpeaker}
+                      style={{
+                        width: '64px',
+                        height: '64px',
+                        borderRadius: '50%',
+                        background: isSpeakerOn ? 'white' : 'rgba(255, 255, 255, 0.12)',
+                        color: isSpeakerOn ? '#0f172a' : 'white',
+                        border: 'none',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        cursor: 'pointer',
+                        transition: 'all 0.2s',
+                        backdropFilter: 'blur(10px)'
+                      }}
+                    >
+                      {isSpeakerOn ? <Volume2 size={26} /> : <VolumeX size={26} />}
+                    </button>
+                    <span style={{ color: 'rgba(255, 255, 255, 0.7)', fontSize: '12px', fontWeight: '500' }}>
+                      {isSpeakerOn ? 'Speaker' : 'Earpiece'}
+                    </span>
+                  </div>
                 </div>
               )}
 
