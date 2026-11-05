@@ -100,6 +100,8 @@ function ScannerProfile() {
   const pendingAnswerRef = useRef<any>(null);
   const pendingCandidatesRef = useRef<any[]>([]);
   const recipientTargetRef = useRef<string | null>(null);
+  const remoteAudioSourceRef = useRef<any>(null);
+  const remoteStreamAttachedRef = useRef<boolean>(false);
 
   useEffect(() => {
     let timer: any = null;
@@ -246,6 +248,14 @@ function ScannerProfile() {
       setIsConnecting(false);
       setCallAccepted(false);
       setIsRingingConfirmed(false);
+      remoteStreamAttachedRef.current = false;
+      if (remoteAudioSourceRef.current) {
+        try { remoteAudioSourceRef.current.disconnect(); } catch (e) {}
+        remoteAudioSourceRef.current = null;
+      }
+      if (ownerAudio.current) {
+        ownerAudio.current.srcObject = null;
+      }
       if (connectionRef.current) {
         try { connectionRef.current.destroy(); } catch (e) {}
         connectionRef.current = null;
@@ -265,6 +275,14 @@ function ScannerProfile() {
       setIsConnecting(false);
       setCallAccepted(false);
       setIsRingingConfirmed(false);
+      remoteStreamAttachedRef.current = false;
+      if (remoteAudioSourceRef.current) {
+        try { remoteAudioSourceRef.current.disconnect(); } catch (e) {}
+        remoteAudioSourceRef.current = null;
+      }
+      if (ownerAudio.current) {
+        ownerAudio.current.srcObject = null;
+      }
       if (connectionRef.current) {
         try { connectionRef.current.destroy(); } catch (e) {}
         connectionRef.current = null;
@@ -342,9 +360,12 @@ function ScannerProfile() {
     setIsCalling(true);
     setIsRingingConfirmed(false);
 
-    // Unlock HTML5 <audio> element during direct user touch gesture to comply with iOS Safari autoplay policy
+    // Unlock HTML5 <audio> element during direct user touch gesture with a silent audio prime to comply with mobile autoplay policies
     if (ownerAudio.current) {
       try {
+        if (!ownerAudio.current.src && !ownerAudio.current.srcObject) {
+          ownerAudio.current.src = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+        }
         ownerAudio.current.play().catch(() => {});
       } catch (e) {}
     }
@@ -353,7 +374,7 @@ function ScannerProfile() {
     try {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (AudioCtx) {
-        if (!window.audioCtx) window.audioCtx = new AudioCtx();
+        if (!window.audioCtx || window.audioCtx.state === 'closed') window.audioCtx = new AudioCtx();
         if (window.audioCtx.state === 'suspended') window.audioCtx.resume();
       }
     } catch (e) {}
@@ -509,7 +530,10 @@ function ScannerProfile() {
         setCallAccepted(true);
         setIsConnecting(false);
 
-        if (ownerAudio.current) {
+        // Attach once to HTML5 audio element
+        if (!remoteStreamAttachedRef.current && ownerAudio.current) {
+          remoteStreamAttachedRef.current = true;
+          ownerAudio.current.src = '';
           ownerAudio.current.srcObject = remoteStream;
           ownerAudio.current.muted = false;
           ownerAudio.current.volume = 1.0;
@@ -518,22 +542,26 @@ function ScannerProfile() {
             playPromise.then(() => {
               console.log('[VoIP Scanner] HTML5 remote audio playing successfully');
             }).catch(e => {
-              console.warn('[VoIP Scanner] HTML5 audio play error, attempting fallback:', e);
-              // Fallback to Web Audio only if HTML5 audio play was rejected
-              try {
-                const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-                if (AudioCtx) {
-                  if (!window.audioCtx) window.audioCtx = new AudioCtx();
-                  if (window.audioCtx.state === 'suspended') window.audioCtx.resume();
-                  const source = window.audioCtx.createMediaStreamSource(remoteStream);
-                  source.connect(window.audioCtx.destination);
-                  console.log('[VoIP Scanner] Fallback AudioContext destination routed for caller');
-                }
-              } catch (err) {
-                console.warn('[VoIP Scanner] AudioContext fallback error:', err);
-              }
+              console.warn('[VoIP Scanner] HTML5 audio play error:', e);
             });
           }
+        }
+
+        // Unconditionally connect to Web Audio API AudioContext for direct hardware speaker routing
+        try {
+          const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+          if (AudioCtx) {
+            if (!window.audioCtx || window.audioCtx.state === 'closed') window.audioCtx = new AudioCtx();
+            if (window.audioCtx.state === 'suspended') window.audioCtx.resume();
+            if (!remoteAudioSourceRef.current) {
+              const source = window.audioCtx.createMediaStreamSource(remoteStream);
+              source.connect(window.audioCtx.destination);
+              remoteAudioSourceRef.current = source;
+              console.log('[VoIP Scanner] Direct Web Audio routing connected for remote audio');
+            }
+          }
+        } catch (err) {
+          console.warn('[VoIP Scanner] AudioContext routing error:', err);
         }
       };
 
@@ -576,6 +604,14 @@ function ScannerProfile() {
     setCallDuration(0);
     pendingAnswerRef.current = null;
     pendingCandidatesRef.current = [];
+    remoteStreamAttachedRef.current = false;
+    if (remoteAudioSourceRef.current) {
+      try { remoteAudioSourceRef.current.disconnect(); } catch (e) {}
+      remoteAudioSourceRef.current = null;
+    }
+    if (ownerAudio.current) {
+      ownerAudio.current.srcObject = null;
+    }
     if (connectionRef.current) {
       try { connectionRef.current.destroy(); } catch (e) {}
       connectionRef.current = null;

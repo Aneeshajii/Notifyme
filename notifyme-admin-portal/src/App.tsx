@@ -14,6 +14,7 @@ import AnnouncementsTab from './components/AnnouncementsTab';
 import GlobalSettings from './components/GlobalSettings';
 import ChatViewer from './components/ChatViewer';
 import SecurityAlertsTab from './components/SecurityAlertsTab';
+import QRDownloadModal from './components/QRDownloadModal';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
@@ -48,6 +49,7 @@ interface TagType {
   owner: UserType;
   status: string;
   isActive: boolean;
+  qrCodeDataUrl?: string;
   placeholderMessage?: string;
   adminReason?: string;
   _count?: { scans: number };
@@ -105,6 +107,7 @@ function App() {
   const [totalRevenue, setTotalRevenue] = useState<number>(0);
   const [loading, setLoading] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [downloadingTag, setDownloadingTag] = useState<TagType | null>(null);
 
   // User Management filtering and sorting state
   const [userSearchQuery, setUserSearchQuery] = useState('');
@@ -1151,6 +1154,27 @@ const handleLogout = async () => {
                                                   <div style={{ fontSize: '11px', color: '#94a3b8' }}>
                                                       Created: {new Date(tag.createdAt).toLocaleDateString()}
                                                   </div>
+                                                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: '#f8fafc', padding: '8px 12px', borderRadius: '8px', border: '1px solid #e2e8f0', marginTop: '4px' }}>
+                                                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                          {tag.qrCodeDataUrl ? (
+                                                              <img src={tag.qrCodeDataUrl} alt="QR Thumbnail" style={{ width: '32px', height: '32px', borderRadius: '4px', border: '1px solid #cbd5e1', background: 'white' }} />
+                                                          ) : (
+                                                              <div style={{ width: '32px', height: '32px', borderRadius: '4px', background: '#e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                                                                  <QrCode size={18} color="#64748b" />
+                                                              </div>
+                                                          )}
+                                                          <div>
+                                                              <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#1e293b' }}>QR Graphic</div>
+                                                              <div style={{ fontSize: '10px', color: '#64748b' }}>Sticker ready</div>
+                                                          </div>
+                                                      </div>
+                                                      <button 
+                                                          onClick={() => setDownloadingTag(tag)}
+                                                          style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', padding: '6px 12px', background: '#4f46e5', color: 'white', border: 'none', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer', boxShadow: '0 2px 4px rgba(79, 70, 229, 0.2)' }}
+                                                      >
+                                                          <Download size={13} /> Download QR
+                                                      </button>
+                                                  </div>
                                                   {pendingTagAction[tag.tagId] && (
                                                       <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '8px', marginTop: '4px' }}>
                                                           <div style={{ fontSize: '12px', fontWeight: 'bold', color: pendingTagAction[tag.tagId] === 'delete' ? '#ef4444' : '#d97706', marginBottom: '4px' }}>
@@ -1314,6 +1338,7 @@ const handleLogout = async () => {
                                 <th style={{ padding: '16px 24px', color: '#64748b' }}>Name / Ref</th>
                                 <th style={{ padding: '16px 24px', color: '#64748b' }}>Owner</th>
                                 <th style={{ padding: '16px 24px', color: '#64748b' }}>Status</th>
+                                <th style={{ padding: '16px 24px', color: '#64748b', textAlign: 'right' }}>QR Actions</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -1326,6 +1351,15 @@ const handleLogout = async () => {
                                         <span style={{ background: tag.status === 'active' ? '#ecfdf5' : '#fef2f2', color: tag.status === 'active' ? '#10b981' : '#ef4444', padding: '4px 12px', borderRadius: '100px', fontSize: '12px', fontWeight: 'bold' }}>
                                             {tag.status.toUpperCase()}
                                         </span>
+                                    </td>
+                                    <td style={{ padding: '16px 24px', textAlign: 'right' }}>
+                                        <button 
+                                          onClick={() => setDownloadingTag(tag)}
+                                          style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 14px', background: '#4f46e5', color: 'white', border: 'none', borderRadius: '8px', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer', boxShadow: '0 2px 4px rgba(79, 70, 229, 0.2)' }}
+                                          title="View and download QR code designs"
+                                        >
+                                          <Download size={14} /> Download QR
+                                        </button>
                                     </td>
                                 </tr>
                             ))}
@@ -1488,6 +1522,13 @@ const handleLogout = async () => {
         )}
 
       </main>
+
+      {downloadingTag && (
+        <QRDownloadModal 
+          tag={downloadingTag} 
+          onClose={() => setDownloadingTag(null)} 
+        />
+      )}
     </div>
   );
 }

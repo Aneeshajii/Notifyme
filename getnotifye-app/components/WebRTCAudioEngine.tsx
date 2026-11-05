@@ -178,11 +178,43 @@ const WEBRTC_HTML = `<!DOCTYPE html>
       window.isConnecting = true;
 
       try {
-        // 1. Instantly create RTCPeerConnection
+        // 1. Acquire live microphone stream first
+        var micStream = window.localStream;
+        if (!micStream || !micStream.getAudioTracks()[0] || micStream.getAudioTracks()[0].readyState !== 'live') {
+          console.log('[Engine] Acquiring live microphone stream...');
+          try {
+            micStream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true
+              },
+              video: false
+            });
+            window.localStream = micStream;
+            console.log('[Engine] Live mic stream ready with constraints, tracks: ' + micStream.getAudioTracks().length);
+          } catch(micErr) {
+            console.warn('[Engine] getUserMedia with constraints failed, trying basic audio: true:', micErr);
+            try {
+              micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+              window.localStream = micStream;
+              console.log('[Engine] Live mic stream ready with basic audio, tracks: ' + micStream.getAudioTracks().length);
+            } catch(basicErr) {
+              console.error('[Engine] getUserMedia basic audio failed:', basicErr);
+            }
+          }
+        }
+        var micTrack = (micStream && micStream.getAudioTracks()[0]) ? micStream.getAudioTracks()[0] : null;
+        if (micTrack) {
+          micTrack.enabled = true;
+          console.log('[Engine] Local mic track ready: id=' + micTrack.id + ', readyState=' + micTrack.readyState + ', enabled=' + micTrack.enabled);
+        }
+
+        // 2. Instantly create RTCPeerConnection
         var pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
         window.pc = pc;
 
-        // 2. Setup remote audio listener immediately
+        // 3. Setup remote audio listener with both <audio> element and Web Audio API destination
         pc.ontrack = function(event) {
           console.log('[Engine] Remote audio track received! ID:', event.track.id, 'Kind:', event.track.kind);
           var track = event.track;
@@ -190,29 +222,37 @@ const WEBRTC_HTML = `<!DOCTYPE html>
             track.enabled = true;
             track.onunmute = function() { console.log('[Engine] Remote track unmuted'); };
           }
+          var mediaStream = (event.streams && event.streams[0]) ? event.streams[0] : new MediaStream([event.track]);
           var remoteAudio = document.getElementById('remoteAudio');
           if (remoteAudio) {
-            var mediaStream = event.streams && event.streams[0] ? event.streams[0] : new MediaStream([event.track]);
             remoteAudio.srcObject = mediaStream;
             remoteAudio.muted = false;
             remoteAudio.volume = 1.0;
             remoteAudio.play().then(function() {
               console.log('[Engine] Remote audio <audio> element playing successfully');
             }).catch(function(e) {
-              console.warn('[Engine] remoteAudio.play() error, attempting AudioContext fallback:', e);
-              try {
-                var AudioCtx = window.AudioContext || window.webkitAudioContext;
-                if (AudioCtx) {
-                  if (!window.audioCtx) window.audioCtx = new AudioCtx();
-                  if (window.audioCtx.state === 'suspended') window.audioCtx.resume();
-                  var source = window.audioCtx.createMediaStreamSource(mediaStream);
-                  source.connect(window.audioCtx.destination);
-                  console.log('[Engine] Fallback AudioContext destination connected for remote audio');
-                }
-              } catch(err) {
-                console.warn('[Engine] AudioContext fallback routing error:', err);
-              }
+              console.warn('[Engine] remoteAudio.play() error:', e);
             });
+          }
+
+          // Unconditionally connect to Web Audio API destination for hardware loudspeaker output
+          try {
+            var AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) {
+              if (!window.audioCtx || window.audioCtx.state === 'closed') {
+                window.audioCtx = new AudioCtx();
+              }
+              if (window.audioCtx.state === 'suspended') {
+                window.audioCtx.resume();
+              }
+              if (!window.remoteAudioSource) {
+                window.remoteAudioSource = window.audioCtx.createMediaStreamSource(mediaStream);
+                window.remoteAudioSource.connect(window.audioCtx.destination);
+                console.log('[Engine] Web Audio direct routing connected to destination');
+              }
+            }
+          } catch(err) {
+            console.warn('[Engine] AudioContext routing error:', err);
           }
 
           sendMessage('CONNECTED', {});
@@ -254,9 +294,9 @@ const WEBRTC_HTML = `<!DOCTYPE html>
             console.log('[Engine] Local ICE candidate gathered:', event.candidate.candidate);
             sendMessage('ICE_CANDIDATE', { candidate: event.candidate });
             var candStr = event.candidate.candidate || '';
-            // When public/relay candidate is discovered, wait briefly and deliver answer
+            // When candidate is discovered, deliver answer quickly
             if (candStr.indexOf('typ srflx') !== -1 || candStr.indexOf('typ relay') !== -1) {
-              setTimeout(deliverAnswer, 120);
+              setTimeout(deliverAnswer, 100);
             }
           } else {
             console.log('[Engine] Local ICE candidate gathering completed');
@@ -264,67 +304,35 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           }
         };
 
-        // 3. Acquire live microphone stream BEFORE creating the answer SDP
-        var micStream = window.localStream;
-        if (!micStream || !micStream.getAudioTracks()[0] || micStream.getAudioTracks()[0].readyState !== 'live') {
-          console.log('[Engine] Acquiring live microphone stream...');
+        // 4. Add local audio tracks to peer connection BEFORE applying remote description
+        // This ensures the transceiver is created in sendrecv mode with stream association!
+        if (micStream && micTrack) {
           try {
-            micStream = await navigator.mediaDevices.getUserMedia({
-              audio: {
-                echoCancellation: true,
-                noiseSuppression: true,
-                autoGainControl: true
-              },
-              video: false
-            });
-            window.localStream = micStream;
-            console.log('[Engine] Live mic stream ready, tracks: ' + micStream.getAudioTracks().length);
-          } catch(micErr) {
-            console.warn('[Engine] getUserMedia error:', micErr);
+            pc.addTrack(micTrack, micStream);
+            console.log('[Engine] Local micTrack added to pc before setRemoteDescription');
+          } catch(e) {
+            console.warn('[Engine] Error in pc.addTrack:', e);
           }
         }
-        var micTrack = (micStream && micStream.getAudioTracks()[0]) ? micStream.getAudioTracks()[0] : null;
-        if (micTrack) {
-          micTrack.enabled = true;
-          console.log('[Engine] Local mic track ready: id=' + micTrack.id + ', readyState=' + micTrack.readyState + ', enabled=' + micTrack.enabled);
-        }
 
-        // 4. Apply caller offer SDP immediately (associates the media line)
+        // 5. Apply caller offer SDP
         console.log('[Engine] Setting remote description (offer)...');
         await pc.setRemoteDescription(new RTCSessionDescription(signal));
         console.log('[Engine] Remote description applied successfully');
 
-        // 5. Match audio transceiver and attach local mic track with stream association
-        var transceivers = pc.getTransceivers ? pc.getTransceivers() : [];
-        var audioTransceiver = transceivers.find(function(t) {
-          return t.receiver && t.receiver.track && t.receiver.track.kind === 'audio';
-        }) || transceivers[0];
-
-        if (audioTransceiver) {
-          audioTransceiver.direction = 'sendrecv';
-          window.audioTransceiver = audioTransceiver;
-          console.log('[Engine] Paired audio transceiver set to sendrecv');
-          if (audioTransceiver.sender && micTrack) {
-            try {
-              await audioTransceiver.sender.replaceTrack(micTrack);
-              console.log('[Engine] audioTransceiver.sender.replaceTrack completed');
-            } catch(e) {
-              console.warn('[Engine] replaceTrack error:', e);
+        // Ensure all audio transceivers have sendrecv direction
+        if (pc.getTransceivers) {
+          pc.getTransceivers().forEach(function(t) {
+            if (t.receiver && t.receiver.track && t.receiver.track.kind === 'audio') {
+              t.direction = 'sendrecv';
+              window.audioTransceiver = t;
+              if (t.sender && micTrack && (!t.sender.track || t.sender.track.id !== micTrack.id)) {
+                try {
+                  t.sender.replaceTrack(micTrack);
+                } catch(e) {}
+              }
             }
-          }
-        }
-
-        // Add track to peer connection with stream association (ensures a=msid & SSRC in SDP answer)
-        if (micTrack && micStream) {
-          var senderTracks = pc.getSenders ? pc.getSenders().map(function(s) { return s.track; }) : [];
-          if (senderTracks.indexOf(micTrack) === -1) {
-            try {
-              pc.addTrack(micTrack, micStream);
-              console.log('[Engine] pc.addTrack associated with micStream');
-            } catch(e) {
-              console.log('[Engine] pc.addTrack info:', e.message || e);
-            }
-          }
+          });
         }
 
         // 6. Apply any queued ICE candidates that arrived before setRemoteDescription
@@ -341,20 +349,14 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           }
         }
 
-        // 7. Create local Answer SDP with guaranteed sendrecv direction
+        // 7. Create local Answer SDP - naturally sendrecv
         console.log('[Engine] Generating answer SDP...');
         var answer = await pc.createAnswer();
-        var sdpStr = answer.sdp || '';
-        if (sdpStr.indexOf('a=recvonly') !== -1) {
-          console.log('[Engine] Correcting a=recvonly to a=sendrecv in answer SDP');
-          sdpStr = sdpStr.replace(/a=recvonly/g, 'a=sendrecv');
-          answer = new RTCSessionDescription({ type: answer.type, sdp: sdpStr });
-        }
         await pc.setLocalDescription(answer);
         console.log('[Engine] Local answer SDP set successfully');
 
-        // Deliver answer after gathering starts or maximum 1000ms
-        setTimeout(deliverAnswer, 1000);
+        // Deliver answer after gathering starts or maximum 200ms
+        setTimeout(deliverAnswer, 200);
 
       } catch(err) {
         console.error('[Engine] Error in handleStartCall:', err);
@@ -426,6 +428,14 @@ const WEBRTC_HTML = `<!DOCTYPE html>
       console.log('[Engine] handleEndCall terminating resources');
       window.isConnecting = false;
       pendingCandidates = [];
+      if (window.remoteAudioSource) {
+        try { window.remoteAudioSource.disconnect(); } catch(e) {}
+        window.remoteAudioSource = null;
+      }
+      if (window.audioCtx && window.audioCtx.state !== 'closed') {
+        try { window.audioCtx.close(); } catch(e) {}
+        window.audioCtx = null;
+      }
       if (window.localStream) {
         try {
           window.localStream.getTracks().forEach(function(t) { t.stop(); });
@@ -552,7 +562,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
           await AudioModule.setAudioModeAsync({
             playsInSilentMode: true,
             interruptionMode: 'doNotMix',
-            allowsRecording: true,
+            allowsRecording: false,
             shouldRouteThroughEarpiece: false,
           });
         }
@@ -608,7 +618,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
           await AudioModule.setAudioModeAsync({
             playsInSilentMode: true,
             interruptionMode: 'doNotMix',
-            allowsRecording: true,
+            allowsRecording: false,
             shouldRouteThroughEarpiece: !speakerOn,
           });
         }
@@ -709,15 +719,16 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
 const styles = StyleSheet.create({
   hiddenContainer: {
     position: 'absolute',
-    top: -1000,
-    left: -1000,
-    width: 64,
-    height: 64,
-    opacity: 1,
+    bottom: 0,
+    right: 0,
+    width: 2,
+    height: 2,
+    opacity: 0.01,
     zIndex: -1,
+    overflow: 'hidden',
   },
   hiddenWebView: {
-    width: 64,
-    height: 64,
+    width: 2,
+    height: 2,
   }
 });

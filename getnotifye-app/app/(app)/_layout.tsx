@@ -107,7 +107,7 @@ export default function AppLayout() {
         await AudioModule.setAudioModeAsync({
           playsInSilentMode: true,
           interruptionMode: 'doNotMix',
-          allowsRecording: true,
+          allowsRecording: false,
           shouldRouteThroughEarpiece: false,
         });
       }
@@ -221,7 +221,7 @@ export default function AppLayout() {
             await AudioModule.setAudioModeAsync({
               playsInSilentMode: true,
               interruptionMode: 'duckOthers',
-              allowsRecording: true,
+              allowsRecording: false,
             }).catch(() => {});
           }
           const player = createAudioPlayer('https://www.soundjay.com/phone/sounds/phone-calling-1.mp3');
