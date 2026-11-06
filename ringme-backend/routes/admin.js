@@ -80,10 +80,36 @@ router.get('/revenue', verifyMasterAdmin, async (req, res) => {
 // PHYSICAL QR STICKER ORDERS (MASTER ADMIN)
 // ========================================================
 
+// Helper to auto-resolve official tracking URLs for standard Indian couriers
+function resolveTrackingUrl(courier, trackingNum, customUrl) {
+    if (customUrl && typeof customUrl === 'string' && customUrl.trim()) {
+        return customUrl.trim();
+    }
+    if (!trackingNum) return '';
+    const num = String(trackingNum).trim();
+    const c = (courier || '').toLowerCase();
+    if (c.includes('india post') || c.includes('speed post')) {
+        return `https://www.indiapost.gov.in/_layouts/15/dptcpc.sharepoint/dynamictracking.aspx`;
+    }
+    if (c.includes('dtdc')) {
+        return `https://www.dtdc.in/tracking/shipment-tracking.asp?trackingNo=${encodeURIComponent(num)}`;
+    }
+    if (c.includes('blue dart')) {
+        return `https://www.bluedart.com/tracking?trackNumber=${encodeURIComponent(num)}`;
+    }
+    if (c.includes('delhivery')) {
+        return `https://www.delhivery.com/track/package/${encodeURIComponent(num)}`;
+    }
+    if (c.includes('shadowfax')) {
+        return `https://tracker.shadowfax.in/#/track?awb=${encodeURIComponent(num)}`;
+    }
+    return '';
+}
+
 // GET /api/admin/physical-sticker-orders
 router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
     try {
-        const { status, search } = req.query;
+        const { status, search, deliveryStatus } = req.query;
 
         // 1. Fetch all existing physical sticker orders with relations
         let orders = await prisma.physicalStickerOrder.findMany({
@@ -195,6 +221,14 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
             orders = orders.filter(o => o.isSent === false && o.status !== 'dispatched');
         }
 
+        // Apply specific delivery status filter (Address Pending, Order Processing, Ready for Dispatch, Dispatched, In Transit, Out for Delivery, Delivered)
+        if (deliveryStatus && deliveryStatus !== 'all') {
+            orders = orders.filter(o => {
+                const currentDelivStatus = o.deliveryStatus || (o.isSent || o.status === 'dispatched' ? 'Dispatched' : 'Order Processing');
+                return currentDelivStatus.toLowerCase() === deliveryStatus.toLowerCase();
+            });
+        }
+
         // 5. Apply search query if provided
         if (search && search.trim()) {
             const q = search.trim().toLowerCase();
@@ -205,13 +239,19 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
                 const city = (o.city || '').toLowerCase();
                 const pincode = (o.pincode || '').toLowerCase();
                 const orderNum = (o.orderNumber || '').toLowerCase();
+                const courier = (o.courierCompany || o.courierPartner || '').toLowerCase();
+                const tracking = (o.trackingNumber || '').toLowerCase();
+                const delivStatus = (o.deliveryStatus || (o.isSent ? 'Dispatched' : 'Order Processing')).toLowerCase();
                 return (
                     userName.includes(q) ||
                     userEmail.includes(q) ||
                     userPhone.includes(q) ||
                     city.includes(q) ||
                     pincode.includes(q) ||
-                    orderNum.includes(q)
+                    orderNum.includes(q) ||
+                    courier.includes(q) ||
+                    tracking.includes(q) ||
+                    delivStatus.includes(q)
                 );
             });
         }
@@ -227,6 +267,12 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
                 o.state,
                 o.country || 'India'
             ].filter(Boolean).join(', ');
+
+            const courierName = o.courierCompany || o.courierPartner || '';
+            const trackingNum = o.trackingNumber || '';
+            const trackingUrl = o.trackingUrl || resolveTrackingUrl(courierName, trackingNum);
+            const actualDeliveryStatus = o.deliveryStatus || (o.isSent || o.status === 'dispatched' ? 'Dispatched' : 'Order Processing');
+            const dispDate = o.dispatchDate || o.dispatchedAt || null;
 
             return {
                 id: o.id,
@@ -265,14 +311,19 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
                     tagId: o.tagId || o.user?.tags?.[0]?.tagId || 'N/A',
                     tagName: o.tagName || o.user?.tags?.[0]?.name || 'Primary Vehicle Tag'
                 },
-                deliveryStatus: (o.isSent || o.status === 'dispatched') ? 'Sent' : 'Not Sent',
+                courierCompany: courierName || 'N/A',
+                courierPartner: courierName || 'N/A',
+                trackingNumber: trackingNum || 'N/A',
+                trackingUrl: trackingUrl || '',
+                dispatchDate: dispDate,
+                dispatchedAt: o.dispatchedAt || dispDate,
+                deliveredAt: o.deliveredAt || null,
+                deliveryStatus: actualDeliveryStatus,
                 isSent: Boolean(o.isSent || o.status === 'dispatched'),
-                dispatchedAt: o.dispatchedAt,
+                isUntracked: Boolean(o.isUntracked),
                 dispatchedBy: o.dispatchedBy,
                 dispatchedByAdminId: o.dispatchedByAdminId,
-                trackingNumber: o.trackingNumber,
-                courierPartner: o.courierPartner,
-                notes: o.notes,
+                notes: o.notes || '',
                 createdAt: o.createdAt,
                 updatedAt: o.updatedAt
             };
@@ -291,11 +342,33 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
 });
 
 // POST /api/admin/physical-sticker-orders/:id/dispatch
-// Action to mark physical QR sticker as dispatched
+// Action to mark physical QR sticker as dispatched with courier details
 router.post('/physical-sticker-orders/:id/dispatch', verifyMasterAdmin, async (req, res) => {
     try {
         const { id } = req.params;
-        const { courierPartner, trackingNumber, notes } = req.body;
+        const {
+            courierCompany,
+            courierPartner,
+            trackingNumber,
+            trackingUrl,
+            dispatchDate,
+            isUntracked = false,
+            deliveryStatus = 'Dispatched',
+            notes
+        } = req.body;
+
+        const effectiveCourier = (courierCompany || courierPartner || '').trim();
+        const effectiveTracking = (trackingNumber || '').trim();
+
+        // Validate courier info unless manual/untracked delivery was explicitly chosen
+        if (!isUntracked) {
+            if (!effectiveCourier) {
+                return res.status(400).json({ error: 'Courier Company Name is required (or select Manual / Untracked Delivery).' });
+            }
+            if (!effectiveTracking) {
+                return res.status(400).json({ error: 'Courier Tracking / AWB Number is required (or select Manual / Untracked Delivery).' });
+            }
+        }
 
         const order = await prisma.physicalStickerOrder.findUnique({
             where: { id },
@@ -308,17 +381,24 @@ router.post('/physical-sticker-orders/:id/dispatch', verifyMasterAdmin, async (r
 
         const adminName = req.user.name || req.user.email || 'Master Admin';
         const dispatchedAt = new Date();
+        const parsedDispatchDate = dispatchDate ? new Date(dispatchDate) : dispatchedAt;
+        const resolvedTrackUrl = resolveTrackingUrl(effectiveCourier, effectiveTracking, trackingUrl);
 
         const updated = await prisma.physicalStickerOrder.update({
             where: { id },
             data: {
                 status: 'dispatched',
+                deliveryStatus: deliveryStatus || 'Dispatched',
                 isSent: true,
                 dispatchedAt,
+                dispatchDate: parsedDispatchDate,
                 dispatchedBy: adminName,
                 dispatchedByAdminId: req.user.id,
-                courierPartner: courierPartner || order.courierPartner,
-                trackingNumber: trackingNumber || order.trackingNumber,
+                courierCompany: effectiveCourier || (isUntracked ? 'Direct / Manual Delivery' : 'Courier'),
+                courierPartner: effectiveCourier || (isUntracked ? 'Direct / Manual Delivery' : 'Courier'),
+                trackingNumber: effectiveTracking || (isUntracked ? 'MANUAL-DELIVERY' : null),
+                trackingUrl: resolvedTrackUrl || null,
+                isUntracked: Boolean(isUntracked),
                 notes: notes !== undefined ? notes : order.notes
             }
         });
@@ -334,8 +414,10 @@ router.post('/physical-sticker-orders/:id/dispatch', verifyMasterAdmin, async (r
                     userId: order.userId,
                     adminName,
                     dispatchedAt,
-                    courierPartner,
-                    trackingNumber
+                    courierCompany: effectiveCourier,
+                    trackingNumber: effectiveTracking,
+                    trackingUrl: resolvedTrackUrl,
+                    deliveryStatus: updated.deliveryStatus
                 }),
                 ipAddress: req.ip || req.socket?.remoteAddress
             }
@@ -343,12 +425,14 @@ router.post('/physical-sticker-orders/:id/dispatch', verifyMasterAdmin, async (r
 
         // 2. In-app System Notification for Customer
         if (order.userId) {
-            const trackInfo = trackingNumber ? ` Tracking #${trackingNumber} via ${courierPartner || 'Courier'}.` : '';
+            const trackInfo = effectiveTracking && !isUntracked
+                ? ` via ${effectiveCourier} (Tracking #${effectiveTracking}).`
+                : '.';
             await prisma.notification.create({
                 data: {
                     userId: order.userId,
                     title: '📦 Physical QR Sticker Dispatched!',
-                    message: `Great news! Your physical GetNotifye vehicle sticker (Order #${order.orderNumber}) has been dispatched to your delivery address.${trackInfo}`,
+                    message: `Great news! Your physical GetNotifye vehicle sticker (Order #${order.orderNumber}) has been dispatched${trackInfo} You can track the shipment in your account.`,
                     type: 'subscription'
                 }
             }).catch(() => {});
@@ -362,6 +446,124 @@ router.post('/physical-sticker-orders/:id/dispatch', verifyMasterAdmin, async (r
     } catch (error) {
         console.error('Error dispatching physical sticker order:', error);
         res.status(500).json({ error: error.message || 'Failed to update dispatch status' });
+    }
+});
+
+// PUT /api/admin/physical-sticker-orders/:id/status
+// Manually update delivery status across the 7 lifecycle states
+router.put('/physical-sticker-orders/:id/status', verifyMasterAdmin, async (req, res) => {
+    try {
+        const { id } = req.params;
+        const {
+            deliveryStatus,
+            courierCompany,
+            courierPartner,
+            trackingNumber,
+            trackingUrl,
+            dispatchDate,
+            notes
+        } = req.body;
+
+        const ALLOWED_STATUSES = [
+            'Address Pending',
+            'Order Processing',
+            'Ready for Dispatch',
+            'Dispatched',
+            'In Transit',
+            'Out for Delivery',
+            'Delivered'
+        ];
+
+        if (deliveryStatus && !ALLOWED_STATUSES.includes(deliveryStatus)) {
+            return res.status(400).json({
+                error: `Invalid delivery status. Must be one of: ${ALLOWED_STATUSES.join(', ')}`
+            });
+        }
+
+        const order = await prisma.physicalStickerOrder.findUnique({
+            where: { id },
+            include: { user: true }
+        });
+
+        if (!order) {
+            return res.status(404).json({ error: 'Physical sticker order not found.' });
+        }
+
+        const isNowSent = ['Dispatched', 'In Transit', 'Out for Delivery', 'Delivered'].includes(deliveryStatus);
+        const resolvedCourier = (courierCompany || courierPartner || order.courierCompany || order.courierPartner || '').trim();
+        const resolvedTracking = trackingNumber !== undefined ? (trackingNumber || '').trim() : (order.trackingNumber || '');
+        const resolvedTrackUrl = resolveTrackingUrl(resolvedCourier, resolvedTracking, trackingUrl || order.trackingUrl);
+
+        const dataToUpdate = {
+            deliveryStatus: deliveryStatus || order.deliveryStatus,
+            isSent: isNowSent ? true : order.isSent,
+            status: isNowSent ? 'dispatched' : order.status,
+            courierCompany: resolvedCourier || order.courierCompany,
+            courierPartner: resolvedCourier || order.courierPartner,
+            trackingNumber: resolvedTracking || order.trackingNumber,
+            trackingUrl: resolvedTrackUrl || order.trackingUrl,
+            notes: notes !== undefined ? notes : order.notes
+        };
+
+        if (deliveryStatus === 'Delivered') {
+            dataToUpdate.deliveredAt = new Date();
+        }
+
+        if (dispatchDate) {
+            dataToUpdate.dispatchDate = new Date(dispatchDate);
+            if (!order.dispatchedAt) dataToUpdate.dispatchedAt = new Date(dispatchDate);
+        }
+
+        const updated = await prisma.physicalStickerOrder.update({
+            where: { id },
+            data: dataToUpdate
+        });
+
+        // Audit Log
+        await prisma.auditLog.create({
+            data: {
+                adminId: req.user.id,
+                action: 'PHYSICAL_QR_STICKER_STATUS_UPDATED',
+                entityId: id,
+                details: JSON.stringify({
+                    orderNumber: order.orderNumber,
+                    previousStatus: order.deliveryStatus,
+                    newStatus: updated.deliveryStatus,
+                    adminName: req.user.name || req.user.email
+                }),
+                ipAddress: req.ip || req.socket?.remoteAddress
+            }
+        });
+
+        // In-app Notification for Customer
+        if (order.userId && deliveryStatus && deliveryStatus !== order.deliveryStatus) {
+            const statusEmoji = {
+                'Order Processing': '⚙️',
+                'Ready for Dispatch': '📦',
+                'Dispatched': '🚚',
+                'In Transit': '🛣️',
+                'Out for Delivery': '🛵',
+                'Delivered': '🎉'
+            }[deliveryStatus] || '🚚';
+
+            await prisma.notification.create({
+                data: {
+                    userId: order.userId,
+                    title: `${statusEmoji} QR Sticker Order Update: ${deliveryStatus}`,
+                    message: `Your physical GetNotifye vehicle sticker (Order #${order.orderNumber}) is now: ${deliveryStatus}.`,
+                    type: 'subscription'
+                }
+            }).catch(() => {});
+        }
+
+        res.json({
+            success: true,
+            message: `Order #${order.orderNumber} status updated to "${updated.deliveryStatus}" successfully!`,
+            order: updated
+        });
+    } catch (error) {
+        console.error('Error updating order status:', error);
+        res.status(500).json({ error: error.message || 'Failed to update delivery status' });
     }
 });
 
@@ -379,8 +581,11 @@ router.post('/physical-sticker-orders/:id/revert', verifyMasterAdmin, async (req
             where: { id },
             data: {
                 status: 'pending',
+                deliveryStatus: 'Order Processing',
                 isSent: false,
                 dispatchedAt: null,
+                dispatchDate: null,
+                deliveredAt: null,
                 dispatchedBy: null,
                 dispatchedByAdminId: null
             }
@@ -398,7 +603,7 @@ router.post('/physical-sticker-orders/:id/revert', verifyMasterAdmin, async (req
 
         res.json({
             success: true,
-            message: `Order #${order.orderNumber} reverted to Not Sent / Pending.`,
+            message: `Order #${order.orderNumber} reverted to Not Sent / Order Processing.`,
             order: updated
         });
     } catch (error) {

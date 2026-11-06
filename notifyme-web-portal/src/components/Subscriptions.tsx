@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { CreditCard, CheckCircle, ShieldCheck, Check, Smartphone, Package, Truck, Sparkles } from 'lucide-react';
 import DeliveryAddressModal from './DeliveryAddressModal';
+import MyStickerOrderCard from './MyStickerOrderCard';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
@@ -371,6 +372,9 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
             )}
         </div>
       )}
+
+      {/* Customer QR Sticker Order Tracking Card */}
+      <MyStickerOrderCard onEditAddress={() => setShowAddressModal(true)} />
 
       <div className="subscriptions-grid">
           

@@ -379,14 +379,20 @@ model PhysicalStickerOrder {
   tagName             String?
   
   // Dispatch / Fulfillment details
-  status              String            @default("pending") // "pending" (Not Sent) or "dispatched" (Sent)
+  status              String            @default("pending") // legacy status: "pending" or "dispatched"
+  deliveryStatus      String            @default("Order Processing") // "Address Pending", "Order Processing", "Ready for Dispatch", "Dispatched", "In Transit", "Out for Delivery", "Delivered"
   isSent              Boolean           @default(false)
   dispatchedAt        DateTime?
+  dispatchDate        DateTime?
+  deliveredAt         DateTime?
   dispatchedBy        String?           // Admin name or email
   dispatchedByAdminId String?
   
   trackingNumber      String?
-  courierPartner      String?
+  courierPartner      String?           // e.g. "India Post", "DTDC", "Blue Dart"
+  courierCompany      String?           // alias for courier company
+  trackingUrl         String?           // Courier tracking URL
+  isUntracked         Boolean           @default(false) // If manual/untracked delivery was explicitly chosen
   notes               String?
   
   createdAt           DateTime          @default(now())
@@ -394,4 +400,5 @@ model PhysicalStickerOrder {
 
   @@index([userId])
   @@index([status])
+  @@index([deliveryStatus])
 }

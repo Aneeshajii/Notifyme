@@ -536,6 +536,127 @@ router.get('/delivery-address', verifyToken, async (req, res) => {
     }
 });
 
+// GET /api/subscriptions/my-sticker-order
+// Customer endpoint to track their physical QR sticker order
+router.get('/my-sticker-order', verifyToken, async (req, res) => {
+    try {
+        const user = await prisma.user.findUnique({
+            where: { id: req.user.id },
+            include: { subscription: true }
+        });
+
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+
+        const isPhysical = isPhysicalStickerPlan(user.subscription);
+
+        // Fetch latest PhysicalStickerOrder
+        let order = await prisma.physicalStickerOrder.findFirst({
+            where: { userId: user.id },
+            orderBy: { createdAt: 'desc' },
+            include: {
+                subscriptionPlan: true,
+                payment: true
+            }
+        });
+
+        // If user is physical subscriber and completed address but order record doesn't exist yet, auto-create it
+        if (!order && isPhysical && user.address && user.pincode && user.city) {
+            const orderNumber = `STK-${user.id.substring(0, 4).toUpperCase()}-${Date.now().toString().slice(-4)}`;
+            const primaryTag = await prisma.tag.findFirst({ where: { userId: user.id, status: { not: 'deleted' } } });
+            const payment = await prisma.payment.findFirst({ where: { userId: user.id, status: 'completed' }, orderBy: { createdAt: 'desc' } });
+            
+            try {
+                order = await prisma.physicalStickerOrder.create({
+                    data: {
+                        orderNumber,
+                        userId: user.id,
+                        subscriptionPlanId: user.subscriptionId,
+                        paymentId: payment?.id || null,
+                        fullName: `${user.name || ''} ${user.lastName || ''}`.trim() || 'Valued Customer',
+                        phone: user.phone || 'N/A',
+                        houseFlatBuilding: user.address.split(',')[0]?.trim() || user.address,
+                        streetLocality: user.address.split(',').slice(1).join(',').trim() || 'Main Locality',
+                        city: user.city || '',
+                        district: user.district || user.city || '',
+                        state: user.state || '',
+                        country: user.country || 'India',
+                        pincode: user.pincode || '',
+                        tagId: primaryTag?.tagId || null,
+                        tagName: primaryTag?.name || null,
+                        status: 'pending',
+                        deliveryStatus: 'Order Processing',
+                        isSent: false
+                    },
+                    include: { subscriptionPlan: true, payment: true }
+                });
+            } catch (createErr) {
+                console.warn('Auto-create physical sticker order notice:', createErr.message);
+            }
+        }
+
+        if (!order) {
+            return res.json({
+                hasOrder: false,
+                hasPhysicalSubscription: isPhysical,
+                order: null
+            });
+        }
+
+        const fullDeliveryAddress = [
+            order.houseFlatBuilding,
+            order.streetLocality,
+            order.city,
+            order.district,
+            order.state,
+            order.country || 'India'
+        ].filter(Boolean).join(', ');
+
+        const courierName = order.courierCompany || order.courierPartner || '';
+        const trackingNum = order.trackingNumber || '';
+        const dispDate = order.dispatchDate || order.dispatchedAt || null;
+        const currentDeliveryStatus = order.deliveryStatus || (order.isSent ? 'Dispatched' : 'Order Processing');
+
+        res.json({
+            hasOrder: true,
+            hasPhysicalSubscription: isPhysical,
+            order: {
+                id: order.id,
+                orderNumber: order.orderNumber,
+                subscriptionPlan: order.subscriptionPlan?.name || user.subscription?.name || 'GetNotifye - Premium Plan',
+                orderDate: order.createdAt,
+                deliveryAddress: fullDeliveryAddress,
+                addressDetails: {
+                    fullName: order.fullName,
+                    phone: order.phone,
+                    houseFlatBuilding: order.houseFlatBuilding,
+                    streetLocality: order.streetLocality,
+                    city: order.city,
+                    district: order.district,
+                    state: order.state,
+                    pincode: order.pincode,
+                    country: order.country || 'India'
+                },
+                deliveryStatus: currentDeliveryStatus,
+                isSent: Boolean(order.isSent || order.status === 'dispatched'),
+                courierCompany: courierName || (order.isSent ? 'Direct Courier Delivery' : 'To be assigned upon dispatch'),
+                trackingNumber: trackingNum || (order.isSent ? 'Tracking will update shortly' : 'Pending dispatch'),
+                trackingUrl: order.trackingUrl || '',
+                dispatchDate: dispDate,
+                deliveredAt: order.deliveredAt || null,
+                isUntracked: Boolean(order.isUntracked),
+                tagId: order.tagId,
+                tagName: order.tagName,
+                notes: order.notes || ''
+            }
+        });
+    } catch (error) {
+        console.error('Error fetching customer sticker order:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
 // POST /api/subscriptions/delivery-address
 router.post('/delivery-address', verifyToken, async (req, res) => {
     try {
@@ -644,7 +765,8 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
                     tagId: primaryTag ? primaryTag.tagId : order.tagId,
                     tagName: primaryTag ? primaryTag.name : order.tagName,
                     subscriptionPlanId: updatedUser.subscriptionId || order.subscriptionPlanId,
-                    paymentId: payment ? payment.id : order.paymentId
+                    paymentId: payment ? payment.id : order.paymentId,
+                    deliveryStatus: order.deliveryStatus === 'Address Pending' ? 'Order Processing' : (order.deliveryStatus || 'Order Processing')
                 }
             });
         } else {
@@ -668,6 +790,7 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
                     tagId: primaryTag ? primaryTag.tagId : null,
                     tagName: primaryTag ? primaryTag.name : null,
                     status: 'pending',
+                    deliveryStatus: 'Order Processing',
                     isSent: false
                 }
             });

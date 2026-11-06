@@ -8,6 +8,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { ApplePressable } from '../../components/AppleMotion';
 import { RazorpayModal, RazorpayOrderInfo } from '../../components/RazorpayModal';
+import { MyStickerOrderCard } from '../../components/MyStickerOrderCard';
 
 export default function SubscriptionsScreen() {
   const { user, refreshUserData } = useAuth();
@@ -192,6 +193,9 @@ export default function SubscriptionsScreen() {
             </View>
           </View>
         )}
+
+        {/* Customer Physical QR Sticker Order Tracking */}
+        <MyStickerOrderCard />
 
         <View style={styles.plansContainer}>
           {plans.map((plan) => {
