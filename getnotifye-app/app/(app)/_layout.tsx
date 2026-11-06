@@ -33,7 +33,7 @@ export default function AppLayout() {
   const [announcements, setAnnouncements] = useState<any[]>([]);
   const [callDuration, setCallDuration] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
-  const [isSpeakerOn, setIsSpeakerOn] = useState(true);
+  const [isSpeakerOn, setIsSpeakerOn] = useState(false);
   const audioEngineRef = useRef<WebRTCAudioEngineRef>(null);
   const incomingCallRef = useRef<any>(null);
   const socketRef = useRef<any>(null);
@@ -56,7 +56,7 @@ export default function AppLayout() {
     } else if (callState === 'idle' || callState === 'ended') {
       setCallDuration(0);
       setIsMuted(false);
-      setIsSpeakerOn(true);
+      setIsSpeakerOn(false);
     }
     return () => {
       if (timer) clearInterval(timer);
@@ -108,11 +108,11 @@ export default function AppLayout() {
           playsInSilentMode: true,
           interruptionMode: 'doNotMix',
           allowsRecording: false,
-          shouldRouteThroughEarpiece: false,
+          shouldRouteThroughEarpiece: true,
         });
       }
     } catch {}
-    setIsSpeakerOn(true);
+    setIsSpeakerOn(false);
     const activeCall = incomingCallRef.current;
     const activeSocket = socketRef.current;
     if (activeCall?.callerId && activeSocket) {

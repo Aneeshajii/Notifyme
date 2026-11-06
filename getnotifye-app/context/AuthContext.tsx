@@ -65,9 +65,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [callState, setCallState] = useState<CallVisualState>('idle');
   const socketRef = useRef<Socket | null>(null);
   const userRef = useRef<User | null>(null);
+  const incomingCallRef = useRef<any>(null);
   useEffect(() => {
     userRef.current = user;
   }, [user]);
+  useEffect(() => {
+    incomingCallRef.current = incomingCall;
+  }, [incomingCall]);
 
   // Connect socket when user logs in
   const connectSocket = (userId: string, token: string) => {
@@ -120,8 +124,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setCallState((prev) => (prev === 'connecting' || prev === 'connected' ? prev : 'ringing'));
     });
 
-    s.on('call-ended', () => {
-      console.log('Call ended by remote caller');
+    s.on('call-ended', (data?: any) => {
+      console.log('Call ended event received from server in mobile app:', data);
+      const activeCall = incomingCallRef.current;
+      if (data?.callId && activeCall?.callId && data.callId !== activeCall.callId) {
+        console.log('[VoIP RN] Ignoring stale call-ended event for callId:', data.callId, 'current:', activeCall.callId);
+        return;
+      }
       setCallState('ended');
       setTimeout(() => {
         setIncomingCall(null);
@@ -130,7 +139,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }, 1200);
     });
 
-    s.on('call-rejected', () => {
+    s.on('call-rejected', (data?: any) => {
+      console.log('Call rejected event received from server in mobile app:', data);
+      const activeCall = incomingCallRef.current;
+      if (data?.callId && activeCall?.callId && data.callId !== activeCall.callId) {
+        console.log('[VoIP RN] Ignoring stale call-rejected event for callId:', data.callId, 'current:', activeCall.callId);
+        return;
+      }
       setCallState('ended');
       setTimeout(() => {
         setIncomingCall(null);
@@ -149,9 +164,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const rejectCall = () => {
-    if (incomingCall && socketRef.current) {
+    const active = incomingCallRef.current || incomingCall;
+    if (active && socketRef.current) {
       socketRef.current.emit('reject-call', {
-        callerId: incomingCall.callerId
+        callerId: active.callerId,
+        callId: active.callId
       });
     }
     setCallState('ended');
@@ -163,10 +180,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const endCall = () => {
-    if (incomingCall && socketRef.current) {
+    const active = incomingCallRef.current || incomingCall;
+    if (active && socketRef.current) {
       socketRef.current.emit('end-call', {
-        to: incomingCall.callerId,
-        callerId: incomingCall.callerId
+        to: active.callerId,
+        callerId: active.callerId,
+        callId: active.callId
       });
     }
     setCallState('ended');

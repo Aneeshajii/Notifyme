@@ -178,6 +178,27 @@ io.on('connection', (socket) => {
 // Key: callerSocketId -> { callerSocketId, scannerId, tagId, ownerId, tagName, status, startedAt, ringingTimer, logged }
 const activeCalls = new Map();
 
+function findCallSession({ callId, socketId, userId } = {}) {
+  if (callId) {
+    for (const session of activeCalls.values()) {
+      if (session.callId === callId) return session;
+    }
+  }
+  if (socketId && activeCalls.has(socketId)) {
+    return activeCalls.get(socketId);
+  }
+  for (const session of activeCalls.values()) {
+    if (socketId && (session.callerSocketId === socketId || session.recipientSocketId === socketId)) {
+      return session;
+    }
+    if (userId && session.ownerId && session.ownerId.toString() === userId.toString()) {
+      return session;
+    }
+  }
+  return null;
+}
+
+
 async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0 }) {
   try {
     let tag = null;
@@ -412,7 +433,8 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
             duration: 0
           });
           io.to(cur.callerSocketId).emit('owner-offline');
-          io.to(cur.ownerId.toString()).emit('call-ended');
+          const oStr = cur.ownerId.toString();
+          io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', { callId: cur.callId });
           activeCalls.delete(cur.callerSocketId);
         }
       }, 45000);
@@ -424,14 +446,20 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
   // Owner answers the call (pre-signaling alert for caller)
   socket.on('call-answered', (data) => {
     console.log(`[VoIP Server] Recipient answered call, notifying caller: ${data?.callerId}`);
-    if (data?.callerId) {
-      const session = activeCalls.get(data.callerId);
-      if (session) {
-        session.recipientSocketId = socket.id;
+    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId });
+    if (session) {
+      if (session.ringingTimer) {
+        clearTimeout(session.ringingTimer);
+        session.ringingTimer = null;
       }
-      io.to(data.callerId).emit('recipient-answered', {
-        callerId: data.callerId,
-        callId: session?.callId || data.callId,
+      session.status = 'answered';
+      session.recipientSocketId = socket.id;
+    }
+    const targetCaller = session?.callerSocketId || data?.callerId;
+    if (targetCaller) {
+      io.to(targetCaller).emit('recipient-answered', {
+        callerId: targetCaller,
+        callId: session?.callId || data?.callId,
         recipientSocketId: socket.id
       });
     }
@@ -440,28 +468,37 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
   // Owner answers the call with WebRTC answer signal
   socket.on('answer-call', (data) => {
     console.log(`[VoIP Server] Answer SDP received, bridging to caller: ${data?.callerId}`);
-    const session = activeCalls.get(data?.callerId);
+    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId });
     if (session) {
-      if (session.ringingTimer) clearTimeout(session.ringingTimer);
+      if (session.ringingTimer) {
+        clearTimeout(session.ringingTimer);
+        session.ringingTimer = null;
+      }
       session.status = 'connected';
-      session.startedAt = Date.now();
+      if (!session.startedAt) session.startedAt = Date.now();
       session.recipientSocketId = socket.id;
     }
     const signalData = data?.signalData || data;
-    io.to(data?.callerId).emit('call-accepted', {
-      callId: session?.callId || data?.callId,
-      signalData: signalData,
-      recipientSocketId: socket.id,
-      ownerId: session?.ownerId
-    });
+    const targetCaller = session?.callerSocketId || data?.callerId;
+    if (targetCaller) {
+      io.to(targetCaller).emit('call-accepted', {
+        callId: session?.callId || data?.callId,
+        signalData: signalData,
+        recipientSocketId: socket.id,
+        ownerId: session?.ownerId
+      });
+    }
   });
 
   // Owner rejects the call
   socket.on('reject-call', async (data) => {
-    console.log(`Call rejected for caller: ${data.callerId}`);
-    const session = activeCalls.get(data.callerId);
+    console.log(`Call rejected for caller: ${data?.callerId}`);
+    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId });
     if (session && !session.logged) {
-      if (session.ringingTimer) clearTimeout(session.ringingTimer);
+      if (session.ringingTimer) {
+        clearTimeout(session.ringingTimer);
+        session.ringingTimer = null;
+      }
       session.logged = true;
       await recordCallEvent({
         tagId: session.tagId,
@@ -470,20 +507,30 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
         status: 'rejected',
         duration: 0
       });
-      activeCalls.delete(data.callerId);
+      activeCalls.delete(session.callerSocketId);
     }
-    io.to(data.callerId).emit('call-rejected');
+    const target = session?.callerSocketId || data?.callerId;
+    if (target) {
+      io.to(target).emit('call-rejected', { callId: session?.callId || data?.callId });
+    }
   });
 
   // End call
   socket.on('end-call', async (data) => {
-    let session = activeCalls.get(socket.id) || activeCalls.get(data?.to) || activeCalls.get(data?.callerId);
-    if (!session && socket.userId) {
-      session = [...activeCalls.values()].find(c => c.ownerId.toString() === socket.userId.toString());
-    }
+    console.log(`[VoIP Server] end-call received from socket ${socket.id}:`, data);
+    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId || data?.to, userId: socket.userId });
+    const callId = session?.callId || data?.callId;
+    const endedPayload = { callId };
 
     if (session && !session.logged) {
-      if (session.ringingTimer) clearTimeout(session.ringingTimer);
+      if (session.ringingTimer) {
+        clearTimeout(session.ringingTimer);
+        session.ringingTimer = null;
+      }
+      if (session.disconnectTimer) {
+        clearTimeout(session.disconnectTimer);
+        session.disconnectTimer = null;
+      }
       session.logged = true;
       let status = 'missed';
       let duration = 0;
@@ -501,16 +548,20 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
       activeCalls.delete(session.callerSocketId);
     }
 
-    if (data?.to) {
-        const toStr = data.to.toString();
-        io.to(toStr).to(`user-room-${toStr}`).emit('call-ended');
-    }
     if (session) {
-      if (session.callerSocketId !== socket.id) io.to(session.callerSocketId).emit('call-ended');
+      if (session.callerSocketId && session.callerSocketId !== socket.id) {
+        io.to(session.callerSocketId).emit('call-ended', endedPayload);
+      }
+      if (session.recipientSocketId && session.recipientSocketId !== socket.id) {
+        io.to(session.recipientSocketId).emit('call-ended', endedPayload);
+      }
       if (session.ownerId) {
         const oStr = session.ownerId.toString();
-        io.to(oStr).to(`user-room-${oStr}`).emit('call-ended');
+        io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', endedPayload);
       }
+    } else if (data?.to) {
+      const toStr = data.to.toString();
+      io.to(toStr).to(`user-room-${toStr}`).emit('call-ended', endedPayload);
     }
   });
 
@@ -572,75 +623,61 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
     // If disconnected socket was a caller in an active call
     const callerSession = activeCalls.get(socket.id);
     if (callerSession && !callerSession.logged) {
-      if (callerSession.status === 'connected') {
-        // 25-second grace period for transient mobile network switches
-        callerSession.disconnectTimer = setTimeout(async () => {
-          const check = activeCalls.get(socket.id);
-          if (check && !check.logged) {
-            check.logged = true;
-            const duration = check.startedAt ? Math.max(1, Math.floor((Date.now() - check.startedAt) / 1000)) : 0;
-            await recordCallEvent({
-              tagId: check.tagId,
-              ownerId: check.ownerId,
-              scannerId: check.scannerId,
-              status: 'completed',
-              duration
-            });
-            const oStr = check.ownerId.toString();
-            io.to(oStr).to(`user-room-${oStr}`).emit('call-ended');
-            activeCalls.delete(socket.id);
-          }
-        }, 25000);
-      } else {
-        if (callerSession.ringingTimer) clearTimeout(callerSession.ringingTimer);
-        callerSession.logged = true;
-        await recordCallEvent({
-          tagId: callerSession.tagId,
-          ownerId: callerSession.ownerId,
-          scannerId: callerSession.scannerId,
-          status: 'missed',
-          duration: 0
-        });
-        const oStr = callerSession.ownerId.toString();
-        io.to(oStr).to(`user-room-${oStr}`).emit('call-ended');
-        activeCalls.delete(socket.id);
-      }
+      const graceMs = callerSession.status === 'connected' ? 25000 : 15000;
+      callerSession.disconnectTimer = setTimeout(async () => {
+        const check = activeCalls.get(socket.id);
+        if (check && !check.logged) {
+          check.logged = true;
+          const duration = check.startedAt ? Math.max(1, Math.floor((Date.now() - check.startedAt) / 1000)) : 0;
+          await recordCallEvent({
+            tagId: check.tagId,
+            ownerId: check.ownerId,
+            scannerId: check.scannerId,
+            status: check.status === 'connected' ? 'completed' : 'missed',
+            duration
+          });
+          const oStr = check.ownerId.toString();
+          io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', { callId: check.callId });
+          activeCalls.delete(socket.id);
+        }
+      }, graceMs);
     }
 
     // If disconnected socket was an owner
     if (socket.userId) {
-      const ownerSessions = [...activeCalls.values()].filter(c => c.ownerId.toString() === socket.userId.toString());
+      const uStr = socket.userId.toString();
+      const userRoom = io.sockets.adapter.rooms.get(`user-room-${uStr}`);
+      const directRoom = io.sockets.adapter.rooms.get(uStr);
+      const remainingSockets = (userRoom ? userRoom.size : 0) + (directRoom ? directRoom.size : 0);
+
+      if (remainingSockets > 0) {
+        console.log(`Owner socket ${socket.id} disconnected, but user ${uStr} still has ${remainingSockets} active sockets. Keeping call session alive.`);
+        return;
+      }
+
+      const ownerSessions = [...activeCalls.values()].filter(c => c.ownerId.toString() === uStr);
       for (const s of ownerSessions) {
-        if (!s.logged) {
-          if (s.status === 'connected') {
-            s.disconnectTimer = setTimeout(async () => {
-              if (!s.logged) {
-                s.logged = true;
-                const duration = s.startedAt ? Math.max(1, Math.floor((Date.now() - s.startedAt) / 1000)) : 0;
-                await recordCallEvent({
-                  tagId: s.tagId,
-                  ownerId: s.ownerId,
-                  scannerId: s.scannerId,
-                  status: 'completed',
-                  duration
-                });
-                io.to(s.callerSocketId).emit('call-ended');
-                activeCalls.delete(s.callerSocketId);
-              }
-            }, 25000);
-          } else {
-            if (s.ringingTimer) clearTimeout(s.ringingTimer);
-            s.logged = true;
-            await recordCallEvent({
-              tagId: s.tagId,
-              ownerId: s.ownerId,
-              scannerId: s.scannerId,
-              status: 'missed',
-              duration: 0
-            });
-            io.to(s.callerSocketId).emit('call-ended');
-            activeCalls.delete(s.callerSocketId);
-          }
+        if (!s.logged && !s.disconnectTimer) {
+          s.disconnectTimer = setTimeout(async () => {
+            const rRoom = io.sockets.adapter.rooms.get(`user-room-${uStr}`);
+            if (rRoom && rRoom.size > 0) {
+              console.log(`Owner ${uStr} reconnected during grace period, preserving call ${s.callId}`);
+              return;
+            }
+            if (!s.logged) {
+              s.logged = true;
+              const duration = s.startedAt ? Math.max(1, Math.floor((Date.now() - s.startedAt) / 1000)) : 0;
+              await recordCallEvent({
+                tagId: s.tagId,
+                ownerId: s.ownerId,
+                scannerId: s.scannerId,
+                status: s.status === 'connected' ? 'completed' : 'missed',
+                duration
+              });
+              io.to(s.callerSocketId).emit('call-ended', { callId: s.callId });
+              activeCalls.delete(s.callerSocketId);
+            }
+          }, 20000);
         }
       }
     }

@@ -93,7 +93,7 @@ function ScannerProfile() {
   const [isRingingConfirmed, setIsRingingConfirmed] = useState<boolean>(false);
   const [callDuration, setCallDuration] = useState<number>(0);
   const [isMuted, setIsMuted] = useState<boolean>(false);
-  const [isSpeakerOn, setIsSpeakerOn] = useState<boolean>(true);
+  const [isSpeakerOn, setIsSpeakerOn] = useState<boolean>(false);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const ownerAudio = useRef<HTMLAudioElement | null>(null);
@@ -104,6 +104,12 @@ function ScannerProfile() {
   const remoteAudioSourceRef = useRef<any>(null);
   const remoteStreamAttachedRef = useRef<boolean>(false);
   const gainNodeRef = useRef<GainNode | null>(null);
+  const currentCallIdRef = useRef<string | null>(null);
+  const callAcceptedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    callAcceptedRef.current = callAccepted;
+  }, [callAccepted]);
 
   useEffect(() => {
     let timer: any = null;
@@ -114,7 +120,7 @@ function ScannerProfile() {
     } else {
       setCallDuration(0);
       setIsMuted(false);
-      setIsSpeakerOn(true);
+      setIsSpeakerOn(false);
     }
     return () => {
       if (timer) clearInterval(timer);
@@ -140,10 +146,10 @@ function ScannerProfile() {
     setIsSpeakerOn(prev => {
       const next = !prev;
       if (gainNodeRef.current && window.audioCtx) {
-        gainNodeRef.current.gain.setValueAtTime(next ? 3.0 : 0.3, window.audioCtx.currentTime);
+        gainNodeRef.current.gain.setValueAtTime(next ? 3.0 : 1.0, window.audioCtx.currentTime);
       }
       if (ownerAudio.current) {
-        ownerAudio.current.volume = next ? 1.0 : 0.2;
+        ownerAudio.current.volume = next ? 1.0 : 0.8;
       }
       return next;
     });
@@ -180,6 +186,7 @@ function ScannerProfile() {
   useEffect(() => {
     const handleCallAccepted = (signal: any) => {
       console.log('[VoIP Scanner] Received call-accepted event from server:', signal);
+      if (signal?.callId) currentCallIdRef.current = signal.callId;
       setIsConnecting(true);
       setIsRingingConfirmed(true);
       if (signal?.recipientSocketId) {
@@ -209,6 +216,7 @@ function ScannerProfile() {
 
     const handleRecipientAnswered = (data?: any) => {
       console.log('[VoIP Scanner] Recipient answered call notification! Transitioning to connecting...', data);
+      if (data?.callId) currentCallIdRef.current = data.callId;
       if (data?.recipientSocketId) {
         recipientTargetRef.current = data.recipientSocketId;
       }
@@ -216,8 +224,9 @@ function ScannerProfile() {
       setIsRingingConfirmed(true);
     };
 
-    const handleRinging = () => {
-      console.log('[VoIP Scanner] Ringing confirmed by server');
+    const handleRinging = (data?: any) => {
+      console.log('[VoIP Scanner] Ringing confirmed by server:', data);
+      if (data?.callId) currentCallIdRef.current = data.callId;
       setIsRingingConfirmed(true);
     };
 
@@ -263,8 +272,13 @@ function ScannerProfile() {
       alert('The vehicle owner could not be reached right now. You can leave an urgent message in the chat below.');
     };
 
-    const handleCallRejected = () => {
-      console.log('[VoIP Scanner] Owner declined call');
+    const handleCallRejected = (data?: any) => {
+      console.log('[VoIP Scanner] Owner declined call:', data);
+      if (data?.callId && currentCallIdRef.current && data.callId !== currentCallIdRef.current) {
+        console.log('[VoIP Scanner] Ignoring stale call-rejected event');
+        return;
+      }
+      currentCallIdRef.current = null;
       setIsCalling(false);
       setIsConnecting(false);
       setCallAccepted(false);
@@ -290,8 +304,13 @@ function ScannerProfile() {
       alert('The owner declined the call.');
     };
 
-    const handleCallEnded = () => {
-      console.log('[VoIP Scanner] Remote ended the call');
+    const handleCallEnded = (data?: any) => {
+      console.log('[VoIP Scanner] Remote ended the call:', data);
+      if (data?.callId && currentCallIdRef.current && data.callId !== currentCallIdRef.current) {
+        console.log('[VoIP Scanner] Ignoring stale call-ended event');
+        return;
+      }
+      currentCallIdRef.current = null;
       setIsCalling(false);
       setIsConnecting(false);
       setCallAccepted(false);
@@ -605,7 +624,7 @@ function ScannerProfile() {
 
               // High-gain output boost (+9.5dB / 3.0x volume)
               const gain = window.audioCtx.createGain();
-              gain.gain.setValueAtTime(isSpeakerOn ? 3.0 : 0.3, window.audioCtx.currentTime);
+              gain.gain.setValueAtTime(isSpeakerOn ? 3.0 : 1.0, window.audioCtx.currentTime);
               gainNodeRef.current = gain;
 
               source.connect(highpass);
@@ -638,7 +657,7 @@ function ScannerProfile() {
 
       peer.on('close', () => {
         console.log('[VoIP Scanner] WebRTC peer connection closed');
-        if (callAccepted) {
+        if (callAcceptedRef.current) {
           endCall();
         }
       });
@@ -653,6 +672,8 @@ function ScannerProfile() {
 
   const endCall = () => {
     console.log('[VoIP Scanner] endCall releasing resources');
+    const cId = currentCallIdRef.current;
+    currentCallIdRef.current = null;
     setIsCalling(false);
     setIsConnecting(false);
     setCallAccepted(false);
@@ -685,7 +706,7 @@ function ScannerProfile() {
       streamRef.current = null;
     }
     if (tagData?.ownerId) {
-      socket.emit('end-call', { to: tagData.ownerId, callerId: socket.id });
+      socket.emit('end-call', { to: tagData.ownerId, callerId: socket.id, callId: cId });
     }
     fetchMessages();
   };

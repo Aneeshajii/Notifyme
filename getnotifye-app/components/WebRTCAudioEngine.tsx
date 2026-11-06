@@ -231,7 +231,7 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           if (remoteAudio) {
             remoteAudio.srcObject = mediaStream;
             remoteAudio.muted = false;
-            remoteAudio.volume = 1.0;
+            remoteAudio.volume = 0.8;
             remoteAudio.play().then(function() {
               console.log('[Engine] Remote audio <audio> element playing successfully');
             }).catch(function(e) {
@@ -265,9 +265,9 @@ const WEBRTC_HTML = `<!DOCTYPE html>
                 compressor.attack.setValueAtTime(0.003, window.audioCtx.currentTime);
                 compressor.release.setValueAtTime(0.2, window.audioCtx.currentTime);
 
-                // High gain boost (+9.5dB / 300% maximum volume)
+                // Initial earpiece gain (1.0x normal receiver level, boostable to 3.0x on speaker)
                 var gainNode = window.audioCtx.createGain();
-                gainNode.gain.setValueAtTime(3.0, window.audioCtx.currentTime);
+                gainNode.gain.setValueAtTime(1.0, window.audioCtx.currentTime);
                 window.gainNode = gainNode;
 
                 source.connect(highpass);
@@ -465,11 +465,11 @@ const WEBRTC_HTML = `<!DOCTYPE html>
     function handleSetSpeaker(speakerOn) {
       console.log('[Engine] handleSetSpeaker:', speakerOn);
       if (window.gainNode && window.audioCtx) {
-        window.gainNode.gain.setValueAtTime(speakerOn ? 3.0 : 0.3, window.audioCtx.currentTime);
+        window.gainNode.gain.setValueAtTime(speakerOn ? 3.0 : 1.0, window.audioCtx.currentTime);
       }
       var remoteAudio = document.getElementById('remoteAudio');
       if (remoteAudio) {
-        remoteAudio.volume = speakerOn ? 1.0 : 0.2;
+        remoteAudio.volume = speakerOn ? 1.0 : 0.8;
       }
     }
     window.handleSetSpeaker = handleSetSpeaker;
@@ -617,7 +617,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
             playsInSilentMode: true,
             interruptionMode: 'doNotMix',
             allowsRecording: false,
-            shouldRouteThroughEarpiece: false,
+            shouldRouteThroughEarpiece: true,
           });
         }
       } catch (e) {
