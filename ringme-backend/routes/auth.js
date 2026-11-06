@@ -1694,7 +1694,10 @@ router.get('/privacy', verifyToken, async (req, res) => {
                 allowImageSharing: true
             }
         });
-        res.json(user);
+        res.json({
+            ...user,
+            allowAnonymousMsg: user ? user.allowMessages : true
+        });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -1703,13 +1706,14 @@ router.get('/privacy', verifyToken, async (req, res) => {
 // PUT /api/auth/privacy
 router.put('/privacy', verifyToken, async (req, res) => {
     try {
-        const { hideEmail, hidePhone, allowMessages, allowAudioCalls, allowVideoCalls, allowImageSharing } = req.body;
+        const { hideEmail, hidePhone, allowMessages, allowAnonymousMsg, allowAudioCalls, allowVideoCalls, allowImageSharing } = req.body;
+        const finalAllowMessages = allowMessages !== undefined ? allowMessages : (allowAnonymousMsg !== undefined ? allowAnonymousMsg : undefined);
         const updatedUser = await prisma.user.update({
             where: { id: req.user.id },
             data: {
                 hideEmail: hideEmail !== undefined ? hideEmail : undefined,
                 hidePhone: hidePhone !== undefined ? hidePhone : undefined,
-                allowMessages: allowMessages !== undefined ? allowMessages : undefined,
+                allowMessages: finalAllowMessages !== undefined ? finalAllowMessages : undefined,
                 allowAudioCalls: allowAudioCalls !== undefined ? allowAudioCalls : undefined,
                 allowVideoCalls: allowVideoCalls !== undefined ? allowVideoCalls : undefined,
                 allowImageSharing: allowImageSharing !== undefined ? allowImageSharing : undefined
@@ -1734,7 +1738,7 @@ router.put('/privacy', verifyToken, async (req, res) => {
             }
         });
 
-        res.json({ message: 'Privacy settings updated', settings: updatedUser });
+        res.json({ message: 'Privacy settings updated', settings: { ...updatedUser, allowAnonymousMsg: updatedUser.allowMessages } });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }

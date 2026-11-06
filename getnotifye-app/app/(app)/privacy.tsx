@@ -10,6 +10,9 @@ export default function PrivacyScreen() {
   const router = useRouter();
   const [blockedUsers, setBlockedUsers] = useState<any[]>([]);
   const [loadingBlocked, setLoadingBlocked] = useState(false);
+  const [loadingSettings, setLoadingSettings] = useState(true);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
+  const [saveSuccess, setSaveSuccess] = useState(false);
   
   const [settings, setSettings] = useState({
     hideEmail: true,
@@ -19,13 +22,59 @@ export default function PrivacyScreen() {
     allowImageSharing: true,
   });
 
-  const toggleSetting = (key: keyof typeof settings) => {
-    setSettings(prev => ({ ...prev, [key]: !prev[key] }));
-  };
-
   useEffect(() => {
     fetchBlockedUsers();
+    fetchPrivacySettings();
   }, []);
+
+  const fetchPrivacySettings = async () => {
+    try {
+      setLoadingSettings(true);
+      const res = await api.get('/auth/privacy');
+      if (res.data) {
+        setSettings({
+          hideEmail: res.data.hideEmail ?? true,
+          hidePhone: res.data.hidePhone ?? true,
+          allowAnonymousMsg: (res.data.allowMessages ?? res.data.allowAnonymousMsg) ?? true,
+          allowAudioCalls: res.data.allowAudioCalls ?? true,
+          allowImageSharing: res.data.allowImageSharing ?? true,
+        });
+      }
+    } catch (error) {
+      console.log('Error fetching privacy settings:', error);
+    } finally {
+      setLoadingSettings(false);
+    }
+  };
+
+  const toggleSetting = async (key: keyof typeof settings) => {
+    const nextVal = !settings[key];
+    const prevVal = settings[key];
+
+    // Optimistically update UI
+    setSettings(prev => ({ ...prev, [key]: nextVal }));
+    setSavingKey(key);
+
+    try {
+      const payload: any = {
+        [key === 'allowAnonymousMsg' ? 'allowMessages' : key]: nextVal,
+      };
+      if (key === 'allowAnonymousMsg') {
+        payload.allowAnonymousMsg = nextVal;
+        payload.allowMessages = nextVal;
+      }
+      await api.put('/auth/privacy', payload);
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 2200);
+    } catch (error) {
+      console.error('Failed to update privacy setting:', error);
+      // Revert if error
+      setSettings(prev => ({ ...prev, [key]: prevVal }));
+      Alert.alert('Update Failed', 'Could not save your privacy setting. Please try again.');
+    } finally {
+      setSavingKey(null);
+    }
+  };
 
   const fetchBlockedUsers = async () => {
     try {
@@ -62,13 +111,22 @@ export default function PrivacyScreen() {
     return () => backHandler.remove();
   }, []);
 
-  const SeniorToggle = ({ title, description, checked, onChange }: any) => (
+  const SeniorToggle = ({ title, description, checked, onChange, isSaving }: any) => (
     <View style={styles.toggleContainer}>
       <View style={styles.toggleTextContainer}>
-        <Text style={styles.toggleTitle}>{title}</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+          <Text style={styles.toggleTitle}>{title}</Text>
+          {isSaving && <ActivityIndicator size="small" color="#10b981" />}
+        </View>
         <Text style={styles.toggleDesc}>{description}</Text>
       </View>
-      <Switch value={checked} onValueChange={onChange} trackColor={{ false: '#cbd5e1', true: '#10b981' }} />
+      <Switch 
+        value={checked} 
+        onValueChange={onChange} 
+        disabled={isSaving}
+        trackColor={{ false: '#cbd5e1', true: '#10b981' }} 
+        thumbColor={checked ? '#fff' : '#f8fafc'}
+      />
     </View>
   );
 
@@ -78,7 +136,17 @@ export default function PrivacyScreen() {
         <ApplePressable onPress={handleBack} style={styles.backBtn} activeScale={0.92}>
           <Ionicons name="arrow-back" size={24} color="#0f172a" />
         </ApplePressable>
-        <Text style={styles.headerTitle}>Privacy Center</Text>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.headerTitle}>Privacy Center</Text>
+        </View>
+        {saveSuccess ? (
+          <View style={styles.savedBadge}>
+            <Ionicons name="checkmark-circle" size={14} color="#10b981" />
+            <Text style={styles.savedBadgeText}>Saved</Text>
+          </View>
+        ) : loadingSettings ? (
+          <ActivityIndicator size="small" color="#0f172a" />
+        ) : null}
       </View>
       <ScrollView contentContainerStyle={styles.content}>
         
@@ -88,32 +156,37 @@ export default function PrivacyScreen() {
           description="Your email will not be visible to people who scan your QR. They can only message you through the app." 
           checked={settings.hideEmail} 
           onChange={() => toggleSetting('hideEmail')} 
+          isSaving={savingKey === 'hideEmail'}
         />
         <SeniorToggle 
           title="Hide Phone Number" 
-          description="Your phone number stays private. People can still contact you through GetNotifye's secure calling." 
+          description="Your phone number stays private and is never shown to scanners." 
           checked={settings.hidePhone} 
           onChange={() => toggleSetting('hidePhone')} 
+          isSaving={savingKey === 'hidePhone'}
         />
 
         <Text style={[styles.sectionHeader, { marginTop: 24 }]}>Communication Permissions</Text>
         <SeniorToggle 
           title="Allow Anonymous Messages" 
-          description="Allow people to message you without creating an account." 
+          description="Allow people to message you without creating an account. Turn off to stop receiving messages." 
           checked={settings.allowAnonymousMsg} 
           onChange={() => toggleSetting('allowAnonymousMsg')} 
+          isSaving={savingKey === 'allowAnonymousMsg'}
         />
         <SeniorToggle 
           title="Allow Audio Calls" 
-          description="Allow people to call you securely over the internet." 
+          description="Allow people to call you securely over the internet. Turn off if you do not want to receive incoming calls." 
           checked={settings.allowAudioCalls} 
           onChange={() => toggleSetting('allowAudioCalls')} 
+          isSaving={savingKey === 'allowAudioCalls'}
         />
         <SeniorToggle 
           title="Allow Image Sharing" 
-          description="Allow scanners to send you photos." 
+          description="Allow scanners to attach and send photos in chat." 
           checked={settings.allowImageSharing} 
           onChange={() => toggleSetting('allowImageSharing')} 
+          isSaving={savingKey === 'allowImageSharing'}
         />
 
         <Text style={[styles.sectionHeader, { marginTop: 24 }]}>Legal & Compliance</Text>
@@ -174,11 +247,13 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 14, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
   backBtn: { padding: 8, marginRight: 12, marginLeft: -8 },
   headerTitle: { fontSize: 20, fontWeight: '800', color: '#0f172a' },
+  savedBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#dcfce7', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
+  savedBadgeText: { fontSize: 12, fontWeight: '700', color: '#15803d' },
   content: { padding: 24, paddingBottom: 130 },
   sectionHeader: { fontSize: 20, fontWeight: '700', color: '#0f172a', marginBottom: 16 },
   toggleContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', padding: 16, borderRadius: 16, marginBottom: 12, borderWidth: 1, borderColor: '#e2e8f0' },
   toggleTextContainer: { flex: 1, paddingRight: 16 },
-  toggleTitle: { fontSize: 16, fontWeight: '600', color: '#0f172a', marginBottom: 4 },
+  toggleTitle: { fontSize: 16, fontWeight: '600', color: '#0f172a' },
   toggleDesc: { fontSize: 14, color: '#64748b' },
   legalBox: { backgroundColor: '#fff', padding: 16, borderRadius: 16, borderWidth: 1, borderColor: '#e2e8f0' },
   legalBtn: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },

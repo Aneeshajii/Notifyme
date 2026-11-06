@@ -246,13 +246,19 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
     try {
       let tag = null;
       if (data.tagId) {
-        tag = await prisma.tag.findUnique({ where: { id: data.tagId } });
-        if (!tag) tag = await prisma.tag.findUnique({ where: { tagId: data.tagId } });
+        tag = await prisma.tag.findUnique({ where: { id: data.tagId }, include: { owner: true } });
+        if (!tag) tag = await prisma.tag.findUnique({ where: { tagId: data.tagId }, include: { owner: true } });
       }
       if (!tag && data.userToCall) {
-        tag = await prisma.tag.findFirst({ where: { ownerId: data.userToCall } });
+        tag = await prisma.tag.findFirst({ where: { ownerId: data.userToCall }, include: { owner: true } });
       }
       if (!tag) return;
+
+      // Reject early if owner disabled audio calls in privacy settings
+      if (tag.owner && tag.owner.allowAudioCalls === false) {
+        console.log(`call-ringing rejected: Owner ${tag.ownerId} disabled audio calls in privacy settings.`);
+        return io.to(data.callerId || socket.id).emit('call-rejected', { reason: 'Calling is currently disabled by the owner.' });
+      }
 
       const callerScannerId = data.scannerId || data.callerId || "anonymous";
       const isBlocked = await prisma.blockedScanner.findUnique({
@@ -277,15 +283,21 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
     try {
       let tag = null;
       if (data.tagId) {
-          tag = await prisma.tag.findUnique({ where: { id: data.tagId } });
-          if (!tag) tag = await prisma.tag.findUnique({ where: { tagId: data.tagId } });
+          tag = await prisma.tag.findUnique({ where: { id: data.tagId }, include: { owner: true } });
+          if (!tag) tag = await prisma.tag.findUnique({ where: { tagId: data.tagId }, include: { owner: true } });
       }
       if (!tag && data.userToCall) {
-          tag = await prisma.tag.findFirst({ where: { ownerId: data.userToCall } });
+          tag = await prisma.tag.findFirst({ where: { ownerId: data.userToCall }, include: { owner: true } });
       }
       if (!tag) {
           console.log(`Call failed: Tag not found for tagId: ${data.tagId}`);
           return io.to(data.callerId || socket.id).emit('owner-offline');
+      }
+
+      // Reject early if owner disabled audio calls in privacy settings
+      if (tag.owner && tag.owner.allowAudioCalls === false) {
+          console.log(`call-owner rejected: Owner ${tag.ownerId} disabled audio calls in privacy settings.`);
+          return io.to(data.callerId || socket.id).emit('call-rejected', { reason: 'Calling is currently disabled by the owner.' });
       }
 
       const callerScannerId = data.scannerId || data.callerId || "anonymous";
