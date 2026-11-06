@@ -689,6 +689,20 @@ app.get('/', (req, res) => {
   res.send('RingMe Clone Backend API is running');
 });
 
+// App Download & Latest Version Endpoints
+app.get('/api/app/latest', (req, res) => {
+  res.json({
+    version: '1.0.0',
+    name: 'GetNotifye',
+    apkUrl: 'https://expo.dev/artifacts/eas/ORqPCyS1yob4J7_SU1c7r5GRbbwWjjjrmCxaKrhf9qI.apk',
+    buildUrl: 'https://expo.dev/accounts/aneesh_at6/projects/getnotifye-app/builds/2eae1786-59df-4860-aa83-2368c091fafd'
+  });
+});
+
+app.get('/download-app', (req, res) => {
+  res.redirect('https://expo.dev/artifacts/eas/ORqPCyS1yob4J7_SU1c7r5GRbbwWjjjrmCxaKrhf9qI.apk');
+});
+
 // API Routes
 const authRoutes = require('./routes/auth');
 const ticketRoutes = require('./routes/tickets');
