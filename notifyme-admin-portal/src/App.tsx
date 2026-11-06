@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Shield, ShieldAlert, Menu, X, Users, QrCode, Search, LogOut, Activity, DollarSign, Settings, ChevronLeft, MessageSquare, PieChart, Bell, LifeBuoy, AlertTriangle, Lock, FileText, Server, Download, PhoneCall, BarChart, CreditCard } from 'lucide-react';
+import { Shield, ShieldAlert, Menu, X, Users, QrCode, Search, LogOut, Activity, DollarSign, Settings, ChevronLeft, MessageSquare, PieChart, Bell, LifeBuoy, AlertTriangle, Lock, FileText, Server, Download, PhoneCall, BarChart, CreditCard, Package } from 'lucide-react';
 import './index.css';
 
 import AnalyticsTab from './components/AnalyticsTab';
@@ -9,6 +9,7 @@ import SupportTab from './components/SupportTab';
 import ReportsTab from './components/ReportsTab';
 import SubscriptionsTab from './components/SubscriptionsTab';
 import SubscriptionListTab from './components/SubscriptionListTab';
+import PhysicalOrdersTab from './components/PhysicalOrdersTab';
 import CommunicationsTab from './components/CommunicationsTab';
 import AnnouncementsTab from './components/AnnouncementsTab';
 import GlobalSettings from './components/GlobalSettings';
@@ -99,7 +100,7 @@ const formatAuditLogMessage = (log: any) => {
 };
 
 function App() {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'tags' | 'communications' | 'subscriptions' | 'subscription-list' | 'analytics' | 'notifications' | 'support' | 'abuse' | 'security' | 'content' | 'monitoring' | 'settings' | 'reports' | 'ai-alerts'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'users' | 'tags' | 'communications' | 'subscriptions' | 'subscription-list' | 'physical-orders' | 'analytics' | 'notifications' | 'announcements' | 'support' | 'abuse' | 'security' | 'content' | 'monitoring' | 'settings' | 'reports' | 'ai-alerts'>('dashboard');
   const [users, setUsers] = useState<UserType[]>([]);
   const [tags, setTags] = useState<TagType[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
@@ -672,6 +673,9 @@ const handleLogout = async () => {
           </button>
           <button className={`nav-item ${activeTab === 'subscription-list' ? 'active' : ''}`} onClick={() => { setActiveTab('subscription-list'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'subscription-list' ? '#4f46e5' : '#94a3b8' }}>
             <CreditCard size={20} /> Subscription List
+          </button>
+          <button className={`nav-item ${activeTab === 'physical-orders' ? 'active' : ''}`} onClick={() => { setActiveTab('physical-orders'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'physical-orders' ? '#4f46e5' : '#94a3b8' }}>
+            <Package size={20} /> Physical QR Sticker Orders
           </button>
           <button className={`nav-item ${activeTab === 'analytics' ? 'active' : ''}`} onClick={() => { setActiveTab('analytics'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'analytics' ? '#4f46e5' : '#94a3b8' }}>
             <BarChart size={20} /> Analytics & Reports
@@ -1387,6 +1391,7 @@ const handleLogout = async () => {
                   loading={loading}
                 />
               )}
+              {activeTab === 'physical-orders' && <PhysicalOrdersTab />}
               {activeTab === 'communications' && <CommunicationsTab />}
               {activeTab === 'announcements' && <AnnouncementsTab />}
               {activeTab === 'settings' && <GlobalSettings />}

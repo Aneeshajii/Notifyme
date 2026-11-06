@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { CreditCard, CheckCircle, ShieldCheck, Check, Smartphone, Package, Truck, Sparkles } from 'lucide-react';
+import DeliveryAddressModal from './DeliveryAddressModal';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
@@ -63,6 +64,7 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
   const [otpSent, setOtpSent] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<any>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [showAddressModal, setShowAddressModal] = useState(false);
   
   // OTP Verification States
   const [countdown, setCountdown] = useState(0);
@@ -193,6 +195,10 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
 
                       setIsProcessing(false);
                       if (verifyRes.data?.success || verifyRes.status === 200) {
+                        if (verifyRes.data?.requiresAddress) {
+                          setShowAddressModal(true);
+                          return;
+                        }
                         alert("Payment verified and subscription activated successfully!");
                         if (onSubscriptionUpdate) {
                           onSubscriptionUpdate();
@@ -533,6 +539,20 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
                   )}
               </div>
           </div>
+      )}
+      {showAddressModal && (
+        <DeliveryAddressModal
+          isOpen={showAddressModal}
+          isMandatory={true}
+          initialData={profileData}
+          onSuccess={() => {
+            setShowAddressModal(false);
+            if (onSubscriptionUpdate) {
+              onSubscriptionUpdate();
+            }
+            window.location.reload();
+          }}
+        />
       )}
     </>
   );

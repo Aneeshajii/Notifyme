@@ -4,6 +4,7 @@ const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const prisma = require('../prismaClient');
 const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
+const { isPhysicalStickerPlan } = require('../utils/physicalStickerHelper');
 
 const DEFAULT_KEY_ID = 'rzp_live_TqH9sW94JjVoux';
 const DEFAULT_KEY_SECRET = 'bnaQKx8K7a0O6PYbZoZ3vpQN';
@@ -311,6 +312,9 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, re
       });
     }
 
+    let isPhysical = false;
+    let requiresAddress = false;
+
     // Signature matched: Payment is authentic
     // Update payment and user records in database
     try {
@@ -357,6 +361,11 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, re
             },
           });
 
+          if (plan) {
+            isPhysical = isPhysicalStickerPlan(plan);
+            requiresAddress = isPhysical && !existingUser?.physicalStickerAddressCompleted;
+          }
+
           const io = req.app.get('io');
           if (io) io.to(`user-room-${payment.userId}`).emit('account-updated');
         }
@@ -372,6 +381,8 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, re
       subscription_id: effectiveSubId,
       payment_id,
       isAutopay: isSubscription,
+      isPhysicalPlan: isPhysical,
+      requiresAddress
     });
   } catch (error) {
     console.error('Razorpay Verify Payment Error:', error);

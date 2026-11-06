@@ -8,6 +8,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { ApplePressable } from '../../components/AppleMotion';
 import { WebRTCAudioEngine, WebRTCAudioEngineRef } from '../../components/WebRTCAudioEngine';
 import { CallScreenModal } from '../../components/CallScreenModal';
+import { MobileDeliveryAddressModal } from '../../components/MobileDeliveryAddressModal';
 
 export default function AppLayout() {
   const {
@@ -22,7 +23,8 @@ export default function AppLayout() {
     acceptCall,
     rejectCall,
     endCall,
-    socket
+    socket,
+    refreshUserData
   } = useAuth();
   const router = useRouter();
   const unreadCount = useMemo(
@@ -498,6 +500,14 @@ export default function AppLayout() {
       onEndCall={handleEndCall}
       onToggleMute={handleToggleMute}
       onToggleSpeaker={handleToggleSpeaker}
+    />
+
+    {/* Mandatory Delivery Address Collection for Physical QR Subscriptions */}
+    <MobileDeliveryAddressModal
+      visible={Boolean(user?.requiresDeliveryAddress)}
+      onSuccess={() => {
+        refreshUserData();
+      }}
     />
     </>
   );

@@ -24,6 +24,8 @@ interface User {
   subscriptionId?: string;
   premiumExpiresAt?: string;
   premiumGrantType?: string;
+  requiresDeliveryAddress?: boolean;
+  physicalStickerAddressCompleted?: boolean;
 }
 
 interface AuthContextType {

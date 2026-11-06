@@ -3,6 +3,7 @@ const axios = require('axios');
 const router = express.Router();
 const prisma = require('../prismaClient');
 const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
+const { isPhysicalStickerPlan } = require('../utils/physicalStickerHelper');
 const argon2 = require('argon2');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
@@ -1005,7 +1006,8 @@ router.get('/me', verifyToken, async (req, res) => {
 
         res.json({
             ...user,
-            requiresPhoneVerification: !!pendingPayment
+            requiresPhoneVerification: !!pendingPayment,
+            requiresDeliveryAddress: Boolean(user.isPremium && isPhysicalStickerPlan(user.subscription) && (!user.physicalStickerAddressCompleted || !user.address || !user.pincode || !user.city))
         });
     } catch (error) {
         res.status(500).json({ error: error.message });

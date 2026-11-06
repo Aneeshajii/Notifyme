@@ -9,6 +9,7 @@ import QRDownloadModal from './components/QRDownloadModal';
 import LoadingScreen from './components/LoadingScreen';
 import FloatingAssistant from './components/FloatingAssistant';
 import OnboardingFlow from './components/OnboardingFlow';
+import DeliveryAddressModal from './components/DeliveryAddressModal';
 import { GoogleLogin, useGoogleLogin } from '@react-oauth/google';
 import { Capacitor } from '@capacitor/core';
 import { GoogleAuth } from '@codetrix-studio/capacitor-google-auth';
@@ -791,6 +792,21 @@ function urlBase64ToUint8Array(base64String: string) {
             window.location.hash = 'dashboard';
         }} 
     />;
+  }
+
+  if (isAuthenticated && user && user.requiresDeliveryAddress) {
+    return (
+      <DeliveryAddressModal 
+        isOpen={true}
+        isMandatory={true}
+        initialData={profileData || user}
+        onSuccess={(updatedUser: any) => {
+          setUser((prev: any) => ({ ...prev, ...updatedUser, requiresDeliveryAddress: false }));
+          setProfileData((prev: any) => ({ ...prev, ...updatedUser, requiresDeliveryAddress: false }));
+          if (updatedUser?.id) fetchTagsAndMessages(updatedUser.id);
+        }}
+      />
+    );
   }
 
   return (

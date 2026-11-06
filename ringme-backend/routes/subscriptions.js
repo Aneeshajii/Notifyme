@@ -5,6 +5,7 @@ const { verifyToken, requireRole, requireVerifiedEmail } = require('../middlewar
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
+const { isPhysicalStickerPlan } = require('../utils/physicalStickerHelper');
 
 const DEFAULT_KEY_ID = 'rzp_live_TqH9sW94JjVoux';
 const DEFAULT_KEY_SECRET = 'bnaQKx8K7a0O6PYbZoZ3vpQN';
@@ -181,7 +182,15 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
             }
         });
         
-        res.json({ message: 'Payment verified and subscription activated successfully.', user: updatedUser });
+        const isPhysical = isPhysicalStickerPlan(plan);
+        const requiresAddress = isPhysical && !updatedUser.physicalStickerAddressCompleted;
+
+        res.json({
+            message: 'Payment verified and subscription activated successfully.',
+            user: updatedUser,
+            isPhysicalPlan: isPhysical,
+            requiresAddress
+        });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -457,6 +466,234 @@ router.delete('/:id', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin')
         });
         res.json({ message: 'Subscription Plan deleted successfully.' });
     } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// ==========================================
+// Physical QR Sticker Delivery Address Management
+// ==========================================
+
+// GET /api/subscriptions/delivery-address
+router.get('/delivery-address', verifyToken, async (req, res) => {
+    try {
+        const user = await prisma.user.findUnique({
+            where: { id: req.user.id },
+            include: { subscription: true }
+        });
+
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+
+        const isPhysical = isPhysicalStickerPlan(user.subscription);
+
+        // Fetch latest PhysicalStickerOrder if any
+        const latestOrder = await prisma.physicalStickerOrder.findFirst({
+            where: { userId: user.id },
+            orderBy: { createdAt: 'desc' },
+            include: { subscriptionPlan: true }
+        });
+
+        // Parse address parts
+        let houseFlatBuilding = '';
+        let streetLocality = '';
+        if (latestOrder) {
+            houseFlatBuilding = latestOrder.houseFlatBuilding;
+            streetLocality = latestOrder.streetLocality;
+        } else if (user.address) {
+            const parts = user.address.split(',').map(s => s.trim());
+            houseFlatBuilding = parts[0] || '';
+            streetLocality = parts.slice(1).join(', ') || '';
+        }
+
+        const addressData = {
+            fullName: latestOrder?.fullName || `${user.name || ''} ${user.lastName || ''}`.trim(),
+            phone: latestOrder?.phone || user.phone || '',
+            houseFlatBuilding,
+            streetLocality,
+            city: latestOrder?.city || user.city || '',
+            district: latestOrder?.district || user.district || '',
+            state: latestOrder?.state || user.state || '',
+            country: latestOrder?.country || user.country || 'India',
+            pincode: latestOrder?.pincode || user.pincode || ''
+        };
+
+        const isComplete = Boolean(
+            user.physicalStickerAddressCompleted ||
+            (addressData.fullName && addressData.phone && addressData.houseFlatBuilding && addressData.streetLocality && addressData.city && addressData.district && addressData.state && addressData.pincode)
+        );
+
+        res.json({
+            hasPhysicalSubscription: isPhysical,
+            addressCompleted: isComplete,
+            address: addressData,
+            order: latestOrder || null
+        });
+    } catch (error) {
+        console.error('Error fetching delivery address:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// POST /api/subscriptions/delivery-address
+router.post('/delivery-address', verifyToken, async (req, res) => {
+    try {
+        const {
+            fullName,
+            phone,
+            houseFlatBuilding,
+            streetLocality,
+            city,
+            district,
+            state,
+            country = 'India',
+            pincode
+        } = req.body;
+
+        // Validation - 9 Mandatory Fields
+        const errors = [];
+        if (!fullName || typeof fullName !== 'string' || fullName.trim().length < 2) {
+            errors.push('Full Name is required (minimum 2 characters).');
+        }
+        const cleanedPhone = (phone || '').replace(/\s+/g, '').replace(/^(\+91)/, '');
+        if (!cleanedPhone || !/^\d{10}$/.test(cleanedPhone)) {
+            errors.push('A valid 10-digit mobile number is required.');
+        }
+        if (!houseFlatBuilding || typeof houseFlatBuilding !== 'string' || !houseFlatBuilding.trim()) {
+            errors.push('House Name / Flat / Building Name is required.');
+        }
+        if (!streetLocality || typeof streetLocality !== 'string' || !streetLocality.trim()) {
+            errors.push('Street / Locality is required.');
+        }
+        if (!city || typeof city !== 'string' || !city.trim()) {
+            errors.push('City / Town is required.');
+        }
+        if (!district || typeof district !== 'string' || !district.trim()) {
+            errors.push('District is required.');
+        }
+        if (!state || typeof state !== 'string' || !state.trim()) {
+            errors.push('State is required.');
+        }
+        if (!pincode || !/^\d{6}$/.test(String(pincode).trim())) {
+            errors.push('A valid 6-digit PIN code is required.');
+        }
+
+        if (errors.length > 0) {
+            return res.status(400).json({ error: errors.join(' ') });
+        }
+
+        const trimmedFullName = fullName.trim();
+        const trimmedHouse = houseFlatBuilding.trim();
+        const trimmedStreet = streetLocality.trim();
+        const trimmedCity = city.trim();
+        const trimmedDistrict = district.trim();
+        const trimmedState = state.trim();
+        const trimmedCountry = (country || 'India').trim();
+        const trimmedPincode = String(pincode).trim();
+
+        // 1. Update user record
+        const combinedAddress = `${trimmedHouse}, ${trimmedStreet}`;
+        const updatedUser = await prisma.user.update({
+            where: { id: req.user.id },
+            data: {
+                address: combinedAddress,
+                city: trimmedCity,
+                district: trimmedDistrict,
+                state: trimmedState,
+                country: trimmedCountry,
+                pincode: trimmedPincode,
+                physicalStickerAddressCompleted: true,
+                ...(cleanedPhone ? { phone: cleanedPhone } : {})
+            },
+            include: { subscription: true, tags: { select: { tagId: true, name: true } } }
+        });
+
+        // 2. Look for primary tag
+        const primaryTag = updatedUser.tags && updatedUser.tags[0];
+
+        // 3. Find latest completed payment
+        const payment = await prisma.payment.findFirst({
+            where: {
+                userId: req.user.id,
+                status: 'completed'
+            },
+            orderBy: { createdAt: 'desc' }
+        });
+
+        // 4. Upsert or update PhysicalStickerOrder
+        let order = await prisma.physicalStickerOrder.findFirst({
+            where: { userId: req.user.id },
+            orderBy: { createdAt: 'desc' }
+        });
+
+        if (order) {
+            // Update existing order with the verified address
+            order = await prisma.physicalStickerOrder.update({
+                where: { id: order.id },
+                data: {
+                    fullName: trimmedFullName,
+                    phone: cleanedPhone,
+                    houseFlatBuilding: trimmedHouse,
+                    streetLocality: trimmedStreet,
+                    city: trimmedCity,
+                    district: trimmedDistrict,
+                    state: trimmedState,
+                    country: trimmedCountry,
+                    pincode: trimmedPincode,
+                    tagId: primaryTag ? primaryTag.tagId : order.tagId,
+                    tagName: primaryTag ? primaryTag.name : order.tagName,
+                    subscriptionPlanId: updatedUser.subscriptionId || order.subscriptionPlanId,
+                    paymentId: payment ? payment.id : order.paymentId
+                }
+            });
+        } else {
+            // Create new order
+            const orderNumber = `STK-${Date.now().toString().slice(-6)}-${Math.floor(1000 + Math.random() * 9000)}`;
+            order = await prisma.physicalStickerOrder.create({
+                data: {
+                    orderNumber,
+                    userId: req.user.id,
+                    subscriptionPlanId: updatedUser.subscriptionId,
+                    paymentId: payment ? payment.id : null,
+                    fullName: trimmedFullName,
+                    phone: cleanedPhone,
+                    houseFlatBuilding: trimmedHouse,
+                    streetLocality: trimmedStreet,
+                    city: trimmedCity,
+                    district: trimmedDistrict,
+                    state: trimmedState,
+                    country: trimmedCountry,
+                    pincode: trimmedPincode,
+                    tagId: primaryTag ? primaryTag.tagId : null,
+                    tagName: primaryTag ? primaryTag.name : null,
+                    status: 'pending',
+                    isSent: false
+                }
+            });
+        }
+
+        // 5. In-app notification
+        try {
+            await prisma.notification.create({
+                data: {
+                    userId: req.user.id,
+                    title: 'QR Sticker Delivery Address Confirmed! 🚚',
+                    message: `Your physical GetNotifye QR sticker will be delivered to: ${trimmedHouse}, ${trimmedStreet}, ${trimmedCity}, ${trimmedDistrict}, ${trimmedState} - ${trimmedPincode}. Order ID: ${order.orderNumber}. Our team will prepare and dispatch it shortly.`
+                }
+            });
+        } catch (notifErr) {
+            console.warn('Could not create delivery address notification:', notifErr.message);
+        }
+
+        res.json({
+            success: true,
+            message: 'Delivery address saved successfully! Your physical QR sticker will be prepared for dispatch.',
+            order,
+            user: updatedUser
+        });
+    } catch (error) {
+        console.error('Error saving delivery address:', error);
         res.status(500).json({ error: error.message });
     }
 });
