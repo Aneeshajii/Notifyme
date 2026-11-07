@@ -3,6 +3,7 @@ import {
   View, Text, StyleSheet, TouchableOpacity, FlatList,
   TextInput, KeyboardAvoidingView, Platform, RefreshControl, Animated, Image, Linking, Modal, Alert
 } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 // expo-av dynamically loaded
@@ -11,6 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import { ApplePressable } from '../../components/AppleMotion';
+import { setActiveConversationId } from '../../services/notifications';
 
 // Helper for relative time (e.g., "10m ago")
 const getRelativeTime = (dateStr: string) => {
@@ -37,6 +39,7 @@ const formatMessageTime = (dateStr?: string) => {
 
 export default function InboxScreen() {
   const { user, tags, messages, fetchTagsAndMessages, socket } = useAuth();
+  const { conversationId, tagId } = useLocalSearchParams<{ conversationId?: string; tagId?: string }>();
   const [selectedConv, setSelectedConv] = useState<any>(null);
   const [convMessages, setConvMessages] = useState<any[]>([]);
   const [replyText, setReplyText] = useState('');
@@ -94,6 +97,31 @@ export default function InboxScreen() {
       (a: any, b: any) => new Date(b.lastMessage.createdAt).getTime() - new Date(a.lastMessage.createdAt).getTime()
     );
   }, [messages, tags]);
+
+  // Synchronize active conversation with notifications handler to suppress duplicate banners
+  useEffect(() => {
+    if (selectedConv) {
+      setActiveConversationId(selectedConv.conversationId || selectedConv.id);
+    } else {
+      setActiveConversationId(null);
+    }
+    return () => {
+      setActiveConversationId(null);
+    };
+  }, [selectedConv]);
+
+  // If opened via push notification with conversationId or tagId param, auto-open conversation
+  useEffect(() => {
+    if ((conversationId || tagId) && conversations.length > 0) {
+      const match = conversations.find((c: any) =>
+        (conversationId && (c.conversationId === conversationId || c.id === conversationId)) ||
+        (tagId && c.tagId === tagId)
+      );
+      if (match) {
+        setSelectedConv(match);
+      }
+    }
+  }, [conversationId, tagId, conversations]);
 
   // Real-time: listen for new messages on socket
   useEffect(() => {

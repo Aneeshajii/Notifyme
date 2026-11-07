@@ -7,6 +7,7 @@ import { useRouter, useSegments } from 'expo-router';
 import { ActivityIndicator, View, Text, DeviceEventEmitter, TouchableOpacity, TextInput, Alert, ScrollView, LogBox } from 'react-native';
 import api from '../services/api';
 import * as SecureStore from 'expo-secure-store';
+import * as Notifications from 'expo-notifications';
 
 LogBox.ignoreLogs([
   'PushNotificationIOS has been extracted',
@@ -15,9 +16,6 @@ LogBox.ignoreLogs([
   'SafeAreaView has been deprecated',
   'ProgressBarAndroid has been extracted',
 ]);
-
-// Note: expo-notifications is removed here because it breaks Expo Go on Android SDK 53+.
-// Push notifications will require a custom EAS development build.
 
 function RootLayoutNav() {
   const [isBlocked, setIsBlocked] = useState(false);
@@ -51,9 +49,148 @@ function RootLayoutNav() {
     return () => sub.remove();
   }, []);
 
-  const { isAuthenticated, isLoading, user } = useAuth();
+  const {
+    isAuthenticated,
+    isLoading,
+    user,
+    socket,
+    incomingCall,
+    setIncomingCall,
+    callAccepted,
+    setCallAccepted,
+    callState,
+    setCallState,
+  } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+
+  // Handle push notification responses (tap on banner, Answer action, Decline action)
+  useEffect(() => {
+    let isMounted = true;
+    const handledResponses = new Set<string>();
+
+    const processNotificationResponse = async (response: Notifications.NotificationResponse) => {
+      try {
+        const actionId = response.actionIdentifier;
+        const data = (response.notification.request.content.data || {}) as Record<string, any>;
+        const notifId = response.notification.request.identifier;
+
+        // Dismiss this notification
+        Notifications.dismissNotificationAsync(notifId).catch(() => {});
+
+        if (data.type === 'CALL') {
+          if (actionId === 'DECLINE') {
+            // Decline action clicked from notification button
+            api.post('/calls/reject', { callId: data.callId, callerId: data.callerId }).catch(() => {});
+            if (socket) {
+              socket.emit('reject-call', { callId: data.callId, callerId: data.callerId });
+            }
+            Notifications.dismissAllNotificationsAsync().catch(() => {});
+            setIncomingCall(null);
+            setCallAccepted(false);
+            setCallState('idle');
+            return;
+          }
+
+          // User tapped Answer action or tapped notification banner
+          const callPayload = {
+            callId: data.callId,
+            callerId: data.callerId,
+            tagId: data.tagId,
+            tagName: data.tagName,
+            signal: data.signal,
+            scannerId: data.scannerId,
+          };
+
+          setIncomingCall(callPayload);
+          router.replace('/(app)/dashboard');
+
+          if (actionId === 'ANSWER') {
+            setCallAccepted(true);
+            setCallState('connecting');
+            api.post('/calls/answer', { callId: data.callId, callerId: data.callerId }).catch(() => {});
+            if (socket) {
+              socket.emit('call-answered', { callerId: data.callerId, callId: data.callId });
+            }
+          } else {
+            // Opened by tapping banner -> show in-app call screen ringing
+            setCallAccepted(false);
+            setCallState('ringing');
+          }
+        } else if (data.type === 'MESSAGE') {
+          // User tapped message notification -> route to inbox
+          if (data.conversationId || data.tagId) {
+            router.push({
+              pathname: '/(app)/inbox',
+              params: {
+                conversationId: data.conversationId,
+                tagId: data.tagId,
+              },
+            });
+          } else {
+            router.push('/(app)/inbox');
+          }
+        }
+      } catch (e) {
+        console.warn('[Push] Error handling notification response:', e);
+      }
+    };
+
+    // 1. Cold boot from notification tap
+    Notifications.getLastNotificationResponseAsync().then((response) => {
+      if (response && isMounted) {
+        const id = response.notification.request.identifier;
+        if (!handledResponses.has(id)) {
+          handledResponses.add(id);
+          processNotificationResponse(response);
+        }
+      }
+    });
+
+    // 2. Notification tap or action button while app in background / foreground
+    const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const id = response.notification.request.identifier;
+      if (!handledResponses.has(id)) {
+        handledResponses.add(id);
+        processNotificationResponse(response);
+      }
+    });
+
+    // 3. Notification received while app is running
+    const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+      const data = (notification.request.content.data || {}) as Record<string, any>;
+      if (data.type === 'CALL') {
+        if (callState === 'idle') {
+          setIncomingCall({
+            callId: data.callId,
+            callerId: data.callerId,
+            tagId: data.tagId,
+            tagName: data.tagName,
+            signal: data.signal,
+            scannerId: data.scannerId,
+          });
+          setCallAccepted(false);
+          setCallState('ringing');
+        }
+      } else if (data.type === 'CALL_ENDED' || data.type === 'CALL_CANCELLED') {
+        Notifications.dismissAllNotificationsAsync().catch(() => {});
+        if (incomingCall?.callId === data.callId || !data.callId) {
+          setCallState('ended');
+          setTimeout(() => {
+            setIncomingCall(null);
+            setCallAccepted(false);
+            setCallState('idle');
+          }, 1200);
+        }
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      responseSub.remove();
+      receivedSub.remove();
+    };
+  }, [socket, callState, incomingCall]);
 
   useEffect(() => {
     if (isLoading) return;

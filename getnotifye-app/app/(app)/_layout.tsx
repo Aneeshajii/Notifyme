@@ -70,6 +70,46 @@ export default function AppLayout() {
     if (callState === 'connecting' && incomingCall?.signal) {
       if (!callStartedRef.current) {
         callStartedRef.current = true;
+        try { Vibration.cancel(); } catch {}
+        if (ringtonePlayerRef.current) {
+          try {
+            if (typeof ringtonePlayerRef.current.pause === 'function') ringtonePlayerRef.current.pause();
+            if (typeof ringtonePlayerRef.current.remove === 'function') ringtonePlayerRef.current.remove();
+          } catch (e) {}
+          ringtonePlayerRef.current = null;
+        }
+        audioEngineRef.current?.unlockAudio();
+        (async () => {
+          try {
+            const { AudioModule } = await import('expo-audio');
+            if (AudioModule?.setAudioModeAsync) {
+              await AudioModule.setAudioModeAsync({
+                playsInSilentMode: true,
+                interruptionMode: 'doNotMix',
+                allowsRecording: false,
+                shouldRouteThroughEarpiece: true,
+              });
+            }
+          } catch {}
+        })();
+        setIsSpeakerOn(false);
+
+        const activeCall = incomingCallRef.current || incomingCall;
+        const activeSocket = socketRef.current;
+        if (activeCall?.callerId && activeSocket) {
+          console.log('[VoIP RN] Emitting call-answered to callerId:', activeCall.callerId);
+          activeSocket.emit('call-answered', {
+            callerId: activeCall.callerId,
+            callId: activeCall.callId
+          });
+        }
+        if (activeCall?.callerId || activeCall?.callId) {
+          api.post('/calls/answer', {
+            callerId: activeCall?.callerId,
+            callId: activeCall?.callId
+          }).catch(() => {});
+        }
+
         console.log('Initiating audio engine connection for callerId:', incomingCall.callerId);
         audioEngineRef.current?.startCall(incomingCall.signal);
       }
@@ -94,36 +134,6 @@ export default function AppLayout() {
 
   const handleAcceptCall = async () => {
     console.log('[VoIP RN] User answered call, setting callState to connecting');
-    try { Vibration.cancel(); } catch {}
-    if (ringtonePlayerRef.current) {
-      try {
-        if (typeof ringtonePlayerRef.current.pause === 'function') ringtonePlayerRef.current.pause();
-        if (typeof ringtonePlayerRef.current.remove === 'function') ringtonePlayerRef.current.remove();
-      } catch (e) {}
-      ringtonePlayerRef.current = null;
-    }
-    audioEngineRef.current?.unlockAudio();
-    try {
-      const { AudioModule } = await import('expo-audio');
-      if (AudioModule?.setAudioModeAsync) {
-        await AudioModule.setAudioModeAsync({
-          playsInSilentMode: true,
-          interruptionMode: 'doNotMix',
-          allowsRecording: false,
-          shouldRouteThroughEarpiece: true,
-        });
-      }
-    } catch {}
-    setIsSpeakerOn(false);
-    const activeCall = incomingCallRef.current;
-    const activeSocket = socketRef.current;
-    if (activeCall?.callerId && activeSocket) {
-      console.log('[VoIP RN] Emitting call-answered to callerId:', activeCall.callerId);
-      activeSocket.emit('call-answered', {
-        callerId: activeCall.callerId,
-        callId: activeCall.callId
-      });
-    }
     acceptCall();
   };
 

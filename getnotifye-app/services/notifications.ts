@@ -4,34 +4,135 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 import api from './api';
 
+export const CALL_CATEGORY_ID = 'call_actions';
+
+let isAppInCall = false;
+let currentActiveConversationId: string | null = null;
+let currentPushToken: string | null = null;
+
+export function setAppCallActiveState(inCall: boolean) {
+  isAppInCall = inCall;
+}
+
+export function setActiveConversationId(convId: string | null) {
+  currentActiveConversationId = convId;
+}
+
+export function getCurrentPushToken(): string | null {
+  return currentPushToken;
+}
+
 // Configure notification behavior when app is in foreground
 Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: true,
-    shouldShowBanner: true,
-    shouldShowList: true,
-    priority: Notifications.AndroidNotificationPriority.MAX,
-  }),
+  handleNotification: async (notification) => {
+    const data = (notification.request.content.data || {}) as Record<string, any>;
+
+    // 1. Silent dismissals for call cancellations / ended
+    if (data.type === 'CALL_ENDED' || data.type === 'CALL_CANCELLED') {
+      try {
+        await Notifications.dismissAllNotificationsAsync();
+      } catch {}
+      return {
+        shouldShowAlert: false,
+        shouldPlaySound: false,
+        shouldSetBadge: false,
+        shouldShowBanner: false,
+        shouldShowList: false,
+      };
+    }
+
+    // 2. Incoming call handling
+    if (data.type === 'CALL') {
+      // If the in-app call modal is already active in the foreground, suppress duplicate OS heads-up banner
+      if (isAppInCall) {
+        return {
+          shouldShowAlert: false,
+          shouldPlaySound: false,
+          shouldSetBadge: false,
+          shouldShowBanner: false,
+          shouldShowList: false,
+        };
+      }
+      return {
+        shouldShowAlert: true,
+        shouldPlaySound: true,
+        shouldSetBadge: true,
+        shouldShowBanner: true,
+        shouldShowList: true,
+        priority: Notifications.AndroidNotificationPriority.MAX,
+      };
+    }
+
+    // 3. Message handling: suppress notification if user is actively viewing this exact conversation
+    if (data.type === 'MESSAGE' && data.conversationId && currentActiveConversationId === data.conversationId) {
+      return {
+        shouldShowAlert: false,
+        shouldPlaySound: false,
+        shouldSetBadge: false,
+        shouldShowBanner: false,
+        shouldShowList: false,
+      };
+    }
+
+    // Default notifications
+    return {
+      shouldShowAlert: true,
+      shouldPlaySound: true,
+      shouldSetBadge: true,
+      shouldShowBanner: true,
+      shouldShowList: true,
+      priority: Notifications.AndroidNotificationPriority.HIGH,
+    };
+  },
 });
+
+export async function setupNotificationCategories() {
+  try {
+    await Notifications.setNotificationCategoryAsync(CALL_CATEGORY_ID, [
+      {
+        identifier: 'ANSWER',
+        buttonTitle: 'Answer 📞',
+        options: {
+          opensAppToForeground: true,
+        },
+      },
+      {
+        identifier: 'DECLINE',
+        buttonTitle: 'Decline ❌',
+        options: {
+          isDestructive: true,
+          opensAppToForeground: false,
+        },
+      },
+    ]);
+  } catch (err: any) {
+    console.warn('[Push] Error setting up notification categories:', err?.message || err);
+  }
+}
 
 export async function registerForPushNotificationsAsync(): Promise<string | null> {
   let token: string | null = null;
 
   try {
-    // Setup Android notification channels with MAX priority for incoming calls
+    // 1. Register interactive notification categories (Answer/Decline buttons)
+    await setupNotificationCategories();
+
+    // 2. Setup Android notification channels with MAX priority & ringtone usage for calls
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('calls', {
         name: 'Incoming Vehicle Calls',
         importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 500, 250, 500],
+        vibrationPattern: [0, 500, 250, 500, 250, 500],
         lightColor: '#ef4444',
         sound: 'default',
         enableVibrate: true,
         showBadge: true,
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
         bypassDnd: true,
+        audioAttributes: {
+          usage: Notifications.AndroidAudioUsage.NOTIFICATION_RINGTONE,
+          contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+        },
       });
 
       await Notifications.setNotificationChannelAsync('messages', {
@@ -47,7 +148,7 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
     }
 
     if (!Device.isDevice) {
-      console.log('[Push] Must use physical device for Push Notifications');
+      console.log('[Push] Physical device required for push notifications');
       return null;
     }
 
@@ -73,6 +174,7 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
       projectId,
     });
     token = pushTokenData.data;
+    currentPushToken = token;
     console.log('[Push] Registered Expo push token:', token);
 
     // Register token with backend
@@ -86,4 +188,16 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
   }
 
   return token;
+}
+
+// Invalidate / unsubscribe push token on logout
+export async function unregisterPushTokenAsync(): Promise<void> {
+  try {
+    if (currentPushToken) {
+      await api.post('/push/unsubscribe', { endpoint: currentPushToken }).catch(() => {});
+      currentPushToken = null;
+    }
+  } catch (e) {
+    console.warn('[Push] Unregister error:', e);
+  }
 }

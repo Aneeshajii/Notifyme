@@ -14,7 +14,7 @@ if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
 /**
  * Sends push notifications to all registered devices for a user (both Expo Mobile & Web Push)
  */
-async function sendUserPushNotification(userId, { title, body, data = {}, channelId = 'default', priority = 'high' }) {
+async function sendUserPushNotification(userId, { title, body, data = {}, channelId = 'default', priority = 'high', categoryId, ttl }) {
     try {
         const subscriptions = await prisma.pushSubscription.findMany({
             where: { userId }
@@ -37,22 +37,34 @@ async function sendUserPushNotification(userId, { title, body, data = {}, channe
 
         // 1. Send to Expo Mobile Devices (High Priority with Sound & Heads-Up Alert)
         if (expoTokens.length > 0) {
-            const expoMessages = expoTokens.map(sub => ({
-                to: sub.endpoint,
-                title,
-                body,
-                sound: 'default',
-                priority: priority === 'high' ? 'high' : 'normal',
-                channelId: channelId,
-                data: {
-                    ...data,
+            const expoMessages = expoTokens.map(sub => {
+                const msg = {
+                    to: sub.endpoint,
                     title,
-                    body
+                    body,
+                    sound: 'default',
+                    priority: priority === 'high' ? 'high' : 'normal',
+                    channelId: channelId,
+                    _displayInForeground: true,
+                    data: {
+                        ...data,
+                        title,
+                        body
+                    }
+                };
+                const assignedCategory = categoryId || (channelId === 'calls' ? 'call_actions' : undefined);
+                if (assignedCategory) {
+                    msg.categoryId = assignedCategory;
                 }
-            }));
+                const assignedTtl = ttl || (channelId === 'calls' ? 45 : undefined);
+                if (assignedTtl) {
+                    msg.ttl = assignedTtl;
+                }
+                return msg;
+            });
 
             try {
-                await axios.post('https://exp.host/--/api/v2/push/send', expoMessages, {
+                const response = await axios.post('https://exp.host/--/api/v2/push/send', expoMessages, {
                     headers: {
                         'Accept': 'application/json',
                         'Accept-Encoding': 'gzip, deflate',
@@ -61,6 +73,20 @@ async function sendUserPushNotification(userId, { title, body, data = {}, channe
                     timeout: 5000
                 });
                 console.log(`[Push Service] Sent Expo push notification to ${expoTokens.length} device(s) for user ${userId}`);
+
+                // Invalidate tokens that are no longer registered (DeviceNotRegistered)
+                if (response.data && Array.isArray(response.data.data)) {
+                    for (let i = 0; i < response.data.data.length; i++) {
+                        const ticket = response.data.data[i];
+                        if (ticket.status === 'error' && ticket.details?.error === 'DeviceNotRegistered') {
+                            const staleToken = expoMessages[i]?.to;
+                            if (staleToken) {
+                                console.log(`[Push Service] Deleting stale push token: ${staleToken}`);
+                                await prisma.pushSubscription.deleteMany({ where: { endpoint: staleToken } }).catch(() => {});
+                            }
+                        }
+                    }
+                }
             } catch (expoErr) {
                 console.error('[Push Service] Expo push notification error:', expoErr.message);
             }

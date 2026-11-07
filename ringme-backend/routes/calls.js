@@ -89,4 +89,119 @@ router.get('/user', verifyToken, async (req, res) => {
     }
 });
 
+// POST /api/calls/reject - Reject an incoming call via REST API (used by notifications & background tasks)
+router.post('/reject', async (req, res) => {
+    try {
+        const { callId, callerId } = req.body;
+        const findCallSession = req.app.get('findCallSession');
+        const recordCallEvent = req.app.get('recordCallEvent');
+        const activeCalls = req.app.get('activeCalls');
+        const io = req.app.get('io');
+
+        const session = findCallSession ? findCallSession({ callId, socketId: callerId }) : null;
+        if (session && !session.logged) {
+            if (session.ringingTimer) {
+                clearTimeout(session.ringingTimer);
+                session.ringingTimer = null;
+            }
+            session.logged = true;
+            if (recordCallEvent) {
+                await recordCallEvent({
+                    tagId: session.tagId,
+                    ownerId: session.ownerId,
+                    scannerId: session.scannerId,
+                    status: 'rejected',
+                    duration: 0
+                });
+            }
+            if (activeCalls) activeCalls.delete(session.callerSocketId);
+        }
+        const target = session?.callerSocketId || callerId;
+        if (target && io) {
+            io.to(target).emit('call-rejected', { callId: session?.callId || callId });
+        }
+        res.json({ success: true, message: 'Call rejected successfully' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// POST /api/calls/answer - Acknowledge call answer via REST API
+router.post('/answer', async (req, res) => {
+    try {
+        const { callId, callerId } = req.body;
+        const findCallSession = req.app.get('findCallSession');
+        const io = req.app.get('io');
+
+        const session = findCallSession ? findCallSession({ callId, socketId: callerId }) : null;
+        if (session) {
+            if (session.ringingTimer) {
+                clearTimeout(session.ringingTimer);
+                session.ringingTimer = null;
+            }
+            session.status = 'answered';
+        }
+        const target = session?.callerSocketId || callerId;
+        if (target && io) {
+            io.to(target).emit('recipient-answered', {
+                callerId: target,
+                callId: session?.callId || callId
+            });
+        }
+        res.json({ success: true, message: 'Call answered acknowledged' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// POST /api/calls/end - Terminate an active or pending call
+router.post('/end', async (req, res) => {
+    try {
+        const { callId, callerId } = req.body;
+        const findCallSession = req.app.get('findCallSession');
+        const recordCallEvent = req.app.get('recordCallEvent');
+        const activeCalls = req.app.get('activeCalls');
+        const io = req.app.get('io');
+
+        const session = findCallSession ? findCallSession({ callId, socketId: callerId }) : null;
+        const endedPayload = { callId: session?.callId || callId };
+
+        if (session && !session.logged) {
+            if (session.ringingTimer) {
+                clearTimeout(session.ringingTimer);
+                session.ringingTimer = null;
+            }
+            session.logged = true;
+            let status = 'missed';
+            let duration = 0;
+            if (session.status === 'connected' && session.startedAt) {
+                status = 'completed';
+                duration = Math.max(1, Math.floor((Date.now() - session.startedAt) / 1000));
+            }
+            if (recordCallEvent) {
+                await recordCallEvent({
+                    tagId: session.tagId,
+                    ownerId: session.ownerId,
+                    scannerId: session.scannerId,
+                    status,
+                    duration
+                });
+            }
+            if (activeCalls) activeCalls.delete(session.callerSocketId);
+        }
+
+        if (session) {
+            if (session.callerSocketId && io) io.to(session.callerSocketId).emit('call-ended', endedPayload);
+            if (session.recipientSocketId && io) io.to(session.recipientSocketId).emit('call-ended', endedPayload);
+            if (session.ownerId && io) {
+                const oStr = session.ownerId.toString();
+                io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', endedPayload);
+            }
+        }
+        res.json({ success: true, message: 'Call ended' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 module.exports = router;

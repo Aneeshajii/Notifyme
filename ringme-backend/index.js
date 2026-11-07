@@ -23,7 +23,10 @@ const io = new Server(server, {
   cors: {
     origin: "*", 
     methods: ["GET", "POST"]
-  }
+  },
+  transports: ['polling', 'websocket'],
+  pingTimeout: 60000,
+  pingInterval: 25000
 });
 app.set('io', io);
 
@@ -177,6 +180,7 @@ io.on('connection', (socket) => {
 // In-memory active calls map:
 // Key: callerSocketId -> { callerSocketId, scannerId, tagId, ownerId, tagName, status, startedAt, ringingTimer, logged }
 const activeCalls = new Map();
+app.set('activeCalls', activeCalls);
 
 function findCallSession({ callId, socketId, userId } = {}) {
   if (callId) {
@@ -197,6 +201,7 @@ function findCallSession({ callId, socketId, userId } = {}) {
   }
   return null;
 }
+app.set('findCallSession', findCallSession);
 
 
 async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0 }) {
@@ -261,6 +266,7 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
     return null;
   }
 }
+app.set('recordCallEvent', recordCallEvent);
 
   // Pre-call ringing alert for instant recipient wake-up (eliminates ICE gathering delay)
   socket.on('call-ringing', async (data) => {
@@ -404,7 +410,9 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
             signal: data.signalData
           },
           channelId: 'calls',
-          priority: 'high'
+          priority: 'high',
+          categoryId: 'call_actions',
+          ttl: 45
         }).catch(err => console.error('[Push Service] Call push notification error:', err));
       } catch (pushErr) {
         console.error('[Push Service] Push dispatch error:', pushErr);
@@ -435,6 +443,21 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
           io.to(cur.callerSocketId).emit('owner-offline');
           const oStr = cur.ownerId.toString();
           io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', { callId: cur.callId });
+          try {
+            const { sendUserPushNotification } = require('./utils/pushHelper');
+            sendUserPushNotification(cur.ownerId, {
+              title: 'Missed Call',
+              body: `Missed call on "${cur.tagName}"`,
+              data: {
+                type: 'CALL_ENDED',
+                callId: cur.callId,
+                tagId: cur.tagId
+              },
+              channelId: 'calls',
+              priority: 'high',
+              ttl: 10
+            }).catch(() => {});
+          } catch (e) {}
           activeCalls.delete(cur.callerSocketId);
         }
       }, 45000);
@@ -558,6 +581,23 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
       if (session.ownerId) {
         const oStr = session.ownerId.toString();
         io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', endedPayload);
+        if (session.status === 'ringing') {
+          try {
+            const { sendUserPushNotification } = require('./utils/pushHelper');
+            sendUserPushNotification(session.ownerId, {
+              title: 'Call Cancelled',
+              body: `Caller cancelled call on "${session.tagName || 'Tag'}"`,
+              data: {
+                type: 'CALL_ENDED',
+                callId: session.callId,
+                tagId: session.tagId
+              },
+              channelId: 'calls',
+              priority: 'high',
+              ttl: 10
+            }).catch(() => {});
+          } catch (e) {}
+        }
       }
     } else if (data?.to) {
       const toStr = data.to.toString();

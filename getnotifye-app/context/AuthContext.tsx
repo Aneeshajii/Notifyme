@@ -4,7 +4,8 @@ import * as SecureStore from 'expo-secure-store';
 import { io, Socket } from 'socket.io-client';
 import api from '../services/api';
 import { SOCKET_URL } from '../constants/config';
-import { registerForPushNotificationsAsync } from '../services/notifications';
+import * as Notifications from 'expo-notifications';
+import { registerForPushNotificationsAsync, unregisterPushTokenAsync, setAppCallActiveState } from '../services/notifications';
 
 export type CallVisualState = 'idle' | 'ringing' | 'connecting' | 'connected' | 'reconnecting' | 'ended';
 
@@ -74,6 +75,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     incomingCallRef.current = incomingCall;
   }, [incomingCall]);
+  useEffect(() => {
+    setAppCallActiveState(callState !== 'idle');
+  }, [callState]);
 
   // Connect socket when user logs in
   const connectSocket = (userId: string, token: string) => {
@@ -128,6 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     s.on('call-ended', (data?: any) => {
       console.log('Call ended event received from server in mobile app:', data);
+      Notifications.dismissAllNotificationsAsync().catch(() => {});
       const activeCall = incomingCallRef.current;
       if (data?.callId && activeCall?.callId && data.callId !== activeCall.callId) {
         console.log('[VoIP RN] Ignoring stale call-ended event for callId:', data.callId, 'current:', activeCall.callId);
@@ -143,6 +148,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     s.on('call-rejected', (data?: any) => {
       console.log('Call rejected event received from server in mobile app:', data);
+      Notifications.dismissAllNotificationsAsync().catch(() => {});
       const activeCall = incomingCallRef.current;
       if (data?.callId && activeCall?.callId && data.callId !== activeCall.callId) {
         console.log('[VoIP RN] Ignoring stale call-rejected event for callId:', data.callId, 'current:', activeCall.callId);
@@ -173,6 +179,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         callId: active.callId
       });
     }
+    if (active?.callId || active?.callerId) {
+      api.post('/calls/reject', {
+        callerId: active.callerId,
+        callId: active.callId
+      }).catch(() => {});
+    }
+    Notifications.dismissAllNotificationsAsync().catch(() => {});
     setCallState('ended');
     setTimeout(() => {
       setIncomingCall(null);
@@ -190,6 +203,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         callId: active.callId
       });
     }
+    if (active?.callId || active?.callerId) {
+      api.post('/calls/end', {
+        callerId: active.callerId,
+        callId: active.callId
+      }).catch(() => {});
+    }
+    Notifications.dismissAllNotificationsAsync().catch(() => {});
     setCallState('ended');
     setTimeout(() => {
       setIncomingCall(null);
@@ -345,6 +365,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = async () => {
     try { await api.post('/auth/logout'); } catch {}
+    await unregisterPushTokenAsync().catch(() => {});
     await SecureStore.deleteItemAsync('userToken');
     await SecureStore.deleteItemAsync('refreshToken');
     socketRef.current?.disconnect();

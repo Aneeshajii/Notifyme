@@ -28,7 +28,9 @@
         "NSLocationWhenInUseUsageDescription": "GetNotifye uses your location to allow you to share your location with contacts in chat.",
         "UIBackgroundModes": [
           "remote-notification",
-          "fetch"
+          "fetch",
+          "audio",
+          "voip"
         ]
       },
       "privacyManifests": {
@@ -64,7 +66,11 @@
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        "android.permission.FOREGROUND_SERVICE_PHONE_CALL",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.USE_FULL_SCREEN_INTENT",
+        "android.permission.WAKE_LOCK"
       ]
     },
     "web": {

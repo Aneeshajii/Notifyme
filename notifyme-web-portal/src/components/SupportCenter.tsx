@@ -36,7 +36,12 @@ export default function SupportCenter({ user }: any) {
       if (user) {
           fetchTickets();
           
-          const socket = io(SOCKET_URL, { transports: ['websocket'] });
+          const socket = io(SOCKET_URL, {
+            transports: ['polling', 'websocket'],
+            reconnection: true,
+            reconnectionAttempts: Infinity,
+            reconnectionDelay: 1000,
+          });
           socket.on(`user-${user.id}-notification`, (data: any) => {
               if (data.type === 'ticket_reply' || data.type === 'ticket_closed') {
                   fetchTickets();
