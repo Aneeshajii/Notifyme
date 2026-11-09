@@ -4,7 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import api from '../../services/api';
-import { ApplePressable } from '../../components/AppleMotion';
+import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 
 export default function PrivacyScreen() {
   const router = useRouter();
@@ -132,7 +132,8 @@ export default function PrivacyScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.header}>
+      <LiquidScreen>
+        <View style={styles.header}>
         <ApplePressable onPress={handleBack} style={styles.backBtn} activeScale={0.92}>
           <Ionicons name="arrow-back" size={24} color="#0f172a" />
         </ApplePressable>
@@ -238,6 +239,7 @@ export default function PrivacyScreen() {
         </View>
 
       </ScrollView>
+      </LiquidScreen>
     </SafeAreaView>
   );
 }

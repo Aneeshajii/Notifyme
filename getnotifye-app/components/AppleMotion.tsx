@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useRef, useEffect } from 'react';
 import {
   StyleSheet,
   ViewStyle,
@@ -206,5 +206,43 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.65)',
   },
 });
+
+/**
+ * LiquidScreen: Ambient page container with critically-damped spring entrance.
+ * Prevents abrupt screen blinks and provides seamless fluid motion across all pages.
+ */
+export const LiquidScreen: React.FC<{ children: React.ReactNode; style?: StyleProp<ViewStyle> }> = ({
+  children,
+  style,
+}) => {
+  const opacityAnim = useRef(new Animated.Value(0)).current;
+  const translateYAnim = useRef(new Animated.Value(8)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.timing(opacityAnim, {
+        toValue: 1,
+        duration: 220,
+        useNativeDriver: true,
+      }),
+      Animated.spring(translateYAnim, {
+        toValue: 0,
+        ...ApplePhysics.criticallyDamped,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, []);
+
+  return (
+    <Animated.View
+      style={[
+        { flex: 1, opacity: opacityAnim, transform: [{ translateY: translateYAnim }] },
+        style,
+      ]}
+    >
+      {children}
+    </Animated.View>
+  );
+};
 
 export default ApplePressable;

@@ -6,7 +6,7 @@ import { useAuth } from '../../context/AuthContext';
 import { WEB_APP_URL } from '../../constants/config';
 import { useRouter } from 'expo-router';
 import api from '../../services/api';
-import { ApplePressable } from '../../components/AppleMotion';
+import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 
 export default function ProfileScreen() {
   const { user, logout } = useAuth();
@@ -77,7 +77,8 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.header}>
+      <LiquidScreen>
+        <View style={styles.header}>
         <Text style={styles.headerTitle}>Profile</Text>
       </View>
       <ScrollView contentContainerStyle={styles.scrollContent}>
@@ -236,6 +237,7 @@ export default function ProfileScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+      </LiquidScreen>
     </SafeAreaView>
   );
 }

@@ -9,7 +9,7 @@ import QRCode from 'react-native-qrcode-svg';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import { WEB_APP_URL } from '../../constants/config';
-import { ApplePressable } from '../../components/AppleMotion';
+import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 import { useRouter } from 'expo-router';
 
 const SCANNER_BASE = 'https://notifyme-pztc.vercel.app/scan';
@@ -112,7 +112,8 @@ export default function TagsScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <View style={styles.header}>
+      <LiquidScreen>
+        <View style={styles.header}>
         <View>
           <Text style={styles.title}>My QR Tags</Text>
           {isLimitReached && (
@@ -255,6 +256,7 @@ export default function TagsScreen() {
           </View>
         </View>
       </Modal>
+      </LiquidScreen>
     </SafeAreaView>
   );
 }

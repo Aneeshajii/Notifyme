@@ -6,7 +6,7 @@ import { API_BASE, RAZORPAY_KEY_ID } from '../../constants/config';
 import api from '../../services/api';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { ApplePressable } from '../../components/AppleMotion';
+import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 import { RazorpayModal, RazorpayOrderInfo } from '../../components/RazorpayModal';
 import { MyStickerOrderCard } from '../../components/MyStickerOrderCard';
 
@@ -128,7 +128,8 @@ export default function SubscriptionsScreen() {
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      <View style={styles.header}>
+      <LiquidScreen>
+        <View style={styles.header}>
         <ApplePressable onPress={handleBack} style={styles.backButton} activeScale={0.92}>
           <Ionicons name="arrow-back" size={24} color="#0f172a" />
         </ApplePressable>
@@ -323,6 +324,7 @@ export default function SubscriptionsScreen() {
         onSuccess={handlePaymentSuccess}
         onDismiss={handlePaymentDismiss}
       />
+      </LiquidScreen>
     </SafeAreaView>
   );
 }

@@ -1,13 +1,14 @@
 import React, { useCallback, useState, useEffect } from 'react';
 import {
   View, Text, ScrollView, StyleSheet,
-  RefreshControl, Image, Platform, Linking
+  RefreshControl, Image, Platform, Linking, DeviceEventEmitter
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from 'expo-router';
-import { ApplePressable } from '../../components/AppleMotion';
+import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 import api from '../../services/api';
 
 export default function DashboardScreen() {
@@ -57,24 +58,43 @@ export default function DashboardScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
-        contentContainerStyle={{ paddingBottom: 130 }} // Extra padding for the floating tab bar scanner
-      >
+      <LiquidScreen>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
+          contentContainerStyle={{ paddingBottom: 130 }} // Extra padding for the floating tab bar scanner
+        >
 
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.greeting}>{user?.name || 'Guest'},</Text>
-            <Text style={styles.subGreeting}>GetNotifye Welcomes you</Text>
+          <View style={styles.header}>
+            <View>
+              <Text style={styles.greeting}>{user?.name || 'Guest'},</Text>
+              <Text style={styles.subGreeting}>GetNotifye Welcomes you</Text>
+            </View>
+            <View style={styles.headerRightGroup}>
+              <ApplePressable
+                onPress={() => DeviceEventEmitter.emit('open-ai-assistant')}
+                activeScale={0.92}
+                style={styles.aiHeaderPill}
+              >
+                <LinearGradient
+                  colors={['#6366f1', '#8b5cf6', '#d946ef']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.aiHeaderGradient}
+                >
+                  <Ionicons name="sparkles" size={13} color="white" />
+                  <Text style={styles.aiHeaderText}>Ask AI</Text>
+                </LinearGradient>
+              </ApplePressable>
+
+              <ApplePressable onPress={() => router.push('/(app)/profile')} activeScale={0.92} style={styles.avatarWrapper}>
+                <Image 
+                  source={{ uri: user?.profilePicUrl || 'https://ui-avatars.com/api/?name=' + (user?.name || 'Guest') + '&background=random' }} 
+                  style={styles.avatar} 
+                />
+              </ApplePressable>
+            </View>
           </View>
-          <ApplePressable onPress={() => router.push('/(app)/profile')} activeScale={0.92} style={styles.avatarWrapper}>
-            <Image 
-              source={{ uri: user?.profilePicUrl || 'https://ui-avatars.com/api/?name=' + (user?.name || 'Guest') + '&background=random' }} 
-              style={styles.avatar} 
-            />
-          </ApplePressable>
-        </View>
 
         {/* Active Announcements Display */}
         {announcements.length > 0 && (
@@ -154,6 +174,7 @@ export default function DashboardScreen() {
         </View>
 
       </ScrollView>
+      </LiquidScreen>
     </SafeAreaView>
   );
 }
@@ -166,6 +187,33 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center'
+  },
+  headerRightGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  aiHeaderPill: {
+    borderRadius: 100,
+    overflow: 'hidden',
+    shadowColor: '#8b5cf6',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  aiHeaderGradient: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    gap: 5,
+  },
+  aiHeaderText: {
+    color: '#ffffff',
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: -0.2,
   },
   greeting: { fontSize: 28, fontWeight: '800', color: '#0f172a', letterSpacing: -1, marginBottom: 4 },
   subGreeting: { fontSize: 18, color: '#64748b', fontWeight: '500', letterSpacing: -0.4 },

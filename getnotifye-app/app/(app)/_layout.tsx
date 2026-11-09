@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Tabs, useRouter } from 'expo-router';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, Pressable, AppState } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, Pressable, AppState, DeviceEventEmitter } from 'react-native';
 import api from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
@@ -9,6 +9,7 @@ import { ApplePressable } from '../../components/AppleMotion';
 import { WebRTCAudioEngine, WebRTCAudioEngineRef } from '../../components/WebRTCAudioEngine';
 import { CallScreenModal } from '../../components/CallScreenModal';
 import { MobileDeliveryAddressModal } from '../../components/MobileDeliveryAddressModal';
+import { AIAssistantModal, FloatingAITrigger } from '../../components/AIAssistantModal';
 
 export default function AppLayout() {
   const {
@@ -36,11 +37,17 @@ export default function AppLayout() {
   const [callDuration, setCallDuration] = useState(0);
   const [isMuted, setIsMuted] = useState(false);
   const [isSpeakerOn, setIsSpeakerOn] = useState(false);
+  const [isAIOpen, setIsAIOpen] = useState(false);
   const audioEngineRef = useRef<WebRTCAudioEngineRef>(null);
   const incomingCallRef = useRef<any>(null);
   const socketRef = useRef<any>(null);
   const callStartedRef = useRef(false);
   const ringtonePlayerRef = useRef<any>(null);
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('open-ai-assistant', () => setIsAIOpen(true));
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     incomingCallRef.current = incomingCall;
@@ -360,7 +367,7 @@ export default function AppLayout() {
         tabBarLabelStyle: styles.tabLabel,
         lazy: false,
         freezeOnBlur: true,
-        animation: 'none',
+        animation: 'shift',
         tabBarButton: ({ ref, ...props }: any) => (
           <Pressable
             {...props}
@@ -519,6 +526,14 @@ export default function AppLayout() {
         refreshUserData();
       }}
     />
+
+    {/* Floating AI Assistant Trigger (hidden during active call) */}
+    {callState === 'idle' && !incomingCall && !callAccepted && (
+      <FloatingAITrigger onPress={() => setIsAIOpen(true)} />
+    )}
+
+    {/* GetNotifye AI Assistant Modal */}
+    <AIAssistantModal visible={isAIOpen} onClose={() => setIsAIOpen(false)} />
     </>
   );
 }
