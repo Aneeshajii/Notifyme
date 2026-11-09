@@ -783,18 +783,38 @@ async function autoExpireSubscriptions() {
         const now = new Date();
         const expiredUsers = await prisma.user.findMany({
             where: {
-                isPremium: true,
-                premiumExpiresAt: { lt: now }
+                OR: [
+                    { isPremium: true, premiumExpiresAt: { lt: now } },
+                    { isPremium: false, subscription: { price: { gt: 0 } } }
+                ]
             },
             include: { subscription: true, tags: true }
         });
 
         if (expiredUsers.length > 0) {
-            console.log(`[AutoExpire] Found ${expiredUsers.length} expired subscription(s). Revoking...`);
+            console.log(`[AutoExpire] Found ${expiredUsers.length} expired or orphaned subscription(s). Reverting to Basic...`);
+            let basicPlan = await prisma.subscriptionPlan.findFirst({
+                where: {
+                    OR: [
+                        { name: 'Basic' },
+                        { price: 0 }
+                    ],
+                    isActive: true
+                }
+            }).catch(() => null);
+            const basicPlanId = basicPlan ? basicPlan.id : null;
+
             for (const user of expiredUsers) {
+                const isStaff = user.role === 'MASTER_ADMIN' || user.role === 'ADMIN' || user.role === 'MODERATOR';
                 await prisma.user.update({
                     where: { id: user.id },
-                    data: { isPremium: false, premiumGrantType: null, premiumExpiresAt: null }
+                    data: {
+                        isPremium: false,
+                        premiumGrantType: null,
+                        premiumExpiresAt: null,
+                        subscriptionId: basicPlanId,
+                        role: isStaff ? user.role : 'FREE_USER'
+                    }
                 });
 
                 // Deactivate or cleanup excess tags beyond 1

@@ -113,10 +113,16 @@ export default function SubscriptionsScreen() {
     setActivePlan(null);
   };
 
-  const currentPlanId = user?.subscription?.planId || user?.subscriptionId;
-  const basicPlanId = plans.find(p => p.name.toLowerCase() === 'basic' || p.price === 0)?.id;
+  const isPaidActive = Boolean(
+    user?.isPremium &&
+    (!user?.premiumExpiresAt || new Date(user.premiumExpiresAt) >= new Date())
+  );
+  const basicPlan = plans.find(p => p.name.toLowerCase() === 'basic' || p.price === 0);
+  const basicPlanId = basicPlan?.id;
+  const currentPlanId = isPaidActive ? (user?.subscription?.planId || user?.subscriptionId) : null;
+
   const effectiveCurrentPlanId = currentPlanId || basicPlanId;
-  const currentPlan = plans.find(p => p.id === effectiveCurrentPlanId);
+  const currentPlan = isPaidActive ? (plans.find(p => p.id === effectiveCurrentPlanId) || basicPlan) : basicPlan;
 
   if (loading) {
     return (
@@ -165,9 +171,9 @@ export default function SubscriptionsScreen() {
               <View style={styles.currentPlanCol}>
                 <Text style={styles.currentPlanLabel}>STATUS</Text>
                 <View style={styles.statusRow}>
-                  {user?.isPremium && <Ionicons name="checkmark-circle" size={16} color="#10b981" />}
-                  <Text style={[styles.statusText, { color: user?.isPremium ? '#10b981' : '#64748b' }]}>
-                    {user?.isPremium ? 'Active' : 'Basic / Inactive'}
+                  <Ionicons name="checkmark-circle" size={16} color={isPaidActive ? '#10b981' : '#0ea5e9'} />
+                  <Text style={[styles.statusText, { color: isPaidActive ? '#10b981' : '#0ea5e9' }]}>
+                    {isPaidActive ? 'Active' : 'Basic (Free Plan)'}
                   </Text>
                 </View>
               </View>
@@ -177,7 +183,7 @@ export default function SubscriptionsScreen() {
               <View style={styles.currentPlanCol}>
                 <Text style={styles.currentPlanLabel}>RENEWAL / EXPIRY</Text>
                 <Text style={styles.currentPlanValue}>
-                  {user?.premiumExpiresAt ? new Date(user.premiumExpiresAt).toLocaleDateString() : 'N/A'}
+                  {isPaidActive && user?.premiumExpiresAt ? new Date(user.premiumExpiresAt).toLocaleDateString() : 'Lifetime Free'}
                 </Text>
               </View>
               {Boolean(user?.isPremium) && (
@@ -202,8 +208,7 @@ export default function SubscriptionsScreen() {
           {plans.map((plan) => {
             const isCurrent = effectiveCurrentPlanId === plan.id;
             const isBasic = plan.price === 0 || plan.name.toLowerCase() === 'basic';
-            const currentPrice = currentPlan?.price ?? 0;
-            const isPaidActive = Boolean(user?.isPremium && currentPrice > 0);
+            const currentPrice = isPaidActive ? (currentPlan?.price ?? 0) : 0;
             const isBasicLocked = isPaidActive && isBasic;
             const isBtnDisabled = isCurrent || isProcessing || isBasicLocked;
 

@@ -81,8 +81,14 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
     return () => clearTimeout(timer);
   }, [countdown]);
   
-  const currentPlanId = profileData?.subscriptionId;
-  const basicPlanId = plans.find(p => p.name.toLowerCase() === 'basic' || p.price === 0)?.id;
+  const isPaidActive = Boolean(
+    profileData?.isPremium &&
+    (!profileData?.premiumExpiresAt || new Date(profileData.premiumExpiresAt) >= new Date())
+  );
+  const basicPlan = plans.find(p => p.name.toLowerCase() === 'basic' || p.price === 0);
+  const basicPlanId = basicPlan?.id;
+  const currentPlanId = isPaidActive ? profileData?.subscriptionId : null;
+
   const effectiveCurrentPlanId = currentPlanId || basicPlanId;
 
   useEffect(() => {
@@ -317,7 +323,7 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
         }
     };
 
-  const currentPlan = plans.find(p => p.id === currentPlanId);
+  const currentPlan = isPaidActive ? (plans.find(p => p.id === currentPlanId) || basicPlan || { name: 'Basic', price: 0 }) : (basicPlan || { name: 'Basic', price: 0 });
 
   const handleReturnToApp = () => {
       // Basic deep linking back to the app (will fail gracefully if not installed on standard OS, though on some it might show an error)
@@ -350,15 +356,15 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
                 </div>
                 <div>
                     <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: '600' }}>Status</div>
-                    <div style={{ fontSize: '16px', fontWeight: '700', color: profileData?.isPremium ? '#10b981' : '#64748b', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                        {profileData?.isPremium && <CheckCircle size={16} />}
-                        {profileData?.isPremium ? 'Active' : 'Basic / Inactive'}
+                    <div style={{ fontSize: '16px', fontWeight: '700', color: isPaidActive ? '#10b981' : '#0ea5e9', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <CheckCircle size={16} />
+                        {isPaidActive ? 'Active' : 'Basic (Free Plan)'}
                     </div>
                 </div>
                 <div>
                     <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: '600' }}>Renewal / Expiry</div>
                     <div style={{ fontSize: '16px', fontWeight: '700', color: '#0f172a' }}>
-                        {profileData?.premiumExpiresAt ? new Date(profileData.premiumExpiresAt).toLocaleDateString() : 'N/A'}
+                        {isPaidActive && profileData?.premiumExpiresAt ? new Date(profileData.premiumExpiresAt).toLocaleDateString() : 'Lifetime Free'}
                     </div>
                 </div>
             </div>
@@ -383,8 +389,8 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
               const targetPlanName = new URLSearchParams(window.location.search).get('plan');
               const isTarget = targetPlanName && plan.name.toLowerCase() === targetPlanName.toLowerCase();
               const isBasic = plan.price === 0 || plan.name.toLowerCase() === 'basic';
-              const currentPrice = currentPlan?.price ?? 0;
-              const isPaidActive = Boolean(profileData?.isPremium && currentPrice > 0);
+              const currentPrice = isPaidActive ? (currentPlan?.price ?? 0) : 0;
+
               const isHigherPlan = plan.price > currentPrice;
               // If user is currently on an active paid plan, disable manually reverting to Basic
               const isBasicLocked = isPaidActive && isBasic;

@@ -81,6 +81,42 @@ async function cleanupExcessTags(userId) {
 }
 
 // Helper to create tokens
+// Automatically fallback expired or un-renewed paid subscriptions to the default Basic plan
+async function normalizeExpiredUser(user) {
+    if (!user) return user;
+    const now = new Date();
+    const isExpired = Boolean(user.isPremium && user.premiumExpiresAt && new Date(user.premiumExpiresAt) < now);
+    const hasOrphanedPaidPlan = Boolean(!user.isPremium && user.subscription && (user.subscription.price > 0 || user.subscription.name?.toLowerCase() !== 'basic'));
+
+    if (isExpired || hasOrphanedPaidPlan) {
+        let basicPlan = await prisma.subscriptionPlan.findFirst({
+            where: {
+                OR: [
+                    { name: 'Basic' },
+                    { price: 0 }
+                ],
+                isActive: true
+            }
+        }).catch(() => null);
+
+        const isStaff = user.role === 'MASTER_ADMIN' || user.role === 'ADMIN' || user.role === 'MODERATOR';
+        const updated = await prisma.user.update({
+            where: { id: user.id },
+            data: {
+                isPremium: false,
+                premiumGrantType: null,
+                premiumExpiresAt: null,
+                subscriptionId: basicPlan ? basicPlan.id : null,
+                role: isStaff ? user.role : 'FREE_USER'
+            },
+            include: { subscription: true, tags: true }
+        });
+        await cleanupExcessTags(user.id).catch(() => {});
+        return updated;
+    }
+    return user;
+}
+
 const generateTokens = (user) => {
     const payload = { id: user.id, role: user.role, email: user.email };
     const accessToken = jwt.sign(payload, JWT_SECRET, { expiresIn: '30d' }); // 30 days access
@@ -110,13 +146,14 @@ router.post('/web-handoff/exchange', async (req, res) => {
             return res.status(400).json({ message: 'Invalid token type' });
         }
 
-        const user = await prisma.user.findUnique({ 
+        let user = await prisma.user.findUnique({ 
             where: { id: decoded.id },
             include: { subscription: true }
         });
         
         if (!user) return res.status(404).json({ message: 'User not found' });
 
+        user = await normalizeExpiredUser(user);
         const tokens = generateTokens(user);
         res.json({ user, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
     } catch (e) {
@@ -139,7 +176,8 @@ router.post('/register', authLimiter, async (req, res) => {
       if (user) {
         if (googleId) {
             // Already exists, just log them in if google
-            const tokens = generateTokens(user);
+            user = await normalizeExpiredUser(user);
+        const tokens = generateTokens(user);
             return res.json({ message: 'User already exists', user, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
         }
         return res.status(400).json({ message: 'User already exists' });
@@ -293,7 +331,7 @@ router.post('/login', loginLimiter, async (req, res) => {
             });
         }
         
-        const user = await prisma.user.findUnique({ 
+        let user = await prisma.user.findUnique({ 
             where: { email: normalizedEmail },
             include: { subscription: true, tags: true }
         });
@@ -471,7 +509,7 @@ router.post('/forgot-password', async (req, res) => {
         const { email } = req.body;
         if (!email) return res.status(400).json({ error: 'Email is required' });
 
-        const user = await prisma.user.findUnique({ where: { email } });
+        let user = await prisma.user.findUnique({ where: { email } });
         if (!user) {
             // Return success even if user not found for security reasons
             return res.json({ message: 'If that email is registered, a reset code has been sent.' });
@@ -524,7 +562,7 @@ router.post('/reset-password', async (req, res) => {
             return res.status(400).json({ error: 'Email, OTP, and new password are required' });
         }
 
-        const user = await prisma.user.findUnique({ where: { email } });
+        let user = await prisma.user.findUnique({ where: { email } });
         if (!user) return res.status(400).json({ error: 'Invalid request' });
 
         const cleanOtp = otp.toString().trim();
@@ -572,7 +610,7 @@ router.post('/reset-password', async (req, res) => {
 // POST /api/auth/mfa/setup
 router.post('/mfa/setup', verifyToken, async (req, res) => {
     try {
-        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        let user = await prisma.user.findUnique({ where: { id: req.user.id } });
         if (!user) return res.status(404).json({ message: 'User not found' });
 
         const secret = otplib.generateSecret();
@@ -603,7 +641,7 @@ router.post('/mfa/verify-setup', verifyToken, async (req, res) => {
         const { token } = req.body;
         if (!token) return res.status(400).json({ message: 'Token is required' });
 
-        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        let user = await prisma.user.findUnique({ where: { id: req.user.id } });
         if (!user || !user.mfaSecret) return res.status(400).json({ message: 'MFA not initiated' });
 
         const verifyResult = await otplib.verify({ token: String(token).trim(), secret: user.mfaSecret });
@@ -624,7 +662,7 @@ router.post('/mfa/verify-setup', verifyToken, async (req, res) => {
 router.post('/mfa/disable', verifyToken, async (req, res) => {
     try {
         const { token, password } = req.body;
-        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        let user = await prisma.user.findUnique({ where: { id: req.user.id } });
         if (!user) return res.status(404).json({ message: 'User not found' });
 
         let verified = false;
@@ -661,7 +699,7 @@ router.post('/login/verify-mfa', async (req, res) => {
         const decoded = jwt.verify(mfaTempToken, JWT_SECRET);
         if (!decoded.mfaPending) return res.status(401).json({ message: 'Invalid temp token' });
 
-        const user = await prisma.user.findUnique({ 
+        let user = await prisma.user.findUnique({ 
             where: { id: decoded.id },
             include: { subscription: true, tags: true }
         });
@@ -670,6 +708,7 @@ router.post('/login/verify-mfa', async (req, res) => {
         const verifyResult = await otplib.verify({ token: String(token).trim(), secret: user.mfaSecret });
         if (!verifyResult || !verifyResult.valid) return res.status(401).json({ message: 'Invalid MFA token' });
 
+        user = await normalizeExpiredUser(user);
         const tokens = generateTokens(user);
         const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
         
@@ -809,6 +848,7 @@ router.post('/google/verify', async (req, res) => {
             return res.status(403).json({ message: 'Account suspended. Contact support.' });
         }
 
+        user = await normalizeExpiredUser(user);
         const tokens = generateTokens(user);
         const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
 
@@ -913,6 +953,7 @@ router.post('/apple/verify', async (req, res) => {
             return res.status(403).json({ message: 'Account suspended. Contact support.' });
         }
 
+        user = await normalizeExpiredUser(user);
         const tokens = generateTokens(user);
         const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
@@ -989,7 +1030,8 @@ router.get('/me', verifyToken, async (req, res) => {
         }
 
         const now = new Date();
-        if (user.isPremium && user.premiumExpiresAt && new Date(user.premiumExpiresAt) < now) {
+        user = await normalizeExpiredUser(user);
+        if (false) {
             user = await prisma.user.update({
                 where: { id: user.id },
                 data: { isPremium: false, premiumGrantType: null, premiumExpiresAt: null },
@@ -1685,7 +1727,7 @@ router.get('/audit-logs', verifyToken, requireRole('MASTER_ADMIN'), async (req, 
 // GET /api/auth/privacy
 router.get('/privacy', verifyToken, async (req, res) => {
     try {
-        const user = await prisma.user.findUnique({
+        let user = await prisma.user.findUnique({
             where: { id: req.user.id },
             select: {
                 hideEmail: true,
@@ -1834,7 +1876,7 @@ router.post('/verify-email', async (req, res) => {
             return res.status(400).json({ message: 'Invalid token type' });
         }
 
-        const user = await prisma.user.findUnique({ where: { id: decoded.userId } });
+        let user = await prisma.user.findUnique({ where: { id: decoded.userId } });
         if (!user) return res.status(404).json({ message: 'User not found' });
         
         if (user.email !== decoded.email) {
@@ -1859,7 +1901,7 @@ router.post('/verify-email', async (req, res) => {
 // POST /api/auth/resend-verification
 router.post('/resend-verification', verifyToken, authLimiter, async (req, res) => {
     try {
-        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+        let user = await prisma.user.findUnique({ where: { id: req.user.id } });
         if (!user) return res.status(404).json({ message: 'User not found' });
         
         if (user.emailVerified) {
