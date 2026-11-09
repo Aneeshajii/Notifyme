@@ -62,7 +62,7 @@ export default function AppLayout() {
     let timer: any = null;
     if (callState === 'connected') {
       timer = setInterval(() => setCallDuration(prev => prev + 1), 1000);
-    } else if (callState === 'idle' || callState === 'ended') {
+    } else if (callState === 'idle' || callState === 'ended' || callState === 'failed') {
       setCallDuration(0);
       setIsMuted(false);
       setIsSpeakerOn(false);
@@ -120,7 +120,7 @@ export default function AppLayout() {
         console.log('Initiating audio engine connection for callerId:', incomingCall.callerId);
         audioEngineRef.current?.startCall(incomingCall.signal);
       }
-    } else if (callState === 'idle' || callState === 'ended') {
+    } else if (callState === 'idle' || callState === 'ended' || callState === 'failed') {
       callStartedRef.current = false;
     }
   }, [incomingCall?.signal, callState]);
@@ -186,6 +186,13 @@ export default function AppLayout() {
       setCallAccepted(true);
     } else if (state === 'disconnected') {
       console.log('[VoIP RN] WebRTC transient disconnect, retaining call screen');
+      setCallState('reconnecting');
+    } else if (state === 'failed') {
+      console.log('[VoIP RN] WebRTC connection failed');
+      setCallState('failed');
+      setTimeout(() => {
+        handleEndCall();
+      }, 1500);
     }
   };
 

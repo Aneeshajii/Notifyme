@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useEffect } from 'react';
 import {
   Modal,
   View,
@@ -6,13 +6,22 @@ import {
   StyleSheet,
   Platform,
   StatusBar,
+  Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { ApplePressable } from './AppleMotion';
 
-export type CallVisualState = 'ringing' | 'connecting' | 'connected' | 'reconnecting' | 'ended';
+export type CallVisualState =
+  | 'idle'
+  | 'initiating'
+  | 'calling'
+  | 'ringing'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'ended'
+  | 'failed';
 
 export interface CallScreenModalProps {
   visible: boolean;
@@ -43,6 +52,32 @@ export const CallScreenModal: React.FC<CallScreenModalProps> = ({
   onToggleMute,
   onToggleSpeaker,
 }) => {
+  const pulseAnim = useRef(new Animated.Value(0)).current;
+
+  // Subtle natural breathing pulse for incoming ring state
+  useEffect(() => {
+    if (state === 'ringing') {
+      const loop = Animated.loop(
+        Animated.sequence([
+          Animated.timing(pulseAnim, {
+            toValue: 1,
+            duration: 1400,
+            useNativeDriver: true,
+          }),
+          Animated.timing(pulseAnim, {
+            toValue: 0,
+            duration: 1400,
+            useNativeDriver: true,
+          }),
+        ])
+      );
+      loop.start();
+      return () => loop.stop();
+    } else {
+      pulseAnim.setValue(0);
+    }
+  }, [state]);
+
   if (!visible) return null;
 
   const formatDuration = (secs: number) => {
@@ -52,82 +87,96 @@ export const CallScreenModal: React.FC<CallScreenModalProps> = ({
   };
 
   const isIncoming = state === 'ringing';
-  const isEnded = state === 'ended';
+  const isTerminal = state === 'ended' || state === 'failed';
+
+  const pulseScale = pulseAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.14],
+  });
+
+  const pulseOpacity = pulseAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.35, 0],
+  });
 
   return (
     <Modal
       visible={visible}
-      transparent={true}
+      transparent={false}
       animationType="fade"
       statusBarTranslucent={true}
     >
-      <StatusBar barStyle="light-content" backgroundColor="#0b0f19" />
-      <LinearGradient
-        colors={['#0f172a', '#1e1b4b', '#0b0f19']}
-        start={{ x: 0.5, y: 0 }}
-        end={{ x: 0.5, y: 1 }}
-        style={styles.gradientContainer}
-      >
+      <StatusBar barStyle="light-content" backgroundColor="#000000" />
+      <View style={styles.container}>
         <SafeAreaView style={styles.safeArea}>
-          {/* Header Badge */}
-          <View style={styles.headerBadgeRow}>
-            <View style={styles.secureBadge}>
-              <Ionicons name="shield-checkmark" size={13} color="#10b981" />
-              <Text style={styles.secureBadgeText}>End-to-End Encrypted</Text>
+          {/* Minimal GetNotifye Identity Bar */}
+          <View style={styles.topBar}>
+            <View style={styles.brandRow}>
+              <Ionicons name="lock-closed-outline" size={13} color="#9ca3af" />
+              <Text style={styles.brandText}>GetNotifye Internet Call</Text>
             </View>
           </View>
 
-          {/* Caller Identity Section */}
-          <View style={styles.callerSection}>
-            <View style={styles.avatarGlow}>
-              <View style={styles.avatarInner}>
-                <Ionicons name="person" size={54} color="#f8fafc" />
+          {/* Recipient / Caller Identity Section */}
+          <View style={styles.identitySection}>
+            {/* Minimal Avatar with Ambient Subtle Ring */}
+            <View style={styles.avatarWrapper}>
+              {isIncoming && (
+                <Animated.View
+                  style={[
+                    styles.pulseRing,
+                    {
+                      transform: [{ scale: pulseScale }],
+                      opacity: pulseOpacity,
+                    },
+                  ]}
+                />
+              )}
+              <View style={styles.avatarCircle}>
+                <Ionicons name="person" size={46} color="#e5e5e5" />
               </View>
             </View>
 
+            {/* Caller / Recipient Name */}
             <Text style={styles.callerName} numberOfLines={1}>
-              {callerName || 'Anonymous Scanner'}
+              {callerName || 'Anonymous Caller'}
             </Text>
 
+            {/* Tag Identity */}
             {!!tagName && (
-              <View style={styles.tagBadge}>
-                <Ionicons name="pricetag-outline" size={13} color="#a5b4fc" />
-                <Text style={styles.tagBadgeText} numberOfLines={1}>
-                  {tagName}
-                </Text>
-              </View>
+              <Text style={styles.tagName} numberOfLines={1}>
+                {tagName}
+              </Text>
             )}
 
-            {/* State & Duration Label */}
-            <View style={styles.stateContainer}>
+            {/* Accurate Call Status Label */}
+            <View style={styles.stateWrapper}>
+              {state === 'initiating' && (
+                <Text style={styles.stateSubtitle}>Initiating Call...</Text>
+              )}
+              {state === 'calling' && (
+                <Text style={styles.stateSubtitle}>Calling...</Text>
+              )}
               {state === 'ringing' && (
-                <Text style={styles.stateSubtitle}>GetNotifye Voice Call...</Text>
+                <Text style={styles.stateSubtitle}>Incoming Internet Call</Text>
               )}
               {state === 'connecting' && (
-                <View style={styles.statusPill}>
-                  <Ionicons name="sync-outline" size={14} color="#38bdf8" />
-                  <Text style={[styles.stateSubtitle, { color: '#38bdf8', marginLeft: 6 }]}>
-                    Connecting secure channel...
-                  </Text>
-                </View>
+                <Text style={styles.stateSubtitle}>Connecting...</Text>
               )}
               {state === 'connected' && (
-                <View style={styles.statusPill}>
-                  <View style={styles.greenPulseDot} />
-                  <Text style={styles.durationText}>{formatDuration(callDuration)}</Text>
-                </View>
+                <Text style={styles.timerText}>{formatDuration(callDuration)}</Text>
               )}
               {state === 'reconnecting' && (
-                <View style={styles.statusPill}>
-                  <Ionicons name="warning-outline" size={14} color="#fbbf24" />
-                  <Text style={[styles.stateSubtitle, { color: '#fbbf24', marginLeft: 6 }]}>
-                    Reconnecting...
-                  </Text>
-                </View>
+                <Text style={[styles.stateSubtitle, styles.reconnectingText]}>
+                  Reconnecting...
+                </Text>
               )}
               {state === 'ended' && (
-                <Text style={[styles.stateSubtitle, { color: '#f87171' }]}>
-                  Call Ended
+                <Text style={styles.stateSubtitle}>Call Ended</Text>
+              )}
+              {state === 'failed' && (
+                <Text style={[styles.stateSubtitle, styles.failedText]}>
+                  Call Failed
                 </Text>
               )}
             </View>
@@ -136,39 +185,40 @@ export const CallScreenModal: React.FC<CallScreenModalProps> = ({
           {/* Action Controls Section */}
           <View style={styles.controlsSection}>
             {isIncoming ? (
-              /* INCOMING CALL CONTROLS (Decline / Answer) */
-              <View style={styles.incomingButtonsRow}>
+              /* INCOMING CALL CONTROLS: Decline and Answer */
+              <View style={styles.incomingRow}>
                 <View style={styles.actionCol}>
                   <ApplePressable
-                    style={[styles.circularBtn, styles.declineBtn]}
+                    style={[styles.callBtn, styles.declineBtn]}
                     onPress={onDecline}
-                    activeScale={0.88}
+                    activeScale={0.9}
                   >
                     <Ionicons
                       name="call"
                       size={32}
-                      color="#fff"
+                      color="#ffffff"
                       style={{ transform: [{ rotate: '135deg' }] }}
                     />
                   </ApplePressable>
-                  <Text style={styles.buttonLabel}>Decline</Text>
+                  <Text style={styles.controlLabel}>Decline</Text>
                 </View>
 
                 <View style={styles.actionCol}>
                   <ApplePressable
-                    style={[styles.circularBtn, styles.acceptBtn]}
+                    style={[styles.callBtn, styles.answerBtn]}
                     onPress={onAccept}
-                    activeScale={0.88}
+                    activeScale={0.9}
                   >
-                    <Ionicons name="call" size={32} color="#fff" />
+                    <Ionicons name="call" size={32} color="#ffffff" />
                   </ApplePressable>
-                  <Text style={styles.buttonLabel}>Answer</Text>
+                  <Text style={styles.controlLabel}>Answer</Text>
                 </View>
               </View>
-            ) : !isEnded ? (
-              /* ACTIVE CALL CONTROLS (Mute / Speaker / End) */
-              <View style={styles.activeCallContainer}>
-                <View style={styles.utilityControlsRow}>
+            ) : !isTerminal ? (
+              /* ACTIVE / CONNECTING CALL CONTROLS */
+              <View style={styles.activeContainer}>
+                {/* Utility Controls Row */}
+                <View style={styles.utilityRow}>
                   {/* Mute Toggle */}
                   <View style={styles.actionCol}>
                     <ApplePressable
@@ -181,8 +231,8 @@ export const CallScreenModal: React.FC<CallScreenModalProps> = ({
                     >
                       <Ionicons
                         name={isMuted ? 'mic-off' : 'mic'}
-                        size={28}
-                        color={isMuted ? '#0f172a' : '#fff'}
+                        size={26}
+                        color={isMuted ? '#000000' : '#ffffff'}
                       />
                     </ApplePressable>
                     <Text style={styles.utilityLabel}>
@@ -202,8 +252,8 @@ export const CallScreenModal: React.FC<CallScreenModalProps> = ({
                     >
                       <Ionicons
                         name={isSpeakerOn ? 'volume-high' : 'volume-medium'}
-                        size={28}
-                        color={isSpeakerOn ? '#0f172a' : '#fff'}
+                        size={26}
+                        color={isSpeakerOn ? '#000000' : '#ffffff'}
                       />
                     </ApplePressable>
                     <Text style={styles.utilityLabel}>
@@ -212,179 +262,159 @@ export const CallScreenModal: React.FC<CallScreenModalProps> = ({
                   </View>
                 </View>
 
-                {/* Big End Call Button */}
-                <View style={styles.endCallWrapper}>
+                {/* End Call Button */}
+                <View style={styles.actionCol}>
                   <ApplePressable
-                    style={[styles.circularBtn, styles.endCallBtn]}
+                    style={[styles.callBtn, styles.endCallBtn]}
                     onPress={onEndCall}
-                    activeScale={0.88}
+                    activeScale={0.9}
                   >
                     <Ionicons
                       name="call"
                       size={32}
-                      color="#fff"
+                      color="#ffffff"
                       style={{ transform: [{ rotate: '135deg' }] }}
                     />
                   </ApplePressable>
-                  <Text style={styles.buttonLabel}>End Call</Text>
+                  <Text style={styles.controlLabel}>End Call</Text>
                 </View>
               </View>
             ) : null}
           </View>
         </SafeAreaView>
-      </LinearGradient>
+      </View>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  gradientContainer: {
+  container: {
     flex: 1,
+    backgroundColor: '#000000',
   },
   safeArea: {
     flex: 1,
     justifyContent: 'space-between',
-    paddingHorizontal: 24,
+    paddingHorizontal: 32,
     paddingTop: Platform.OS === 'android' ? 24 : 12,
-    paddingBottom: 40,
+    paddingBottom: Platform.OS === 'ios' ? 44 : 36,
   },
-  headerBadgeRow: {
+  topBar: {
     alignItems: 'center',
     paddingTop: 8,
   },
-  secureBadge: {
+  brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
   },
-  secureBadgeText: {
-    color: '#e2e8f0',
+  brandText: {
+    color: '#9ca3af',
     fontSize: 12,
-    fontWeight: '600',
-    letterSpacing: 0.2,
+    fontWeight: '500',
+    letterSpacing: 0.3,
   },
-  callerSection: {
+  identitySection: {
     alignItems: 'center',
-    marginTop: 20,
+    marginTop: 16,
   },
-  avatarGlow: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
-    backgroundColor: 'rgba(99, 102, 241, 0.15)',
+  avatarWrapper: {
+    position: 'relative',
+    width: 104,
+    height: 104,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 24,
-    borderWidth: 2,
-    borderColor: 'rgba(129, 140, 248, 0.3)',
+    marginBottom: 20,
   },
-  avatarInner: {
+  pulseRing: {
+    position: 'absolute',
+    width: 104,
+    height: 104,
+    borderRadius: 52,
+    borderWidth: 2,
+    borderColor: '#ffffff',
+  },
+  avatarCircle: {
     width: 96,
     height: 96,
     borderRadius: 48,
-    backgroundColor: '#312e81',
+    backgroundColor: '#1c1c1e',
+    borderWidth: 1,
+    borderColor: '#2c2c2e',
     justifyContent: 'center',
     alignItems: 'center',
   },
   callerName: {
     fontSize: 28,
-    fontWeight: '800',
+    fontWeight: '600',
     color: '#ffffff',
     textAlign: 'center',
-    letterSpacing: -0.5,
-    marginBottom: 8,
+    letterSpacing: -0.4,
+    marginBottom: 4,
   },
-  tagBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: 'rgba(79, 70, 229, 0.2)',
-    paddingHorizontal: 14,
-    paddingVertical: 5,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: 'rgba(129, 140, 248, 0.25)',
-    marginBottom: 16,
+  tagName: {
+    fontSize: 15,
+    color: '#9ca3af',
+    fontWeight: '400',
+    textAlign: 'center',
+    marginBottom: 10,
   },
-  tagBadgeText: {
-    color: '#c7d2fe',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  stateContainer: {
+  stateWrapper: {
     marginTop: 4,
     alignItems: 'center',
   },
   stateSubtitle: {
     fontSize: 16,
-    fontWeight: '500',
-    color: '#94a3b8',
+    fontWeight: '400',
+    color: '#9ca3af',
+    letterSpacing: -0.1,
   },
-  statusPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    paddingHorizontal: 16,
-    paddingVertical: 6,
-    borderRadius: 20,
-  },
-  greenPulseDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#10b981',
-    marginRight: 8,
-  },
-  durationText: {
-    fontSize: 18,
-    fontWeight: '700',
+  timerText: {
+    fontSize: 20,
+    fontWeight: '600',
     color: '#ffffff',
     fontVariant: ['tabular-nums'],
+    letterSpacing: 0.5,
+  },
+  reconnectingText: {
+    color: '#f59e0b',
+  },
+  failedText: {
+    color: '#ef4444',
   },
   controlsSection: {
-    paddingBottom: 20,
+    paddingBottom: 16,
   },
-  incomingButtonsRow: {
+  incomingRow: {
     flexDirection: 'row',
     justifyContent: 'space-around',
     alignItems: 'center',
     paddingHorizontal: 20,
   },
-  activeCallContainer: {
+  activeContainer: {
     alignItems: 'center',
-    gap: 32,
+    gap: 36,
   },
-  utilityControlsRow: {
+  utilityRow: {
     flexDirection: 'row',
     justifyContent: 'center',
-    gap: 48,
+    gap: 52,
   },
   actionCol: {
     alignItems: 'center',
   },
-  circularBtn: {
+  callBtn: {
     width: 72,
     height: 72,
     borderRadius: 36,
     justifyContent: 'center',
     alignItems: 'center',
-    elevation: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
   },
   declineBtn: {
     backgroundColor: '#ef4444',
   },
-  acceptBtn: {
-    backgroundColor: '#10b981',
+  answerBtn: {
+    backgroundColor: '#22c55e',
   },
   endCallBtn: {
     backgroundColor: '#ef4444',
@@ -393,29 +423,26 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
+    backgroundColor: '#1c1c1e',
+    borderWidth: 1,
+    borderColor: '#2c2c2e',
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
   },
   utilityBtnActive: {
     backgroundColor: '#ffffff',
     borderColor: '#ffffff',
   },
-  buttonLabel: {
-    color: '#cbd5e1',
-    fontSize: 14,
-    fontWeight: '600',
+  controlLabel: {
+    color: '#9ca3af',
+    fontSize: 13,
+    fontWeight: '500',
     marginTop: 10,
   },
   utilityLabel: {
-    color: '#94a3b8',
+    color: '#9ca3af',
     fontSize: 13,
     fontWeight: '500',
     marginTop: 8,
-  },
-  endCallWrapper: {
-    alignItems: 'center',
   },
 });

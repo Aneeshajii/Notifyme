@@ -7,7 +7,16 @@ import { SOCKET_URL } from '../constants/config';
 import * as Notifications from 'expo-notifications';
 import { registerForPushNotificationsAsync, unregisterPushTokenAsync, setAppCallActiveState } from '../services/notifications';
 
-export type CallVisualState = 'idle' | 'ringing' | 'connecting' | 'connected' | 'reconnecting' | 'ended';
+export type CallVisualState =
+  | 'idle'
+  | 'initiating'
+  | 'calling'
+  | 'ringing'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'ended'
+  | 'failed';
 
 interface User {
   id: string;
