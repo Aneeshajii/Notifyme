@@ -154,38 +154,39 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
           // Minimum amount is 100 paise (₹1)
           const amountInPaise = Math.max(100, Math.round(plan.price * 100));
 
-          // 1. Create order on backend (POST /api/create-order)
+          // 1. Create order or recurring subscription on backend (POST /api/create-order)
           const orderRes = await axios.post(
             `${API_BASE}/create-order`, 
             { 
               planId: plan.id,
               amount: amountInPaise,
               currency: 'INR',
+              isAutopay: true,
               receipt: `rcpt_${plan.id}_${Date.now()}`
             }, 
             { headers }
           );
           
-          const { order_id, orderId, amount, key } = orderRes.data;
+          const { order_id, orderId, amount, key, subscriptionId, isSubscription } = orderRes.data;
           const targetOrderId = order_id || orderId;
           const targetKey = import.meta.env.VITE_RAZORPAY_KEY_ID || key || 'rzp_live_TqH9sW94JjVoux';
+          const isSub = Boolean(isSubscription || subscriptionId || (targetOrderId && targetOrderId.startsWith('sub_')));
+          const subId = subscriptionId || (targetOrderId && targetOrderId.startsWith('sub_') ? targetOrderId : null);
 
-          if (!targetOrderId) {
-            throw new Error("Did not receive an order_id from the server");
+          if (!targetOrderId && !subId) {
+            throw new Error("Did not receive a valid order_id or subscription_id from the server");
           }
 
           // 2. Open Razorpay Checkout modal
-          const options = {
+          const options: any = {
               key: targetKey,
-              amount: amount || amountInPaise,
-              currency: "INR",
               name: "GetNotifye",
-              description: `Subscription: ${plan.name}`,
+              description: `Subscription: ${plan.name}${isSub ? ' (Recurring Autopay)' : ''}`,
               image: "/logo.png",
-              order_id: targetOrderId,
               handler: async function (response: {
                 razorpay_payment_id: string;
-                razorpay_order_id: string;
+                razorpay_order_id?: string;
+                razorpay_subscription_id?: string;
                 razorpay_signature: string;
               }) {
                   // 3. Verify Payment Signature on backend (POST /api/verify-payment)
@@ -193,7 +194,8 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
                       const verifyRes = await axios.post(
                         `${API_BASE}/verify-payment`, 
                         {
-                          razorpay_order_id: response.razorpay_order_id,
+                          razorpay_order_id: response.razorpay_order_id || (isSub ? subId : targetOrderId),
+                          razorpay_subscription_id: response.razorpay_subscription_id || (isSub ? subId : undefined),
                           razorpay_payment_id: response.razorpay_payment_id,
                           razorpay_signature: response.razorpay_signature
                         }, 
@@ -235,6 +237,14 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
                   }
               }
           };
+
+          if (isSub && subId) {
+            options.subscription_id = subId;
+          } else {
+            options.order_id = targetOrderId;
+            options.amount = amount || amountInPaise;
+            options.currency = "INR";
+          }
 
           const rzp = new (window as any).Razorpay(options);
           rzp.on('payment.failed', function (failResp: any){
@@ -365,6 +375,21 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
                     <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: '600' }}>Renewal / Expiry</div>
                     <div style={{ fontSize: '16px', fontWeight: '700', color: '#0f172a' }}>
                         {isPaidActive && profileData?.premiumExpiresAt ? new Date(profileData.premiumExpiresAt).toLocaleDateString() : 'Lifetime Free'}
+                    </div>
+                </div>
+                <div>
+                    <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: '600' }}>Auto-Renew</div>
+                    <div style={{ fontSize: '16px', fontWeight: '700', color: profileData?.premiumGrantType?.includes('Autopay') ? '#10b981' : (isPaidActive ? '#f59e0b' : '#64748b'), display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        {profileData?.premiumGrantType?.includes('Autopay') ? (
+                          <>
+                            <span style={{ fontSize: '16px' }}>🔄</span>
+                            <span>Autopay Active</span>
+                          </>
+                        ) : isPaidActive ? (
+                          <span>Manual / One-time</span>
+                        ) : (
+                          <span>Lifetime Free</span>
+                        )}
                     </div>
                 </div>
             </div>
