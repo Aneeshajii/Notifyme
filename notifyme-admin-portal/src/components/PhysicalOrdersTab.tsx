@@ -98,6 +98,7 @@ export default function PhysicalOrdersTab() {
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [deliveryStatusFilter, setDeliveryStatusFilter] = useState<string>('all');
+  const [sortOrder, setSortOrder] = useState<'oldest' | 'newest'>('oldest');
   const [selectedOrder, setSelectedOrder] = useState<PhysicalOrder | null>(null);
 
   // Modals
@@ -282,6 +283,16 @@ export default function PhysicalOrdersTab() {
   const pendingOrders = useMemo(() => orders.filter(o => !o.isSent).length, [orders]);
   const dispatchedOrders = useMemo(() => orders.filter(o => o.isSent && o.deliveryStatus !== 'Delivered').length, [orders]);
   const deliveredOrders = useMemo(() => orders.filter(o => o.deliveryStatus === 'Delivered').length, [orders]);
+
+  const displayedOrders = useMemo(() => {
+    const list = [...orders];
+    list.sort((a, b) => {
+      const timeA = new Date(a.purchaseDate || a.createdAt).getTime();
+      const timeB = new Date(b.purchaseDate || b.createdAt).getTime();
+      return sortOrder === 'oldest' ? timeA - timeB : timeB - timeA;
+    });
+    return list;
+  }, [orders, sortOrder]);
 
   const formatDate = (dateStr?: string) => {
     if (!dateStr) return '—';
@@ -495,6 +506,28 @@ export default function PhysicalOrdersTab() {
         </form>
 
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+          <span style={{ fontSize: '13px', color: '#64748b', fontWeight: 500 }}>Sort Queue:</span>
+          <select
+            value={sortOrder}
+            onChange={(e: any) => setSortOrder(e.target.value)}
+            style={{
+              padding: '9px 14px',
+              borderRadius: '8px',
+              border: '1px solid #cbd5e1',
+              fontSize: '14px',
+              backgroundColor: '#ffffff',
+              color: '#334155',
+              cursor: 'pointer',
+              outline: 'none',
+              fontWeight: 500
+            }}
+          >
+            <option value="oldest">First-Come, First-Served (Oldest First)</option>
+            <option value="newest">Latest Subscriptions (Newest First)</option>
+          </select>
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
           <span style={{ fontSize: '13px', color: '#64748b', fontWeight: 500 }}>Delivery Status:</span>
           <select
             value={deliveryStatusFilter}
@@ -521,9 +554,10 @@ export default function PhysicalOrdersTab() {
       {/* Main Table with Courier Tracking Columns */}
       <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', border: '1px solid #e2e8f0', overflow: 'hidden', boxShadow: '0 1px 3px rgba(0,0,0,0.05)' }}>
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: '1300px' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: '1350px' }}>
             <thead>
               <tr style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.05em', width: '48px' }}>#</th>
                 <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.05em' }}>User</th>
                 <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Phone</th>
                 <th style={{ padding: '12px 14px', fontSize: '11px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Email</th>
@@ -544,20 +578,20 @@ export default function PhysicalOrdersTab() {
             <tbody>
               {loading && orders.length === 0 ? (
                 <tr>
-                  <td colSpan={15} style={{ textAlign: 'center', padding: '48px 16px', color: '#64748b' }}>
+                  <td colSpan={16} style={{ textAlign: 'center', padding: '48px 16px', color: '#64748b' }}>
                     <RefreshCw size={24} className="animate-spin" style={{ margin: '0 auto 12px', display: 'block', color: '#4f46e5' }} />
                     Loading physical QR sticker orders...
                   </td>
                 </tr>
-              ) : orders.length === 0 ? (
+              ) : displayedOrders.length === 0 ? (
                 <tr>
-                  <td colSpan={15} style={{ textAlign: 'center', padding: '48px 16px', color: '#64748b' }}>
+                  <td colSpan={16} style={{ textAlign: 'center', padding: '48px 16px', color: '#64748b' }}>
                     <Package size={36} color="#94a3b8" style={{ margin: '0 auto 12px', display: 'block' }} />
                     No physical QR sticker orders found matching the criteria.
                   </td>
                 </tr>
               ) : (
-                orders.map((order) => {
+                displayedOrders.map((order, index) => {
                   const isSent = order.isSent;
                   const hasTracking = Boolean(order.trackingNumber && order.trackingNumber !== 'N/A' && !order.isUntracked);
 
@@ -572,6 +606,10 @@ export default function PhysicalOrdersTab() {
                       onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f8fafc')}
                       onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#ffffff')}
                     >
+                      {/* Queue # */}
+                      <td style={{ padding: '12px 14px', fontWeight: 700, color: '#64748b', fontSize: '12px' }}>
+                        #{index + 1}
+                      </td>
                       {/* User */}
                       <td style={{ padding: '12px 14px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
