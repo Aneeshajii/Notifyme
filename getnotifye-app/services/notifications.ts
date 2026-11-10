@@ -43,7 +43,6 @@ Notifications.setNotificationHandler({
 
     // 2. Incoming call handling
     if (data.type === 'CALL') {
-      // If the in-app call modal is already active in the foreground, suppress duplicate OS heads-up banner
       if (isAppInCall) {
         return {
           shouldShowAlert: false,
@@ -74,7 +73,6 @@ Notifications.setNotificationHandler({
       };
     }
 
-    // Default notifications
     return {
       shouldShowAlert: true,
       shouldPlaySound: true,
@@ -86,7 +84,7 @@ Notifications.setNotificationHandler({
   },
 });
 
-export async function setupNotificationCategories() {
+export async function setupNotificationCategories(): Promise<void> {
   try {
     await Notifications.setNotificationCategoryAsync(CALL_CATEGORY_ID, [
       {
@@ -110,15 +108,9 @@ export async function setupNotificationCategories() {
   }
 }
 
-export async function registerForPushNotificationsAsync(): Promise<string | null> {
-  let token: string | null = null;
-
-  try {
-    // 1. Register interactive notification categories (Answer/Decline buttons)
-    await setupNotificationCategories();
-
-    // 2. Setup Android notification channels with MAX priority & ringtone usage for calls
-    if (Platform.OS === 'android') {
+export async function setupNotificationChannels(): Promise<void> {
+  if (Platform.OS === 'android') {
+    try {
       await Notifications.setNotificationChannelAsync('calls', {
         name: 'Incoming Vehicle Calls',
         importance: Notifications.AndroidImportance.MAX,
@@ -145,13 +137,23 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
         showBadge: true,
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       });
-    }
 
-    if (!Device.isDevice) {
-      console.log('[Push] Physical device required for push notifications');
-      return null;
+      console.log('[Push] Android notification channels (calls & messages) initialized successfully');
+    } catch (err: any) {
+      console.warn('[Push] Error creating Android notification channels:', err?.message || err);
     }
+  }
+}
 
+export async function registerForPushNotificationsAsync(): Promise<string | null> {
+  let token: string | null = null;
+
+  try {
+    // 1. Ensure channels and categories are initialized
+    await setupNotificationCategories();
+    await setupNotificationChannels();
+
+    // 2. Request notification permissions
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
 
@@ -161,27 +163,32 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
     }
 
     if (finalStatus !== 'granted') {
-      console.log('[Push] Permission not granted for push notifications');
+      console.warn('[Push] Permission not granted for push notifications, status:', finalStatus);
       return null;
     }
 
+    // 3. Resolve project ID for Expo push token
     const projectId =
       Constants?.expoConfig?.extra?.eas?.projectId ??
       Constants?.easConfig?.projectId ??
       '460a76a6-56b6-4fcc-8898-25b5f22d71f2';
 
-    const pushTokenData = await Notifications.getExpoPushTokenAsync({
-      projectId,
-    });
-    token = pushTokenData.data;
-    currentPushToken = token;
-    console.log('[Push] Registered Expo push token:', token);
+    let pushTokenData;
+    try {
+      pushTokenData = await Notifications.getExpoPushTokenAsync({ projectId });
+    } catch (tokenErr: any) {
+      console.warn('[Push] getExpoPushTokenAsync with projectId error, retrying without arg:', tokenErr?.message);
+      pushTokenData = await Notifications.getExpoPushTokenAsync();
+    }
 
-    // Register token with backend
+    token = pushTokenData?.data || null;
+    currentPushToken = token;
+    console.log('[Push] Registered Expo push token successfully:', token);
+
+    // 4. Save device push token on backend database
     if (token) {
-      await api.post('/push/register-device', { pushToken: token }).catch((err) => {
-        console.warn('[Push] Failed to save push token on backend:', err.message);
-      });
+      const res = await api.post('/push/register-device', { pushToken: token });
+      console.log('[Push] Device push token registered on backend:', res.data?.message || 'OK');
     }
   } catch (error: any) {
     console.warn('[Push] Push registration error (handled):', error?.message || error);

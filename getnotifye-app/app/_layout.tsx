@@ -8,6 +8,7 @@ import { ActivityIndicator, View, Text, DeviceEventEmitter, TouchableOpacity, Te
 import api from '../services/api';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
+import { setupNotificationChannels, setupNotificationCategories, registerForPushNotificationsAsync } from '../services/notifications';
 
 LogBox.ignoreLogs([
   'PushNotificationIOS has been extracted',
@@ -63,6 +64,17 @@ function RootLayoutNav() {
   } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+
+  useEffect(() => {
+    setupNotificationChannels().catch(() => {});
+    setupNotificationCategories().catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (isAuthenticated && user?.id) {
+      registerForPushNotificationsAsync().catch(() => {});
+    }
+  }, [isAuthenticated, user?.id]);
 
   // Handle push notification responses (tap on banner, Answer action, Decline action)
   useEffect(() => {

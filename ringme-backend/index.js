@@ -177,6 +177,25 @@ io.on('connection', (socket) => {
     }
   });
 
+  // Dual registration fallback: Mobile app can also send push token via socket
+  socket.on('register-push-token', async (data) => {
+    try {
+      const uId = socket.userId || data?.userId;
+      const pushToken = data?.pushToken;
+      if (uId && pushToken) {
+        const isExpo = Boolean(pushToken.includes('PushToken'));
+        await prisma.pushSubscription.upsert({
+          where: { endpoint: pushToken },
+          update: { userId: uId, p256dh: isExpo ? 'expo' : '', auth: isExpo ? 'expo' : '' },
+          create: { userId: uId, endpoint: pushToken, p256dh: isExpo ? 'expo' : '', auth: isExpo ? 'expo' : '' }
+        });
+        console.log(`[Push Service] Push token registered via socket for user ${uId}: ${pushToken}`);
+      }
+    } catch (err) {
+      console.warn('[Push Service] Socket push token registration error:', err.message);
+    }
+  });
+
 // In-memory active calls map:
 // Key: callerSocketId -> { callerSocketId, scannerId, tagId, ownerId, tagName, status, startedAt, ringingTimer, logged }
 const activeCalls = new Map();

@@ -1,0 +1,48 @@
+{
+  "project_info": {
+    "project_number": "941905790725",
+    "project_id": "getnotifye",
+    "storage_bucket": "getnotifye.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:941905790725:android:f79d7faf723b7c6baf996c",
+        "android_client_info": {
+          "package_name": "com.getnotifye.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC4AuuIznsMl27h7752QhGYXMLY_7_40Ck"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:941905790725:android:f79d7faf723b7c6baf996c",
+        "android_client_info": {
+          "package_name": "com.notifyme.mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC4AuuIznsMl27h7752QhGYXMLY_7_40Ck"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

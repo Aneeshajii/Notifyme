@@ -21,6 +21,7 @@ async function sendUserPushNotification(userId, { title, body, data = {}, channe
         });
 
         if (!subscriptions || subscriptions.length === 0) {
+            console.log(`[Push Service] No push subscriptions found in DB for user ${userId}`);
             return;
         }
 
@@ -28,7 +29,7 @@ async function sendUserPushNotification(userId, { title, body, data = {}, channe
         const webSubs = [];
 
         for (const sub of subscriptions) {
-            if (sub.auth === 'expo' || sub.endpoint.startsWith('ExponentPushToken')) {
+            if (sub.auth === 'expo' || sub.endpoint.includes('PushToken') || !sub.p256dh) {
                 expoTokens.push(sub);
             } else if (sub.p256dh && sub.auth) {
                 webSubs.push(sub);
@@ -72,7 +73,7 @@ async function sendUserPushNotification(userId, { title, body, data = {}, channe
                     },
                     timeout: 5000
                 });
-                console.log(`[Push Service] Sent Expo push notification to ${expoTokens.length} device(s) for user ${userId}`);
+                console.log(`[Push Service] Sent Expo push notification to ${expoTokens.length} device(s) for user ${userId}:`, JSON.stringify(response.data));
 
                 // Invalidate tokens that are no longer registered (DeviceNotRegistered)
                 if (response.data && Array.isArray(response.data.data)) {

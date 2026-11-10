@@ -5,7 +5,7 @@ import { io, Socket } from 'socket.io-client';
 import api from '../services/api';
 import { SOCKET_URL } from '../constants/config';
 import * as Notifications from 'expo-notifications';
-import { registerForPushNotificationsAsync, unregisterPushTokenAsync, setAppCallActiveState } from '../services/notifications';
+import { registerForPushNotificationsAsync, unregisterPushTokenAsync, setAppCallActiveState, getCurrentPushToken } from '../services/notifications';
 
 export type CallVisualState =
   | 'idle'
@@ -105,10 +105,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     s.on('connect', () => {
       console.log('Socket connected, joining room:', userId);
       s.emit('join-owner-room', { userId, token });
+      const curToken = getCurrentPushToken();
+      if (curToken) {
+        s.emit('register-push-token', { userId, pushToken: curToken });
+      }
     });
     s.on('reconnect', () => {
       console.log('Socket reconnected, joining room:', userId);
       s.emit('join-owner-room', { userId, token });
+      const curToken = getCurrentPushToken();
+      if (curToken) {
+        s.emit('register-push-token', { userId, pushToken: curToken });
+      }
     });
     s.on(`user-${userId}-new-message`, (msg: any) => {
       setMessages((prev) => {
