@@ -4,8 +4,8 @@ import { socket } from '../socket';
 import { Send, Image, Mic, Check, CheckCheck, Clock, Trash2, Ban, BadgeCheck, ShieldCheck, ChevronLeft, MicOff, Paperclip, MapPin, Play, Pause, Phone, PhoneOff } from 'lucide-react';
 
 const GetNotifyeLogo = ({ size = 48 }: { size?: number }) => (
-    <div style={{ width: size, height: size, borderRadius: '50%', background: 'linear-gradient(135deg, #1d9bf0 0%, #005bb5 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden', boxShadow: '0 2px 4px rgba(0,0,0,0.1)' }}>
-        <ShieldCheck size={size * 0.55} color="white" />
+    <div style={{ width: size, height: size, borderRadius: '50%', background: '#000000', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden', boxShadow: '0 2px 4px rgba(0,0,0,0.15)' }}>
+        <img src="/logo.png" alt="GetNotifye" style={{ width: size * 0.72, height: size * 0.72, objectFit: 'contain' }} />
     </div>
 );
 

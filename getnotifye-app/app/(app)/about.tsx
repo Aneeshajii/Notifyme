@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, BackHandler } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, BackHandler, Image } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
@@ -34,7 +34,7 @@ export default function AboutScreen() {
         
         <View style={styles.heroBox}>
           <View style={styles.iconWrapper}>
-            <Ionicons name="shield-checkmark" size={40} color="#fff" />
+            <Image source={require('../../assets/logo.png')} style={{ width: 140, height: 42 }} resizeMode="contain" />
           </View>
           <Text style={styles.heroTitle}>About GetNotifye</Text>
           <Text style={styles.heroSubtitle}>Simple. Private. Secure.</Text>
@@ -87,7 +87,7 @@ const styles = StyleSheet.create({
   content: { padding: 24, paddingBottom: 130 },
   
   heroBox: { alignItems: 'center', backgroundColor: '#fff', padding: 32, borderRadius: 24, marginBottom: 24 },
-  iconWrapper: { backgroundColor: '#0f172a', padding: 20, borderRadius: 24, marginBottom: 24 },
+  iconWrapper: { backgroundColor: '#000000', paddingHorizontal: 22, paddingVertical: 12, borderRadius: 20, marginBottom: 24, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.25, shadowRadius: 10, elevation: 6 },
   heroTitle: { fontSize: 28, fontWeight: '800', color: '#0f172a', marginBottom: 12, textAlign: 'center' },
   heroSubtitle: { fontSize: 18, color: '#4f46e5', fontWeight: '700', marginBottom: 16 },
   heroDesc: { fontSize: 15, color: '#64748b', textAlign: 'center', lineHeight: 22 },

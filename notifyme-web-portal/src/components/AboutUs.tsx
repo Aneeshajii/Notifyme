@@ -265,8 +265,9 @@ export default function AboutUs({ setActiveTab }: { setActiveTab?: (tab: string)
         alignItems: 'center', 
         textAlign: 'center' 
       }}>
-        <Shield size={36} color="#0f172a" style={{ marginBottom: '12px' }} />
-        <h2 style={{ margin: '0 0 6px', color: '#0f172a', fontSize: '18px', fontWeight: '700' }}>GetNotifye</h2>
+        <div style={{ background: '#000000', padding: '10px 22px', borderRadius: '16px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: '14px', boxShadow: '0 4px 12px rgba(0,0,0,0.1)' }}>
+          <img src="/logo-header.png" alt="GetNotifye" style={{ height: '30px', width: 'auto', objectFit: 'contain' }} />
+        </div>
         <p style={{ color: '#64748b', marginBottom: '20px', fontWeight: '500', fontSize: '13px' }}>Protecting your privacy, one QR at a time.</p>
 
         <div style={{ color: '#94a3b8', fontSize: '12px', borderTop: '1px solid #f1f5f9', paddingTop: '20px', width: '100%' }}>

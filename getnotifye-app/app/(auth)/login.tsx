@@ -187,10 +187,13 @@ export default function LoginScreen() {
 
 
           <View style={styles.logoContainer}>
-            <View style={styles.logoIcon}>
-              <Ionicons name="shield" size={48} color="#4f46e5" />
+            <View style={styles.logoBadge}>
+              <Image
+                source={require('../../assets/logo.png')}
+                style={styles.brandLogo}
+                resizeMode="contain"
+              />
             </View>
-            <Text style={styles.logoText}>GetNotifye</Text>
           </View>
 
 
@@ -398,15 +401,21 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#f8fafc' },
   inner: { flex: 1 },
   scroll: { flexGrow: 1, justifyContent: 'center', padding: 20 },
-  logoContainer: { alignItems: 'center', marginBottom: 32 },
-  logoIcon: {
-    padding: 16, borderRadius: 24,
-    backgroundColor: 'white',
-    shadowColor: '#4f46e5', shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.15, shadowRadius: 25, elevation: 10,
-    marginBottom: 16
+  logoContainer: { alignItems: 'center', marginBottom: 28 },
+  logoBadge: {
+    backgroundColor: '#000000',
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.2,
+    shadowRadius: 16,
+    elevation: 8,
   },
-  logoText: { fontSize: 32, fontWeight: '800', color: '#0f172a', letterSpacing: -1 },
+  brandLogo: { width: 180, height: 50 },
   card: {
     backgroundColor: 'white', borderRadius: 24, padding: 32,
     shadowColor: '#000', shadowOffset: { width: 0, height: 25 },

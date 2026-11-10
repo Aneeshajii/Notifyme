@@ -815,9 +815,10 @@ function urlBase64ToUint8Array(base64String: string) {
 
       {/* Sidebar */}
       <aside className={`sidebar ${mobileMenuOpen ? 'open' : ''}`}>
-        <div className="brand">
-          <Shield size={28} />
-          <span>GetNotifye</span>
+        <div className="brand" style={{ padding: '0 20px 24px', display: 'flex', alignItems: 'center' }}>
+          <div style={{ background: '#000000', padding: '10px 18px', borderRadius: '14px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+            <img src="/logo-header.png" alt="GetNotifye" style={{ height: '28px', width: 'auto', objectFit: 'contain' }} />
+          </div>
         </div>
         <nav className="nav-menu" style={{ overflowY: 'auto', maxHeight: 'calc(100vh - 140px)', paddingRight: '8px' }}>
           
@@ -1471,8 +1472,10 @@ function urlBase64ToUint8Array(base64String: string) {
                 }
             }} style={{ position: 'absolute', top: '16px', right: '16px', background: 'rgba(0,0,0,0.05)', borderRadius: '50%', width: '32px', height: '32px', display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', cursor: 'pointer', color: '#64748b' }}><X size={20} /></button>
             
-            <div className="brand login-brand" style={{ justifyContent: 'center', marginBottom: '16px' }}>
-              <Shield size={32} color="#4f46e5" />
+            <div className="brand login-brand" style={{ justifyContent: 'center', marginBottom: '20px' }}>
+              <div style={{ background: '#000000', padding: '12px 24px', borderRadius: '16px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 12px rgba(0,0,0,0.15)' }}>
+                <img src="/logo-header.png" alt="GetNotifye" style={{ height: '34px', width: 'auto', objectFit: 'contain' }} />
+              </div>
             </div>
             <h2 style={{ fontSize: '24px', color: '#0f172a', marginBottom: '8px' }}>
               {authMode === 'forgot' ? 'Reset Password' : authMode === 'reset' ? 'Set New Password' : authMode === 'register' ? 'Create Account' : authMode === 'otp' ? 'Verify Email' : 'Login to continue'}
