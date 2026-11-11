@@ -4,6 +4,7 @@ import { WebView } from 'react-native-webview';
 
 export interface WebRTCAudioEngineRef {
   startCall: (offerSignal: any) => Promise<void>;
+  setIceServers: (servers: any[]) => void;
   preWarmMic: () => void;
   unlockAudio: () => void;
   endCall: () => void;
@@ -105,31 +106,20 @@ const WEBRTC_HTML = `<!DOCTYPE html>
     window.isConnecting = false;
     var pendingCandidates = [];
 
-    var ICE_SERVERS = [
+    window.ICE_SERVERS = [
       { urls: 'stun:stun.l.google.com:19302' },
       { urls: 'stun:stun1.l.google.com:19302' },
       { urls: 'stun:stun2.l.google.com:19302' },
-      { urls: 'stun:stun3.l.google.com:19302' },
-      { urls: 'stun:stun4.l.google.com:19302' },
-      { urls: 'stun:stun.services.mozilla.com' },
-      { urls: 'stun:stun.metered.ca:80' },
-      { urls: 'stun:relay.metered.ca:80' },
-      {
-        urls: 'turn:relay.metered.ca:80',
-        username: 'openrelayproject',
-        credential: 'openrelayproject'
-      },
-      {
-        urls: 'turn:relay.metered.ca:443?transport=tcp',
-        username: 'openrelayproject',
-        credential: 'openrelayproject'
-      },
-      {
-        urls: 'turn:staticauth.openrelay.metered.ca:80',
-        username: 'openrelayproject',
-        credential: 'openrelayprojectsecret'
-      }
+      { urls: 'stun:stun.cloudflare.com:3478' },
+      { urls: 'stun:stun.relay.metered.ca:80' }
     ];
+
+    window.setIceServers = function(servers) {
+      if (Array.isArray(servers) && servers.length > 0) {
+        window.ICE_SERVERS = servers;
+        console.log('[Engine] Updated ICE servers count:', servers.length);
+      }
+    };
 
     async function preWarmMic() {
       console.log('[Engine] preWarmMic invoked');
@@ -215,80 +205,56 @@ const WEBRTC_HTML = `<!DOCTYPE html>
         }
 
         // 2. Instantly create RTCPeerConnection
-        var pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+        var pc = new RTCPeerConnection({ iceServers: window.ICE_SERVERS });
         window.pc = pc;
 
-        // 3. Setup remote audio listener with both <audio> element and Web Audio API destination
+        function ensureRemoteAudioPlaying() {
+          var remoteAudio = document.getElementById('remoteAudio');
+          if (remoteAudio && remoteAudio.srcObject) {
+            remoteAudio.muted = false;
+            remoteAudio.volume = 1.0;
+            if (remoteAudio.paused) {
+              remoteAudio.play().catch(function(e) {
+                console.warn('[Engine] remoteAudio.play() retry warning:', e);
+              });
+            }
+          }
+        }
+
+        // 3. Setup remote audio directly on <audio> so WebRTC uses native hardware AEC voice routing
         pc.ontrack = function(event) {
           console.log('[Engine] Remote audio track received! ID:', event.track.id, 'Kind:', event.track.kind);
           var track = event.track;
           if (track) {
             track.enabled = true;
-            track.onunmute = function() { console.log('[Engine] Remote track unmuted'); };
+            track.onunmute = function() {
+              console.log('[Engine] Remote track unmuted');
+              ensureRemoteAudioPlaying();
+            };
           }
           var mediaStream = (event.streams && event.streams[0]) ? event.streams[0] : new MediaStream([event.track]);
           var remoteAudio = document.getElementById('remoteAudio');
           if (remoteAudio) {
+            try {
+              remoteAudio.pause();
+              remoteAudio.removeAttribute('src');
+            } catch(e) {}
             remoteAudio.srcObject = mediaStream;
             remoteAudio.muted = false;
-            remoteAudio.volume = 0.8;
+            remoteAudio.volume = 1.0;
             remoteAudio.play().then(function() {
               console.log('[Engine] Remote audio <audio> element playing successfully');
             }).catch(function(e) {
               console.warn('[Engine] remoteAudio.play() error:', e);
             });
           }
-
-          // Unconditionally connect to Web Audio API destination with Studio Voice Dynamics & 3.0x Gain Boost
-          try {
-            var AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (AudioCtx) {
-              if (!window.audioCtx || window.audioCtx.state === 'closed') {
-                window.audioCtx = new AudioCtx();
-              }
-              if (window.audioCtx.state === 'suspended') {
-                window.audioCtx.resume();
-              }
-              if (!window.remoteAudioSource) {
-                var source = window.audioCtx.createMediaStreamSource(mediaStream);
-                
-                // 80Hz Highpass filter to eliminate low handling rumble
-                var highpass = window.audioCtx.createBiquadFilter();
-                highpass.type = 'highpass';
-                highpass.frequency.setValueAtTime(80, window.audioCtx.currentTime);
-
-                // Studio voice dynamics compressor to normalize speech
-                var compressor = window.audioCtx.createDynamicsCompressor();
-                compressor.threshold.setValueAtTime(-22, window.audioCtx.currentTime);
-                compressor.knee.setValueAtTime(25, window.audioCtx.currentTime);
-                compressor.ratio.setValueAtTime(10, window.audioCtx.currentTime);
-                compressor.attack.setValueAtTime(0.003, window.audioCtx.currentTime);
-                compressor.release.setValueAtTime(0.2, window.audioCtx.currentTime);
-
-                // Initial earpiece gain (1.0x normal receiver level, boostable to 3.0x on speaker)
-                var gainNode = window.audioCtx.createGain();
-                gainNode.gain.setValueAtTime(1.0, window.audioCtx.currentTime);
-                window.gainNode = gainNode;
-
-                source.connect(highpass);
-                highpass.connect(compressor);
-                compressor.connect(gainNode);
-                gainNode.connect(window.audioCtx.destination);
-                window.remoteAudioSource = source;
-                console.log('[Engine] Studio crystal-clear high-gain voice chain connected to destination');
-              }
-            }
-          } catch(err) {
-            console.warn('[Engine] AudioContext routing error:', err);
-          }
-
-          sendMessage('CONNECTED', {});
         };
 
         pc.onconnectionstatechange = function() {
           console.log('[Engine] pc connectionState change:', pc.connectionState);
           sendMessage('STATE', { state: pc.connectionState });
           if (pc.connectionState === 'connected') {
+            ensureRemoteAudioPlaying();
             sendMessage('CONNECTED', {});
           }
         };
@@ -297,6 +263,7 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           console.log('[Engine] pc iceConnectionState change:', pc.iceConnectionState);
           sendMessage('ICE_STATE', { state: pc.iceConnectionState });
           if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+            ensureRemoteAudioPlaying();
             sendMessage('CONNECTED', {});
           }
         };
@@ -305,8 +272,8 @@ const WEBRTC_HTML = `<!DOCTYPE html>
         var answerDelivered = false;
         function deliverAnswer() {
           if (answerDelivered) return;
+          if (!pc.localDescription || !pc.localDescription.sdp) return;
           answerDelivered = true;
-          if (!pc.localDescription) return;
           console.log('[Engine] Delivering Answer SDP to React Native now (iceGatheringState: ' + pc.iceGatheringState + ')');
           sendMessage('ANSWER_CREATED', {
             data: {
@@ -318,12 +285,17 @@ const WEBRTC_HTML = `<!DOCTYPE html>
 
         pc.onicecandidate = function(event) {
           if (event.candidate) {
-            console.log('[Engine] Local ICE candidate gathered:', event.candidate.candidate);
-            sendMessage('ICE_CANDIDATE', { candidate: event.candidate });
-            var candStr = event.candidate.candidate || '';
-            // When candidate is discovered, deliver answer quickly
+            var candObj = {
+              candidate: event.candidate.candidate,
+              sdpMid: event.candidate.sdpMid,
+              sdpMLineIndex: event.candidate.sdpMLineIndex,
+              usernameFragment: event.candidate.usernameFragment || null
+            };
+            console.log('[Engine] Local ICE candidate gathered:', candObj.candidate);
+            sendMessage('ICE_CANDIDATE', { candidate: candObj });
+            var candStr = candObj.candidate || '';
             if (candStr.indexOf('typ srflx') !== -1 || candStr.indexOf('typ relay') !== -1) {
-              setTimeout(deliverAnswer, 100);
+              setTimeout(deliverAnswer, 80);
             }
           } else {
             console.log('[Engine] Local ICE candidate gathering completed');
@@ -376,24 +348,13 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           }
         }
 
-        // 7. Create local Answer SDP - naturally sendrecv with 128kbps crystal-clear Opus voice
+        // 7. Create local Answer SDP unmodified (W3C JSEP forbids altering createAnswer output before setLocalDescription)
         console.log('[Engine] Generating answer SDP...');
         var answer = await pc.createAnswer();
-        var sdpStr = answer.sdp || '';
-        sdpStr = sdpStr.replace(/a=fmtp:(\d+) (.*)/g, function(match, pt, params) {
-          if (params.indexOf('minptime') !== -1 || params.indexOf('useinbandfec') !== -1 || sdpStr.indexOf('opus/48000') !== -1) {
-            var p = params;
-            if (p.indexOf('maxaveragebitrate') === -1) p += ';maxaveragebitrate=128000';
-            if (p.indexOf('useinbandfec') === -1) p += ';useinbandfec=1';
-            return 'a=fmtp:' + pt + ' ' + p;
-          }
-          return match;
-        });
-        answer = new RTCSessionDescription({ type: answer.type, sdp: sdpStr });
         await pc.setLocalDescription(answer);
-        console.log('[Engine] Local answer SDP set successfully with Opus HD voice');
+        console.log('[Engine] Local answer SDP set successfully');
 
-        // Deliver answer after gathering starts or maximum 200ms
+        // Deliver answer quickly so trickle ICE starts immediately
         setTimeout(deliverAnswer, 200);
 
       } catch(err) {
@@ -464,12 +425,9 @@ const WEBRTC_HTML = `<!DOCTYPE html>
 
     function handleSetSpeaker(speakerOn) {
       console.log('[Engine] handleSetSpeaker:', speakerOn);
-      if (window.gainNode && window.audioCtx) {
-        window.gainNode.gain.setValueAtTime(speakerOn ? 3.0 : 1.0, window.audioCtx.currentTime);
-      }
       var remoteAudio = document.getElementById('remoteAudio');
       if (remoteAudio) {
-        remoteAudio.volume = speakerOn ? 1.0 : 0.8;
+        remoteAudio.volume = 1.0;
       }
     }
     window.handleSetSpeaker = handleSetSpeaker;
@@ -548,6 +506,30 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
   const isEngineReadyRef = useRef(false);
   const pendingOfferRef = useRef<any>(null);
   const pendingCandidatesRNRef = useRef<any[]>([]);
+  const iceServersRef = useRef<any[] | null>(null);
+
+  const configureCallAudioMode = async (speakerOn: boolean) => {
+    try {
+      const { AudioModule } = await import('expo-audio');
+      if (AudioModule?.setAudioModeAsync) {
+        await AudioModule.setAudioModeAsync({
+          playsInSilentMode: true,
+          interruptionMode: 'doNotMix',
+          allowsRecording: true,
+          shouldPlayInBackground: true,
+          allowsBackgroundRecording: true,
+          shouldRouteThroughEarpiece: !speakerOn,
+        });
+      }
+    } catch (e) {
+      console.log('[WebRTC Engine RN] Audio mode setup skipped:', e);
+    }
+  };
+
+  const flushIceServersRN = () => {
+    if (!isEngineReadyRef.current || !iceServersRef.current?.length) return;
+    webViewRef.current?.injectJavaScript(`if (typeof setIceServers === "function") setIceServers(${JSON.stringify(iceServersRef.current)}); true;`);
+  };
 
   const flushPendingCandidatesRN = () => {
     if (!isEngineReadyRef.current) return;
@@ -609,26 +591,22 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
         }
       }
 
-      // Configure native audio session for voice call
-      try {
-        const { AudioModule } = await import('expo-audio');
-        if (AudioModule?.setAudioModeAsync) {
-          await AudioModule.setAudioModeAsync({
-            playsInSilentMode: true,
-            interruptionMode: 'doNotMix',
-            allowsRecording: false,
-            shouldRouteThroughEarpiece: true,
-          });
-        }
-      } catch (e) {
-        console.log('[WebRTC Engine RN] Audio mode setup skipped:', e);
-      }
+      // Configure native full-duplex voice call audio session (must keep allowsRecording: true!)
+      await configureCallAudioMode(false);
 
       if (isEngineReadyRef.current) {
+        flushIceServersRN();
         doInjectStartCall(offerSignal);
       } else {
         console.log('[WebRTC Engine RN] WebView engine not ready yet, queuing offer signal');
         pendingOfferRef.current = offerSignal;
+      }
+    },
+
+    setIceServers: (servers: any[]) => {
+      if (Array.isArray(servers) && servers.length > 0) {
+        iceServersRef.current = servers;
+        flushIceServersRN();
       }
     },
 
@@ -666,19 +644,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
     },
 
     setSpeaker: async (speakerOn: boolean) => {
-      try {
-        const { AudioModule } = await import('expo-audio');
-        if (AudioModule?.setAudioModeAsync) {
-          await AudioModule.setAudioModeAsync({
-            playsInSilentMode: true,
-            interruptionMode: 'doNotMix',
-            allowsRecording: false,
-            shouldRouteThroughEarpiece: !speakerOn,
-          });
-        }
-      } catch (e) {
-        console.log('[WebRTC Engine RN] Speaker setup error:', e);
-      }
+      await configureCallAudioMode(speakerOn);
       webViewRef.current?.injectJavaScript(`if (typeof handleSetSpeaker === "function") handleSetSpeaker(${speakerOn}); true;`);
     },
 
@@ -702,6 +668,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
       } else if (data.type === 'ENGINE_READY') {
         console.log('[WebRTC Engine RN] Engine ready signal received');
         isEngineReadyRef.current = true;
+        flushIceServersRN();
         flushPendingCandidatesRN();
         if (pendingOfferRef.current) {
           const offer = pendingOfferRef.current;
@@ -756,6 +723,7 @@ export const WebRTCAudioEngine = forwardRef<WebRTCAudioEngineRef, Props>(({
           setTimeout(() => {
             if (!isEngineReadyRef.current) {
               isEngineReadyRef.current = true;
+              flushIceServersRN();
               flushPendingCandidatesRN();
               if (pendingOfferRef.current) {
                 const offer = pendingOfferRef.current;

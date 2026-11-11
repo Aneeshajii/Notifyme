@@ -3,6 +3,108 @@ const router = express.Router();
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 const { verifyToken } = require('../middleware/auth');
+const https = require('https');
+
+const DEFAULT_ICE_SERVERS = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:stun.relay.metered.ca:80' }
+];
+
+let cachedIceServers = null;
+let cachedIceExpiresAt = 0;
+
+function fetchJson(url, timeoutMs = 3000) {
+    return new Promise((resolve, reject) => {
+        const req = https.get(url, (res) => {
+            if (res.statusCode < 200 || res.statusCode >= 300) {
+                res.resume();
+                return reject(new Error(`HTTP ${res.statusCode}`));
+            }
+            let body = '';
+            res.on('data', (chunk) => { body += chunk; });
+            res.on('end', () => {
+                try {
+                    resolve(JSON.parse(body));
+                } catch (e) {
+                    reject(e);
+                }
+            });
+        });
+        req.on('error', reject);
+        req.setTimeout(timeoutMs, () => {
+            req.destroy(new Error('timeout'));
+        });
+    });
+}
+
+// GET /api/calls/ice-servers - Provide live STUN/TURN servers dynamically without app rebuilds
+router.get('/ice-servers', async (req, res) => {
+    try {
+        const now = Date.now();
+        if (cachedIceServers && now < cachedIceExpiresAt) {
+            return res.json({ iceServers: cachedIceServers });
+        }
+
+        let servers = [...DEFAULT_ICE_SERVERS];
+
+        if (process.env.METERED_DOMAIN && process.env.METERED_API_KEY) {
+            try {
+                const domain = process.env.METERED_DOMAIN.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+                const url = `https://${domain}/api/v1/turn/credentials?apiKey=${encodeURIComponent(process.env.METERED_API_KEY)}`;
+                const meteredServers = await fetchJson(url, 3000);
+                if (Array.isArray(meteredServers) && meteredServers.length > 0) {
+                    servers = [...DEFAULT_ICE_SERVERS, ...meteredServers];
+                }
+            } catch (err) {
+                console.warn('[ICE] Metered TURN fetch failed, using fallback servers:', err.message);
+            }
+        } else if (process.env.TURN_URLS && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+            const turnList = process.env.TURN_URLS.split(',').map(u => u.trim()).filter(Boolean).map(urls => ({
+                urls,
+                username: process.env.TURN_USERNAME,
+                credential: process.env.TURN_CREDENTIAL
+            }));
+            if (turnList.length > 0) {
+                servers = [...DEFAULT_ICE_SERVERS, ...turnList];
+            }
+        }
+
+        cachedIceServers = servers;
+        cachedIceExpiresAt = now + 5 * 60 * 1000;
+        return res.json({ iceServers: servers });
+    } catch (error) {
+        return res.json({ iceServers: DEFAULT_ICE_SERVERS });
+    }
+});
+
+// GET /api/calls/session/:callId - Recover offer, answer, or missed ICE candidates after reconnect/push wakeup
+router.get('/session/:callId', async (req, res) => {
+    try {
+        const findCallSession = req.app.get('findCallSession');
+        const session = findCallSession ? findCallSession({ callId: req.params.callId }) : null;
+        if (!session) {
+            return res.json({ active: false });
+        }
+        return res.json({
+            active: true,
+            callId: session.callId,
+            callerId: session.callerSocketId,
+            ownerId: session.ownerId,
+            tagId: session.tagId,
+            tagName: session.tagName,
+            status: session.status,
+            signal: session.signalData || null,
+            answerSignal: session.answerSignal || null,
+            callerCandidates: session.callerCandidates || [],
+            recipientCandidates: session.recipientCandidates || []
+        });
+    } catch (error) {
+        return res.status(500).json({ error: error.message });
+    }
+});
 
 // POST /api/calls/log
 router.post('/log', async (req, res) => {
@@ -148,9 +250,90 @@ router.post('/answer', async (req, res) => {
                 callId: session?.callId || callId
             });
         }
-        res.json({ success: true, message: 'Call answered acknowledged' });
+        res.json({
+            success: true,
+            message: 'Call answered acknowledged',
+            callerCandidates: session?.callerCandidates || []
+        });
     } catch (error) {
         res.status(500).json({ error: error.message });
+    }
+});
+
+// POST /api/calls/answer-sdp - REST fallback to deliver WebRTC answer SDP reliably if socket reconnecting
+router.post('/answer-sdp', async (req, res) => {
+    try {
+        const { callId, callerId, signalData } = req.body;
+        if (!signalData) {
+            return res.status(400).json({ error: 'signalData required' });
+        }
+        const findCallSession = req.app.get('findCallSession');
+        const io = req.app.get('io');
+
+        const session = findCallSession ? findCallSession({ callId, socketId: callerId }) : null;
+        if (session) {
+            if (session.ringingTimer) {
+                clearTimeout(session.ringingTimer);
+                session.ringingTimer = null;
+            }
+            session.status = 'connected';
+            if (!session.startedAt) session.startedAt = Date.now();
+            session.answerSignal = signalData;
+        }
+        const target = session?.callerSocketId || callerId;
+        if (target && io) {
+            io.to(target).emit('call-accepted', {
+                callId: session?.callId || callId,
+                signalData,
+                ownerId: session?.ownerId
+            });
+        }
+        return res.json({
+            success: true,
+            callerCandidates: session?.callerCandidates || []
+        });
+    } catch (error) {
+        return res.status(500).json({ error: error.message });
+    }
+});
+
+// POST /api/calls/ice-candidate - REST fallback & server buffer for ICE candidates
+router.post('/ice-candidate', async (req, res) => {
+    try {
+        const { callId, to, candidate, role } = req.body;
+        if (!candidate) {
+            return res.status(400).json({ error: 'candidate required' });
+        }
+        const findCallSession = req.app.get('findCallSession');
+        const appendUniqueCandidate = req.app.get('appendUniqueCandidate');
+        const io = req.app.get('io');
+        const session = findCallSession ? findCallSession({ callId, socketId: to }) : null;
+
+        if (session) {
+            if (role === 'caller') {
+                if (appendUniqueCandidate) appendUniqueCandidate(session.callerCandidates, candidate);
+                if (io) {
+                    const payload = { candidate, callId: session.callId };
+                    if (session.recipientSocketId) io.to(session.recipientSocketId).emit('ice-candidate', payload);
+                    if (session.ownerId) {
+                        const oStr = session.ownerId.toString();
+                        io.to(oStr).to(`user-room-${oStr}`).emit('ice-candidate', payload);
+                    }
+                }
+            } else {
+                if (appendUniqueCandidate) appendUniqueCandidate(session.recipientCandidates, candidate);
+                const target = session.callerSocketId || to;
+                if (target && io) {
+                    io.to(target).emit('ice-candidate', { candidate, callId: session.callId });
+                }
+            }
+        } else if (to && io) {
+            const toStr = to.toString();
+            io.to(toStr).to(`user-room-${toStr}`).emit('ice-candidate', { candidate, callId });
+        }
+        return res.json({ success: true });
+    } catch (error) {
+        return res.status(500).json({ error: error.message });
     }
 });
 

@@ -129,25 +129,7 @@ io.on('connection', (socket) => {
       console.log(`User ${userIdStr} securely joined their rooms for incoming calls and updates (socket: ${socket.id}).`);
 
       // Resume any active calls if owner was temporarily reconnecting or woke up
-      const ownerCalls = [...activeCalls.values()].filter(c => c.ownerId && c.ownerId.toString() === userIdStr);
-      for (const c of ownerCalls) {
-        if (c.disconnectTimer) {
-          clearTimeout(c.disconnectTimer);
-          c.disconnectTimer = null;
-          console.log(`Cleared disconnectTimer for call with caller ${c.callerSocketId} due to owner reconnection`);
-        }
-        if (c.status === 'ringing') {
-          console.log(`[VoIP Server] Delivering active ringing call ${c.callId} to reconnected owner socket: ${socket.id}`);
-          socket.emit('incoming-call', {
-            callId: c.callId,
-            signal: c.signalData,
-            callerId: c.callerSocketId,
-            scannerId: c.scannerId,
-            tagId: c.tagId,
-            tagName: c.tagName
-          });
-        }
-      }
+      deliverPendingCallsToOwner(socket, userIdStr);
     } catch (e) {
       console.log(`Token verification error for join-owner-room:`, e);
       if (payload?.userId) {
@@ -155,24 +137,7 @@ io.on('connection', (socket) => {
         socket.userId = uStr;
         socket.join(uStr);
         socket.join(`user-room-${uStr}`);
-        const ownerCalls = [...activeCalls.values()].filter(c => c.ownerId && c.ownerId.toString() === uStr);
-        for (const c of ownerCalls) {
-          if (c.disconnectTimer) {
-            clearTimeout(c.disconnectTimer);
-            c.disconnectTimer = null;
-          }
-          if (c.status === 'ringing') {
-            console.log(`[VoIP Server] Delivering active ringing call ${c.callId} to reconnected owner socket: ${socket.id}`);
-            socket.emit('incoming-call', {
-              callId: c.callId,
-              signal: c.signalData,
-              callerId: c.callerSocketId,
-              scannerId: c.scannerId,
-              tagId: c.tagId,
-              tagName: c.tagName
-            });
-          }
-        }
+        deliverPendingCallsToOwner(socket, uStr);
       }
     }
   });
@@ -221,6 +186,48 @@ function findCallSession({ callId, socketId, userId } = {}) {
   return null;
 }
 app.set('findCallSession', findCallSession);
+
+function appendUniqueCandidate(list, candidate) {
+  if (!Array.isArray(list) || !candidate) return;
+  const key = typeof candidate === 'string' ? candidate : (candidate.candidate || JSON.stringify(candidate));
+  if (!key) return;
+  const exists = list.some((item) => {
+    const itemKey = typeof item === 'string' ? item : (item?.candidate || JSON.stringify(item));
+    return itemKey === key;
+  });
+  if (!exists && list.length < 100) {
+    list.push(candidate);
+  }
+}
+app.set('appendUniqueCandidate', appendUniqueCandidate);
+
+function deliverPendingCallsToOwner(targetSocket, ownerIdStr) {
+  const ownerCalls = [...activeCalls.values()].filter(c => c.ownerId && c.ownerId.toString() === ownerIdStr && !c.logged);
+  for (const c of ownerCalls) {
+    if (c.disconnectTimer) {
+      clearTimeout(c.disconnectTimer);
+      c.disconnectTimer = null;
+      console.log(`Cleared disconnectTimer for call with caller ${c.callerSocketId} due to owner reconnection`);
+    }
+    if (c.status === 'ringing' || (c.status === 'answered' && !c.answerSignal)) {
+      console.log(`[VoIP Server] Delivering active call ${c.callId} (${c.status}) + ${c.callerCandidates?.length || 0} buffered candidates to owner socket: ${targetSocket.id}`);
+      targetSocket.emit('incoming-call', {
+        callId: c.callId,
+        signal: c.signalData,
+        callerId: c.callerSocketId,
+        scannerId: c.scannerId,
+        tagId: c.tagId,
+        tagName: c.tagName,
+        callerCandidates: c.callerCandidates || []
+      });
+      if (Array.isArray(c.callerCandidates)) {
+        for (const cand of c.callerCandidates) {
+          targetSocket.emit('ice-candidate', { callId: c.callId, candidate: cand, from: c.callerSocketId });
+        }
+      }
+    }
+  }
+}
 
 
 async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0 }) {
@@ -393,7 +400,10 @@ app.set('recordCallEvent', recordCallEvent);
         status: 'ringing',
         startedAt: null,
         ringingTimer: null,
-        logged: false
+        logged: false,
+        callerCandidates: [],
+        recipientCandidates: [],
+        answerSignal: null
       };
 
       // 1. Store session in activeCalls with signalData preserved
@@ -407,27 +417,34 @@ app.set('recordCallEvent', recordCallEvent);
         callerId: socket.id,
         scannerId: callerScannerId,
         tagId: tag.id,
-        tagName: tag.name
+        tagName: tag.name,
+        callerCandidates: session.callerCandidates
       });
 
       // 3. Always confirm ringing to the caller immediately so they hear the ringing tone
       io.to(socket.id).emit('ringing', { callId });
 
       // 4. Send High-Priority Push Notification (Expo Mobile Push + Web Push) to wake up screen
+      // Keep push payload strictly under 4KB FCM/Expo limit (omit huge SDP if needed; app fetches /calls/session/:callId)
       try {
         const { sendUserPushNotification } = require('./utils/pushHelper');
+        const basePushData = {
+          type: 'CALL',
+          callId,
+          tagId: tag.id,
+          tagName: tag.name,
+          callerId: socket.id,
+          scannerId: callerScannerId
+        };
+        const fullPushData = { ...basePushData, signal: data.signalData };
+        const pushData = Buffer.byteLength(JSON.stringify(fullPushData), 'utf8') <= 3200
+          ? fullPushData
+          : basePushData;
+
         sendUserPushNotification(tag.ownerId, {
           title: '🚨 Incoming Call for Vehicle Tag!',
           body: `Someone scanned "${tag.name}" and is calling you right now! Tap to answer.`,
-          data: {
-            type: 'CALL',
-            callId,
-            tagId: tag.id,
-            tagName: tag.name,
-            callerId: socket.id,
-            scannerId: callerScannerId,
-            signal: data.signalData
-          },
+          data: pushData,
           channelId: 'calls',
           priority: 'high',
           categoryId: 'call_actions',
@@ -507,10 +524,49 @@ app.set('recordCallEvent', recordCallEvent);
     }
   });
 
+  // Re-bind caller/recipient socket ID on reconnect and replay missed signaling state
+  socket.on('rejoin-call', (data) => {
+    const session = findCallSession({ callId: data?.callId });
+    if (!session || session.logged) return;
+    if (data?.role === 'caller') {
+      const oldCallerId = session.callerSocketId;
+      if (oldCallerId && oldCallerId !== socket.id) {
+        activeCalls.delete(oldCallerId);
+      }
+      session.callerSocketId = socket.id;
+      activeCalls.set(socket.id, session);
+      if (session.disconnectTimer) {
+        clearTimeout(session.disconnectTimer);
+        session.disconnectTimer = null;
+      }
+      if (session.answerSignal) {
+        socket.emit('call-accepted', {
+          callId: session.callId,
+          signalData: session.answerSignal,
+          recipientSocketId: session.recipientSocketId,
+          ownerId: session.ownerId
+        });
+      }
+      if (Array.isArray(session.recipientCandidates)) {
+        for (const cand of session.recipientCandidates) {
+          socket.emit('ice-candidate', { callId: session.callId, candidate: cand, from: session.recipientSocketId });
+        }
+      }
+    } else {
+      session.recipientSocketId = socket.id;
+      if (Array.isArray(session.callerCandidates)) {
+        for (const cand of session.callerCandidates) {
+          socket.emit('ice-candidate', { callId: session.callId, candidate: cand, from: session.callerSocketId });
+        }
+      }
+    }
+  });
+
   // Owner answers the call with WebRTC answer signal
   socket.on('answer-call', (data) => {
     console.log(`[VoIP Server] Answer SDP received, bridging to caller: ${data?.callerId}`);
-    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId });
+    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
+    const signalData = data?.signalData || data;
     if (session) {
       if (session.ringingTimer) {
         clearTimeout(session.ringingTimer);
@@ -519,8 +575,15 @@ app.set('recordCallEvent', recordCallEvent);
       session.status = 'connected';
       if (!session.startedAt) session.startedAt = Date.now();
       session.recipientSocketId = socket.id;
+      session.answerSignal = signalData;
+
+      // Ensure answering socket also has all caller ICE candidates gathered while ringing
+      if (Array.isArray(session.callerCandidates)) {
+        for (const cand of session.callerCandidates) {
+          socket.emit('ice-candidate', { callId: session.callId, candidate: cand, from: session.callerSocketId });
+        }
+      }
     }
-    const signalData = data?.signalData || data;
     const targetCaller = session?.callerSocketId || data?.callerId;
     if (targetCaller) {
       io.to(targetCaller).emit('call-accepted', {
@@ -644,35 +707,47 @@ app.set('recordCallEvent', recordCallEvent);
     const candidate = data?.candidate;
     if (!candidate) return;
 
-    // 1. If sender is caller in activeCalls
-    const callerSession = activeCalls.get(socket.id);
-    if (callerSession) {
-      if (callerSession.recipientSocketId) {
-        io.to(callerSession.recipientSocketId).emit('ice-candidate', { candidate, from: socket.id });
-      }
-      if (callerSession.ownerId) {
-        const oStr = callerSession.ownerId.toString();
-        io.to(oStr).to(`user-room-${oStr}`).emit('ice-candidate', { candidate, from: socket.id });
+    const session = findCallSession({
+      callId: data?.callId,
+      socketId: data?.to && !activeCalls.has(socket.id) ? data.to : socket.id,
+      userId: socket.userId
+    });
+
+    if (session) {
+      const isFromCaller =
+        session.callerSocketId === socket.id ||
+        data?.role === 'caller' ||
+        activeCalls.get(socket.id)?.callId === session.callId;
+
+      if (isFromCaller) {
+        appendUniqueCandidate(session.callerCandidates, candidate);
+        const payload = { candidate, callId: session.callId, from: socket.id };
+        if (session.recipientSocketId) {
+          io.to(session.recipientSocketId).emit('ice-candidate', payload);
+        }
+        if (session.ownerId) {
+          const oStr = session.ownerId.toString();
+          io.to(oStr).to(`user-room-${oStr}`).emit('ice-candidate', payload);
+        }
+      } else {
+        appendUniqueCandidate(session.recipientCandidates, candidate);
+        io.to(session.callerSocketId).emit('ice-candidate', {
+          candidate,
+          callId: session.callId,
+          from: socket.id
+        });
       }
       return;
     }
 
-    // 2. If target 'to' was explicitly specified (e.g. from recipient targeting callerId)
+    // Fallback when no session is matched
     if (data?.to) {
       const toStr = data.to.toString();
       io.to(toStr).to(`user-room-${toStr}`).emit('ice-candidate', {
         candidate,
+        callId: data?.callId,
         from: socket.id
       });
-      return;
-    }
-
-    // 3. If sender is recipient answering an active call
-    for (const s of activeCalls.values()) {
-      if (s.recipientSocketId === socket.id || (socket.userId && s.ownerId && s.ownerId.toString() === socket.userId.toString())) {
-        io.to(s.callerSocketId).emit('ice-candidate', { candidate, from: socket.id });
-        return;
-      }
     }
   });
 

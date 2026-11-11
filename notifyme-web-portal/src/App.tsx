@@ -35,6 +35,14 @@ import NotificationsHistory from './components/NotificationsHistory';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+  { urls: 'stun:stun.relay.metered.ca:80' }
+];
+
 interface UserType {
   id: string;
   name: string;
@@ -334,6 +342,30 @@ function App() {
   const [webCallDuration, setWebCallDuration] = useState(0);
   const callerAudio = useRef<HTMLAudioElement>(null);
   const connectionRef = useRef<any>();
+  const webIceServersRef = useRef<RTCIceServer[]>(DEFAULT_ICE_SERVERS);
+  const pendingWebCandidatesRef = useRef<any[]>([]);
+  const appliedWebCandidatesRef = useRef<Set<string>>(new Set());
+
+  const applyWebCandidate = (cand: any) => {
+    if (!cand) return;
+    if (typeof cand === 'object' && cand.candidate === '') return;
+    const key = typeof cand === 'string' ? cand : (cand.candidate || JSON.stringify(cand));
+    if (key && appliedWebCandidatesRef.current.has(key)) return;
+    if (!connectionRef.current) {
+      pendingWebCandidatesRef.current.push(cand);
+      return;
+    }
+    try {
+      if (key) appliedWebCandidatesRef.current.add(key);
+      if (cand.candidate && typeof cand.candidate === 'object') {
+        connectionRef.current.signal(cand);
+      } else if (typeof cand === 'object' && ('sdpMid' in cand || 'sdpMLineIndex' in cand || 'candidate' in cand)) {
+        connectionRef.current.signal({ candidate: cand });
+      } else {
+        connectionRef.current.signal(cand);
+      }
+    } catch (e) {}
+  };
 
   useEffect(() => {
     let timer: any = null;
@@ -439,7 +471,15 @@ function urlBase64ToUint8Array(base64String: string) {
   }, [user?.id]);
 
   useEffect(() => {
+    axios.get(`${API_BASE}/calls/ice-servers`).then((res) => {
+      if (Array.isArray(res.data?.iceServers) && res.data.iceServers.length > 0) {
+        webIceServersRef.current = res.data.iceServers;
+      }
+    }).catch(() => {});
+
     socket.on('incoming-call', (data) => {
+      pendingWebCandidatesRef.current = Array.isArray(data.callerCandidates) ? [...data.callerCandidates] : [];
+      appliedWebCandidatesRef.current.clear();
       setIncomingCall({
         signal: data.signal,
         callerId: data.callerId,
@@ -447,8 +487,14 @@ function urlBase64ToUint8Array(base64String: string) {
         tagName: data.tagName,
         callerName: data.callerName,
         callId: data.callId,
-        scannerId: data.scannerId
+        scannerId: data.scannerId,
+        callerCandidates: data.callerCandidates || []
       });
+    });
+
+    socket.on('ice-candidate', (data) => {
+      if (!data) return;
+      applyWebCandidate(data.candidate || data);
     });
 
     const handleSwMessage = (event: MessageEvent) => {
@@ -471,6 +517,7 @@ function urlBase64ToUint8Array(base64String: string) {
 
     return () => {
       socket.off('incoming-call');
+      socket.off('ice-candidate');
       navigator.serviceWorker?.removeEventListener('message', handleSwMessage);
     };
   }, []);
@@ -496,41 +543,87 @@ function urlBase64ToUint8Array(base64String: string) {
     setIsWebAudioConnected(false);
     setWebCallDuration(0);
     setCallStartTime(Date.now());
+    const callSnapshot = incomingCall;
+    if (callSnapshot?.callId || callSnapshot?.callerId) {
+      socket.emit('call-answered', { callerId: callSnapshot.callerId, callId: callSnapshot.callId });
+      axios.post(`${API_BASE}/calls/answer`, { callerId: callSnapshot.callerId, callId: callSnapshot.callId }).catch(() => {});
+    }
     navigator.mediaDevices.getUserMedia({ video: isCameraOn, audio: true }).then((currentStream) => {
       setStream(currentStream);
       
       const peer = new Peer({
         initiator: false,
-        trickle: false,
-        stream: currentStream
+        trickle: true,
+        stream: currentStream,
+        config: { iceServers: webIceServersRef.current }
       });
 
       peer.on('signal', (data: any) => {
-        socket.emit('answer-call', { signalData: data, callerId: incomingCall.callerId });
+        if (data?.type === 'answer') {
+          socket.emit('answer-call', { signalData: data, callerId: callSnapshot.callerId, callId: callSnapshot.callId });
+          axios.post(`${API_BASE}/calls/answer-sdp`, {
+            callerId: callSnapshot.callerId,
+            callId: callSnapshot.callId,
+            signalData: data
+          }).catch(() => {});
+        } else if (data?.candidate) {
+          socket.emit('ice-candidate', {
+            to: callSnapshot.callerId,
+            callId: callSnapshot.callId,
+            role: 'recipient',
+            candidate: data.candidate
+          });
+        }
       });
 
       peer.on('connect', () => {
         setIsWebAudioConnected(true);
-      });
-
-      peer.on('stream', (remoteStream: MediaStream) => {
-        setIsWebAudioConnected(true);
-        if (callerAudio.current) {
-          callerAudio.current.srcObject = remoteStream;
-          callerAudio.current.play();
+        if (callerAudio.current && callerAudio.current.paused) {
+          callerAudio.current.play().catch(() => {});
         }
       });
 
-      peer.signal(incomingCall.signal);
+      peer.on('stream', (remoteStream: MediaStream) => {
+        if (callerAudio.current) {
+          callerAudio.current.srcObject = remoteStream;
+          callerAudio.current.muted = false;
+          callerAudio.current.volume = 1.0;
+          callerAudio.current.play().catch(() => {});
+        }
+      });
+
+      if ((peer as any)._pc) {
+        const pc = (peer as any)._pc;
+        pc.oniceconnectionstatechange = () => {
+          if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+            setIsWebAudioConnected(true);
+          }
+        };
+      }
+
       connectionRef.current = peer;
-    }).catch(err => alert("Microphone permission denied."));
+      peer.signal(callSnapshot.signal);
+      while (pendingWebCandidatesRef.current.length > 0) {
+        applyWebCandidate(pendingWebCandidatesRef.current.shift());
+      }
+      if (callSnapshot?.callId) {
+        axios.get(`${API_BASE}/calls/session/${callSnapshot.callId}`).then((res) => {
+          if (Array.isArray(res.data?.callerCandidates)) {
+            res.data.callerCandidates.forEach((c: any) => applyWebCandidate(c));
+          }
+        }).catch(() => {});
+      }
+    }).catch(() => alert("Microphone permission denied."));
   };
 
   const rejectCall = () => {
     if (incomingCall) {
-        socket.emit('reject-call', { callerId: incomingCall.callerId });
+        socket.emit('reject-call', { callerId: incomingCall.callerId, callId: incomingCall.callId });
+        axios.post(`${API_BASE}/calls/reject`, { callerId: incomingCall.callerId, callId: incomingCall.callId }).catch(() => {});
         logCall(incomingCall.tagId, 'rejected', 0, incomingCall.scannerId || incomingCall.callerId);
     }
+    pendingWebCandidatesRef.current = [];
+    appliedWebCandidatesRef.current.clear();
     setIsWebAudioConnected(false);
     setWebCallDuration(0);
     setIncomingCall(null);
@@ -538,12 +631,15 @@ function urlBase64ToUint8Array(base64String: string) {
 
   const endCall = () => {
     if (incomingCall) {
-        socket.emit('end-call', { to: incomingCall.callerId, callerId: incomingCall.callerId });
+        socket.emit('end-call', { to: incomingCall.callerId, callerId: incomingCall.callerId, callId: incomingCall.callId });
+        axios.post(`${API_BASE}/calls/end`, { callerId: incomingCall.callerId, callId: incomingCall.callId }).catch(() => {});
         if (callStartTime) {
             const duration = Math.floor((Date.now() - callStartTime) / 1000);
             logCall(incomingCall.tagId, 'completed', duration, incomingCall.scannerId || incomingCall.callerId);
         }
     }
+    pendingWebCandidatesRef.current = [];
+    appliedWebCandidatesRef.current.clear();
     setCallAccepted(false);
     setIsWebAudioConnected(false);
     setWebCallDuration(0);
@@ -551,8 +647,15 @@ function urlBase64ToUint8Array(base64String: string) {
     setIsMuted(false);
     setIsCameraOn(false);
     setCallStartTime(null);
-    if (connectionRef.current) connectionRef.current.destroy();
-    if (stream) stream.getTracks().forEach(track => track.stop());
+    if (callerAudio.current) callerAudio.current.srcObject = null;
+    if (connectionRef.current) {
+      connectionRef.current.destroy();
+      connectionRef.current = null;
+    }
+    if (stream) {
+      stream.getTracks().forEach(track => track.stop());
+      setStream(null);
+    }
   };
 
   // Session persistence on load

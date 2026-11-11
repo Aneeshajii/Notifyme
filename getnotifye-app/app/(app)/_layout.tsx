@@ -42,6 +42,7 @@ export default function AppLayout() {
   const incomingCallRef = useRef<any>(null);
   const socketRef = useRef<any>(null);
   const callStartedRef = useRef(false);
+  const callOfferFetchingRef = useRef<string | null>(null);
   const ringtonePlayerRef = useRef<any>(null);
 
   useEffect(() => {
@@ -72,10 +73,33 @@ export default function AppLayout() {
     };
   }, [callState]);
 
-  // Once user accepts call and offer signal is ready, connect audio engine once
+  // Once user accepts call, recover offer SDP if omitted from large push payload, sync candidates, and connect audio engine
   useEffect(() => {
-    if (callState === 'connecting' && incomingCall?.signal) {
-      if (!callStartedRef.current) {
+    if (callState === 'connecting' && incomingCall) {
+      if (!incomingCall.signal && incomingCall.callId) {
+        if (callOfferFetchingRef.current !== incomingCall.callId) {
+          callOfferFetchingRef.current = incomingCall.callId;
+          api.get(`/calls/session/${incomingCall.callId}`).then((res) => {
+            const data = res.data;
+            if (data?.active && data?.signal) {
+              setIncomingCall((prev: any) => prev ? {
+                ...prev,
+                signal: data.signal,
+                callerId: data.callerId || prev.callerId,
+                callerCandidates: data.callerCandidates || prev.callerCandidates
+              } : prev);
+              if (Array.isArray(data.callerCandidates)) {
+                data.callerCandidates.forEach((cand: any) => {
+                  audioEngineRef.current?.addIceCandidate(cand);
+                });
+              }
+            }
+          }).catch(() => {});
+        }
+        return;
+      }
+
+      if (incomingCall.signal && !callStartedRef.current) {
         callStartedRef.current = true;
         try { Vibration.cancel(); } catch {}
         if (ringtonePlayerRef.current) {
@@ -86,24 +110,11 @@ export default function AppLayout() {
           ringtonePlayerRef.current = null;
         }
         audioEngineRef.current?.unlockAudio();
-        (async () => {
-          try {
-            const { AudioModule } = await import('expo-audio');
-            if (AudioModule?.setAudioModeAsync) {
-              await AudioModule.setAudioModeAsync({
-                playsInSilentMode: true,
-                interruptionMode: 'doNotMix',
-                allowsRecording: false,
-                shouldRouteThroughEarpiece: true,
-              });
-            }
-          } catch {}
-        })();
         setIsSpeakerOn(false);
 
         const activeCall = incomingCallRef.current || incomingCall;
         const activeSocket = socketRef.current;
-        if (activeCall?.callerId && activeSocket) {
+        if (activeCall?.callerId && activeSocket?.connected) {
           console.log('[VoIP RN] Emitting call-answered to callerId:', activeCall.callerId);
           activeSocket.emit('call-answered', {
             callerId: activeCall.callerId,
@@ -114,6 +125,25 @@ export default function AppLayout() {
           api.post('/calls/answer', {
             callerId: activeCall?.callerId,
             callId: activeCall?.callId
+          }).then((res) => {
+            const cands = res?.data?.callerCandidates;
+            if (Array.isArray(cands)) {
+              cands.forEach((cand: any) => audioEngineRef.current?.addIceCandidate(cand));
+            }
+          }).catch(() => {});
+        }
+
+        if (Array.isArray(activeCall?.callerCandidates)) {
+          activeCall.callerCandidates.forEach((cand: any) => {
+            audioEngineRef.current?.addIceCandidate(cand);
+          });
+        }
+        if (activeCall?.callId) {
+          api.get(`/calls/session/${activeCall.callId}`).then((res) => {
+            const cands = res?.data?.callerCandidates;
+            if (Array.isArray(cands)) {
+              cands.forEach((cand: any) => audioEngineRef.current?.addIceCandidate(cand));
+            }
           }).catch(() => {});
         }
 
@@ -122,10 +152,11 @@ export default function AppLayout() {
       }
     } else if (callState === 'idle' || callState === 'ended' || callState === 'failed') {
       callStartedRef.current = false;
+      callOfferFetchingRef.current = null;
     }
-  }, [incomingCall?.signal, callState]);
+  }, [incomingCall?.signal, incomingCall?.callId, callState]);
 
-  // Socket listener for remote ICE candidates
+  // Socket listener for remote ICE candidates and reconnect recovery
   useEffect(() => {
     if (!socket) return;
     const onCandidate = (data: any) => {
@@ -133,9 +164,17 @@ export default function AppLayout() {
         audioEngineRef.current.addIceCandidate(data.candidate);
       }
     };
+    const onSocketReconnect = () => {
+      const activeCall = incomingCallRef.current;
+      if (activeCall?.callId) {
+        socket.emit('rejoin-call', { callId: activeCall.callId, role: 'recipient' });
+      }
+    };
     socket.on('ice-candidate', onCandidate);
+    socket.on('connect', onSocketReconnect);
     return () => {
       socket.off('ice-candidate', onCandidate);
+      socket.off('connect', onSocketReconnect);
     };
   }, [socket]);
 
@@ -147,29 +186,49 @@ export default function AppLayout() {
   const handleAnswerCreated = (answerSignal: any) => {
     const activeCall = incomingCallRef.current;
     const activeSocket = socketRef.current;
-    console.log('[VoIP RN] Answer SDP created by engine. Sending answer-call to callerId:', activeCall?.callerId);
-    if (activeCall?.callerId && activeSocket) {
+    console.log('[VoIP RN] Answer SDP created by engine. Sending to callerId:', activeCall?.callerId);
+    if (activeCall?.callerId && activeSocket?.connected) {
       activeSocket.emit('answer-call', {
         callerId: activeCall.callerId,
         callId: activeCall.callId,
         signalData: answerSignal
       });
-      console.log('[VoIP RN] answer-call event emitted successfully');
-      setCallAccepted(true);
-      // Retain callState as 'connecting' until WebRTC media connection connects
-    } else {
-      console.error('[VoIP RN] Cannot emit answer-call: missing callerId or socket!', activeCall, !!activeSocket);
     }
+    if (activeCall?.callerId || activeCall?.callId) {
+      api.post('/calls/answer-sdp', {
+        callerId: activeCall?.callerId,
+        callId: activeCall?.callId,
+        signalData: answerSignal
+      }).then((res) => {
+        const cands = res?.data?.callerCandidates;
+        if (Array.isArray(cands)) {
+          cands.forEach((cand: any) => audioEngineRef.current?.addIceCandidate(cand));
+        }
+      }).catch((err) => {
+        console.warn('[VoIP RN] REST answer-sdp fallback error:', err?.message || err);
+      });
+    }
+    setCallAccepted(true);
   };
 
   const handleIceCandidate = (candidate: any) => {
     const activeCall = incomingCallRef.current;
     const activeSocket = socketRef.current;
-    if (activeCall?.callerId && activeSocket && candidate) {
+    if (!candidate || (!activeCall?.callerId && !activeCall?.callId)) return;
+    if (activeSocket?.connected) {
       activeSocket.emit('ice-candidate', {
         to: activeCall.callerId,
-        candidate: candidate
+        callId: activeCall.callId,
+        role: 'recipient',
+        candidate
       });
+    } else {
+      api.post('/calls/ice-candidate', {
+        to: activeCall.callerId,
+        callId: activeCall.callId,
+        role: 'recipient',
+        candidate
+      }).catch(() => {});
     }
   };
 
@@ -234,9 +293,6 @@ export default function AppLayout() {
     let isCancelled = false;
 
     if (incomingCall && !callAccepted) {
-      // Pre-warm audio engine mic immediately while phone rings so answering is instant
-      audioEngineRef.current?.preWarmMic();
-
       try {
         Vibration.vibrate([500, 1000, 500, 1000], true);
       } catch {}
@@ -284,6 +340,11 @@ export default function AppLayout() {
 
   useEffect(() => {
     fetchAnnouncements();
+    api.get('/calls/ice-servers').then((res) => {
+      if (Array.isArray(res.data?.iceServers) && res.data.iceServers.length > 0) {
+        audioEngineRef.current?.setIceServers(res.data.iceServers);
+      }
+    }).catch(() => {});
 
     if (Platform.OS === 'android') {
       import('react-native').then(({ PermissionsAndroid }) => {
