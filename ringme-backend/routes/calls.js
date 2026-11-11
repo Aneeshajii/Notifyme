@@ -8,13 +8,50 @@ const https = require('https');
 const DEFAULT_ICE_SERVERS = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
-    { urls: 'stun:stun2.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
     { urls: 'stun:stun.relay.metered.ca:80' }
 ];
 
 let cachedIceServers = null;
 let cachedIceExpiresAt = 0;
+
+async function resolveIceServers() {
+    const now = Date.now();
+    if (cachedIceServers && now < cachedIceExpiresAt) {
+        return cachedIceServers;
+    }
+
+    let servers = [...DEFAULT_ICE_SERVERS];
+
+    if (process.env.METERED_DOMAIN && process.env.METERED_API_KEY) {
+        try {
+            const domain = process.env.METERED_DOMAIN.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+            const url = `https://${domain}/api/v1/turn/credentials?apiKey=${encodeURIComponent(process.env.METERED_API_KEY)}`;
+            const meteredServers = await fetchJson(url, 3000);
+            if (Array.isArray(meteredServers) && meteredServers.length > 0) {
+                servers = [...DEFAULT_ICE_SERVERS, ...meteredServers];
+            }
+        } catch (err) {
+            console.warn('[ICE] Metered TURN fetch failed, using fallback servers:', err.message);
+        }
+    } else if (process.env.TURN_URLS && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+        const turnList = process.env.TURN_URLS.split(',').map(u => u.trim()).filter(Boolean).map(urls => ({
+            urls,
+            username: process.env.TURN_USERNAME,
+            credential: process.env.TURN_CREDENTIAL
+        }));
+        if (turnList.length > 0) {
+            servers = [...DEFAULT_ICE_SERVERS, ...turnList];
+        }
+    }
+
+    cachedIceServers = servers;
+    cachedIceExpiresAt = now + 5 * 60 * 1000;
+    return servers;
+}
+
+// Pre-warm ICE cache immediately when backend boots so first call lookup has 0ms external wait
+resolveIceServers().catch(() => {});
 
 function fetchJson(url, timeoutMs = 3000) {
     return new Promise((resolve, reject) => {
@@ -43,37 +80,7 @@ function fetchJson(url, timeoutMs = 3000) {
 // GET /api/calls/ice-servers - Provide live STUN/TURN servers dynamically without app rebuilds
 router.get('/ice-servers', async (req, res) => {
     try {
-        const now = Date.now();
-        if (cachedIceServers && now < cachedIceExpiresAt) {
-            return res.json({ iceServers: cachedIceServers });
-        }
-
-        let servers = [...DEFAULT_ICE_SERVERS];
-
-        if (process.env.METERED_DOMAIN && process.env.METERED_API_KEY) {
-            try {
-                const domain = process.env.METERED_DOMAIN.replace(/^https?:\/\//, '').replace(/\/+$/, '');
-                const url = `https://${domain}/api/v1/turn/credentials?apiKey=${encodeURIComponent(process.env.METERED_API_KEY)}`;
-                const meteredServers = await fetchJson(url, 3000);
-                if (Array.isArray(meteredServers) && meteredServers.length > 0) {
-                    servers = [...DEFAULT_ICE_SERVERS, ...meteredServers];
-                }
-            } catch (err) {
-                console.warn('[ICE] Metered TURN fetch failed, using fallback servers:', err.message);
-            }
-        } else if (process.env.TURN_URLS && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
-            const turnList = process.env.TURN_URLS.split(',').map(u => u.trim()).filter(Boolean).map(urls => ({
-                urls,
-                username: process.env.TURN_USERNAME,
-                credential: process.env.TURN_CREDENTIAL
-            }));
-            if (turnList.length > 0) {
-                servers = [...DEFAULT_ICE_SERVERS, ...turnList];
-            }
-        }
-
-        cachedIceServers = servers;
-        cachedIceExpiresAt = now + 5 * 60 * 1000;
+        const servers = await resolveIceServers();
         return res.json({ iceServers: servers });
     } catch (error) {
         return res.json({ iceServers: DEFAULT_ICE_SERVERS });

@@ -39,9 +39,99 @@ const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' },
-  { urls: 'stun:stun.cloudflare.com:3478' },
-  { urls: 'stun:stun.relay.metered.ca:80' }
+  { urls: 'stun:stun.cloudflare.com:3478' }
 ];
+
+const WEB_ICE_CACHE_KEY = 'getnotifye_ice_servers_v1';
+
+const loadCachedWebIceServers = (): RTCIceServer[] => {
+  try {
+    const raw = localStorage.getItem(WEB_ICE_CACHE_KEY);
+    if (!raw) return DEFAULT_ICE_SERVERS;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.iceServers) && parsed.iceServers.length > 0 && Date.now() - (parsed.ts || 0) < 3600 * 1000) {
+      return parsed.iceServers;
+    }
+  } catch {}
+  return DEFAULT_ICE_SERVERS;
+};
+
+const tuneOpusRemoteSdp = (sdp?: string): string | undefined => {
+  if (!sdp || typeof sdp !== 'string') return sdp;
+  const match = sdp.match(/a=rtpmap:(\d+) opus\/48000/i);
+  if (!match) return sdp;
+  const pt = match[1];
+  const lines = sdp.split(/\r?\n/);
+  let hasFmtp = false;
+  const applyParams = (existing: string) => {
+    const map: Record<string, string> = {};
+    existing.split(';').forEach((part) => {
+      const idx = part.indexOf('=');
+      if (idx > 0) {
+        const k = part.slice(0, idx).trim();
+        const v = part.slice(idx + 1).trim();
+        if (k) map[k] = v;
+      }
+    });
+    map['useinbandfec'] = '1';
+    map['usedtx'] = '0';
+    map['stereo'] = '0';
+    map['sprop-stereo'] = '0';
+    map['maxaveragebitrate'] = '40000';
+    map['cbr'] = '0';
+    return Object.entries(map).map(([k, v]) => `${k}=${v}`).join(';');
+  };
+  const updated = lines.map((line) => {
+    if (line.startsWith(`a=fmtp:${pt} `)) {
+      hasFmtp = true;
+      return `a=fmtp:${pt} ${applyParams(line.slice(`a=fmtp:${pt} `.length))}`;
+    }
+    return line;
+  });
+  if (!hasFmtp) {
+    const idx = updated.findIndex((l) => l.startsWith(`a=rtpmap:${pt} `));
+    if (idx !== -1) {
+      updated.splice(idx + 1, 0, `a=fmtp:${pt} ${applyParams('')}`);
+    }
+  }
+  return updated.join('\r\n');
+};
+
+const optimizeWebAudioPeer = async (pc: RTCPeerConnection) => {
+  try {
+    if (typeof pc.getTransceivers === 'function' && typeof RTCRtpReceiver !== 'undefined' && typeof (RTCRtpReceiver as any).getCapabilities === 'function') {
+      const caps = (RTCRtpReceiver as any).getCapabilities('audio');
+      if (caps?.codecs?.length) {
+        const opus = caps.codecs.filter((c: any) => String(c.mimeType).toLowerCase() === 'audio/opus');
+        const rest = caps.codecs.filter((c: any) => String(c.mimeType).toLowerCase() !== 'audio/opus');
+        pc.getTransceivers().forEach((tr: any) => {
+          if (typeof tr.setCodecPreferences === 'function' && (tr.sender?.track?.kind === 'audio' || tr.receiver?.track?.kind === 'audio')) {
+            try { tr.setCodecPreferences([...opus, ...rest]); } catch {}
+          }
+        });
+      }
+    }
+    pc.getReceivers().forEach((receiver: any) => {
+      try {
+        if (receiver.track?.kind === 'audio' && 'jitterBufferTarget' in receiver) {
+          receiver.jitterBufferTarget = 40;
+        }
+      } catch {}
+    });
+    for (const sender of pc.getSenders()) {
+      if (sender.track?.kind === 'audio' && typeof sender.getParameters === 'function') {
+        try {
+          const params = sender.getParameters();
+          if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+          params.encodings[0].maxBitrate = 48000;
+          (params.encodings[0] as any).priority = 'high';
+          (params.encodings[0] as any).networkPriority = 'high';
+          await sender.setParameters(params);
+        } catch {}
+      }
+    }
+  } catch {}
+};
 
 interface UserType {
   id: string;
@@ -342,9 +432,12 @@ function App() {
   const [webCallDuration, setWebCallDuration] = useState(0);
   const callerAudio = useRef<HTMLAudioElement>(null);
   const connectionRef = useRef<any>();
-  const webIceServersRef = useRef<RTCIceServer[]>(DEFAULT_ICE_SERVERS);
+  const webIceServersRef = useRef<RTCIceServer[]>(loadCachedWebIceServers());
   const pendingWebCandidatesRef = useRef<any[]>([]);
   const appliedWebCandidatesRef = useRef<Set<string>>(new Set());
+  const webStatsIntervalRef = useRef<any>(null);
+  const activeCallRef = useRef<any>(null);
+  activeCallRef.current = incomingCall;
 
   const applyWebCandidate = (cand: any) => {
     if (!cand) return;
@@ -474,6 +567,9 @@ function urlBase64ToUint8Array(base64String: string) {
     axios.get(`${API_BASE}/calls/ice-servers`).then((res) => {
       if (Array.isArray(res.data?.iceServers) && res.data.iceServers.length > 0) {
         webIceServersRef.current = res.data.iceServers;
+        try {
+          localStorage.setItem(WEB_ICE_CACHE_KEY, JSON.stringify({ iceServers: res.data.iceServers, ts: Date.now() }));
+        } catch {}
       }
     }).catch(() => {});
 
@@ -497,6 +593,30 @@ function urlBase64ToUint8Array(base64String: string) {
       applyWebCandidate(data.candidate || data);
     });
 
+    const handleRenegotiate = async (data: any) => {
+      const pc = (connectionRef.current as any)?._pc as RTCPeerConnection | undefined;
+      let sig = data?.signalData || data?.signal;
+      if (typeof sig === 'string') {
+        try { sig = JSON.parse(sig); } catch {}
+      }
+      if (!pc || pc.signalingState === 'closed' || !sig?.sdp) return;
+      try {
+        await pc.setRemoteDescription(new RTCSessionDescription({ type: sig.type || 'offer', sdp: tuneOpusRemoteSdp(sig.sdp) }));
+        optimizeWebAudioPeer(pc);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        const activeCall = activeCallRef.current;
+        socket.emit('answer-renegotiate', {
+          callerId: data?.callerId || activeCall?.callerId,
+          callId: data?.callId || activeCall?.callId,
+          signalData: pc.localDescription
+        });
+      } catch (e) {
+        console.warn('[VoIP Web] Renegotiation offer failed:', e);
+      }
+    };
+    socket.on('call-renegotiate', handleRenegotiate);
+
     const handleSwMessage = (event: MessageEvent) => {
       if (event.data && event.data.type === 'incoming-call-action') {
           const { action, data } = event.data;
@@ -518,6 +638,7 @@ function urlBase64ToUint8Array(base64String: string) {
     return () => {
       socket.off('incoming-call');
       socket.off('ice-candidate');
+      socket.off('call-renegotiate', handleRenegotiate);
       navigator.serviceWorker?.removeEventListener('message', handleSwMessage);
     };
   }, []);
@@ -548,14 +669,28 @@ function urlBase64ToUint8Array(base64String: string) {
       socket.emit('call-answered', { callerId: callSnapshot.callerId, callId: callSnapshot.callId });
       axios.post(`${API_BASE}/calls/answer`, { callerId: callSnapshot.callerId, callId: callSnapshot.callId }).catch(() => {});
     }
-    navigator.mediaDevices.getUserMedia({ video: isCameraOn, audio: true }).then((currentStream) => {
+    navigator.mediaDevices.getUserMedia({
+      video: isCameraOn,
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: { ideal: 1 },
+        sampleRate: { ideal: 48000 }
+      }
+    }).then((currentStream) => {
       setStream(currentStream);
-      
+
       const peer = new Peer({
         initiator: false,
         trickle: true,
         stream: currentStream,
-        config: { iceServers: webIceServersRef.current }
+        config: {
+          iceServers: webIceServersRef.current,
+          iceCandidatePoolSize: 4,
+          bundlePolicy: 'max-bundle',
+          rtcpMuxPolicy: 'require'
+        }
       });
 
       peer.on('signal', (data: any) => {
@@ -593,16 +728,43 @@ function urlBase64ToUint8Array(base64String: string) {
       });
 
       if ((peer as any)._pc) {
-        const pc = (peer as any)._pc;
+        const pc = (peer as any)._pc as RTCPeerConnection;
+        optimizeWebAudioPeer(pc);
+        if (webStatsIntervalRef.current) clearInterval(webStatsIntervalRef.current);
+        webStatsIntervalRef.current = setInterval(async () => {
+          if (!pc || pc.connectionState === 'closed' || (pc.iceConnectionState !== 'connected' && pc.iceConnectionState !== 'completed')) return;
+          try {
+            const report = await pc.getStats();
+            const snap: any = { ts: Date.now() };
+            report.forEach((stat: any) => {
+              if (stat.type === 'inbound-rtp' && stat.kind === 'audio') {
+                snap.packetsReceived = stat.packetsReceived || 0;
+                snap.packetsLost = stat.packetsLost || 0;
+                snap.jitterMs = stat.jitter ? +(stat.jitter * 1000).toFixed(2) : 0;
+                snap.jitterBufferMs = stat.jitterBufferEmittedCount ? +((stat.jitterBufferDelay * 1000) / stat.jitterBufferEmittedCount).toFixed(1) : 0;
+                snap.concealedSamples = stat.concealedSamples || 0;
+              } else if (stat.type === 'outbound-rtp' && stat.kind === 'audio') {
+                snap.packetsSent = stat.packetsSent || 0;
+              } else if (stat.type === 'candidate-pair' && (stat.selected || stat.state === 'succeeded')) {
+                snap.rttMs = stat.currentRoundTripTime ? +(stat.currentRoundTripTime * 1000).toFixed(1) : 0;
+              }
+            });
+            (window as any).__voipWebStats = snap;
+          } catch {}
+        }, 5000);
         pc.oniceconnectionstatechange = () => {
           if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+            optimizeWebAudioPeer(pc);
             setIsWebAudioConnected(true);
           }
         };
       }
 
       connectionRef.current = peer;
-      peer.signal(callSnapshot.signal);
+      const tunedIncomingSignal = callSnapshot.signal?.sdp
+        ? { ...callSnapshot.signal, sdp: tuneOpusRemoteSdp(callSnapshot.signal.sdp) }
+        : callSnapshot.signal;
+      peer.signal(tunedIncomingSignal);
       while (pendingWebCandidatesRef.current.length > 0) {
         applyWebCandidate(pendingWebCandidatesRef.current.shift());
       }
@@ -630,6 +792,10 @@ function urlBase64ToUint8Array(base64String: string) {
   };
 
   const endCall = () => {
+    if (webStatsIntervalRef.current) {
+      clearInterval(webStatsIntervalRef.current);
+      webStatsIntervalRef.current = null;
+    }
     if (incomingCall) {
         socket.emit('end-call', { to: incomingCall.callerId, callerId: incomingCall.callerId, callId: incomingCall.callId });
         axios.post(`${API_BASE}/calls/end`, { callerId: incomingCall.callerId, callId: incomingCall.callId }).catch(() => {});

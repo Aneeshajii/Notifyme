@@ -166,6 +166,44 @@ io.on('connection', (socket) => {
 const activeCalls = new Map();
 app.set('activeCalls', activeCalls);
 
+// Short-lived call-initiation cache (5s) so call-ringing -> call-owner skips duplicate sequential DB queries
+const callTagCache = new Map();
+async function resolveCallTagAndBlock({ tagId, userToCall, scannerId }) {
+  const key = `${tagId || ''}:${userToCall || ''}`;
+  const cached = callTagCache.get(key);
+  if (cached && cached.expiresAt > Date.now() && (!scannerId || cached.checkedScanners.has(scannerId))) {
+    return { tag: cached.tag, isBlocked: cached.checkedScanners.get(scannerId) || false };
+  }
+
+  let tag = cached && cached.expiresAt > Date.now() ? cached.tag : null;
+  const tagInclude = { owner: { select: { id: true, allowAudioCalls: true } } };
+  if (!tag) {
+    if (tagId) {
+      tag = await prisma.tag.findUnique({ where: { id: tagId }, include: tagInclude });
+      if (!tag) tag = await prisma.tag.findUnique({ where: { tagId: tagId }, include: tagInclude });
+    }
+    if (!tag && userToCall) {
+      tag = await prisma.tag.findFirst({ where: { ownerId: userToCall }, include: tagInclude });
+    }
+  }
+  if (!tag) return { tag: null, isBlocked: false };
+
+  let isBlocked = false;
+  if (scannerId) {
+    const blocked = await prisma.blockedScanner.findUnique({
+      where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId } }
+    });
+    isBlocked = Boolean(blocked);
+  }
+
+  const entry = cached && cached.expiresAt > Date.now()
+    ? cached
+    : { tag, checkedScanners: new Map(), expiresAt: Date.now() + 5000 };
+  if (scannerId) entry.checkedScanners.set(scannerId, isBlocked);
+  callTagCache.set(key, entry);
+  return { tag, isBlocked };
+}
+
 function findCallSession({ callId, socketId, userId } = {}) {
   if (callId) {
     for (const session of activeCalls.values()) {
@@ -297,14 +335,12 @@ app.set('recordCallEvent', recordCallEvent);
   // Pre-call ringing alert for instant recipient wake-up (eliminates ICE gathering delay)
   socket.on('call-ringing', async (data) => {
     try {
-      let tag = null;
-      if (data.tagId) {
-        tag = await prisma.tag.findUnique({ where: { id: data.tagId }, include: { owner: true } });
-        if (!tag) tag = await prisma.tag.findUnique({ where: { tagId: data.tagId }, include: { owner: true } });
-      }
-      if (!tag && data.userToCall) {
-        tag = await prisma.tag.findFirst({ where: { ownerId: data.userToCall }, include: { owner: true } });
-      }
+      const callerScannerId = data.scannerId || data.callerId || "anonymous";
+      const { tag, isBlocked } = await resolveCallTagAndBlock({
+        tagId: data.tagId,
+        userToCall: data.userToCall,
+        scannerId: callerScannerId
+      });
       if (!tag) return;
 
       // Reject early if owner disabled audio calls in privacy settings
@@ -312,11 +348,6 @@ app.set('recordCallEvent', recordCallEvent);
         console.log(`call-ringing rejected: Owner ${tag.ownerId} disabled audio calls in privacy settings.`);
         return io.to(data.callerId || socket.id).emit('call-rejected', { reason: 'Calling is currently disabled by the owner.' });
       }
-
-      const callerScannerId = data.scannerId || data.callerId || "anonymous";
-      const isBlocked = await prisma.blockedScanner.findUnique({
-        where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId: callerScannerId } }
-      });
       if (isBlocked) return;
 
       const ownerIdStr = tag.ownerId.toString();
@@ -334,14 +365,12 @@ app.set('recordCallEvent', recordCallEvent);
   // Scanner initiates a call
   socket.on('call-owner', async (data) => {
     try {
-      let tag = null;
-      if (data.tagId) {
-          tag = await prisma.tag.findUnique({ where: { id: data.tagId }, include: { owner: true } });
-          if (!tag) tag = await prisma.tag.findUnique({ where: { tagId: data.tagId }, include: { owner: true } });
-      }
-      if (!tag && data.userToCall) {
-          tag = await prisma.tag.findFirst({ where: { ownerId: data.userToCall }, include: { owner: true } });
-      }
+      const callerScannerId = data.scannerId || data.callerId || "anonymous";
+      const { tag, isBlocked } = await resolveCallTagAndBlock({
+        tagId: data.tagId,
+        userToCall: data.userToCall,
+        scannerId: callerScannerId
+      });
       if (!tag) {
           console.log(`Call failed: Tag not found for tagId: ${data.tagId}`);
           return io.to(data.callerId || socket.id).emit('owner-offline');
@@ -353,13 +382,6 @@ app.set('recordCallEvent', recordCallEvent);
           return io.to(data.callerId || socket.id).emit('call-rejected', { reason: 'Calling is currently disabled by the owner.' });
       }
 
-      const callerScannerId = data.scannerId || data.callerId || "anonymous";
-
-      // Check if scanner is blocked
-      const isBlocked = await prisma.blockedScanner.findUnique({
-          where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId: callerScannerId } }
-      });
-
       if (isBlocked) {
           console.log(`Call blocked from ${callerScannerId} to owner ${tag.ownerId}`);
           return io.to(data.callerId || socket.id).emit('owner-offline');
@@ -370,17 +392,15 @@ app.set('recordCallEvent', recordCallEvent);
       const directRoom = io.sockets.adapter.rooms.get(ownerIdStr);
       const userRoom = io.sockets.adapter.rooms.get(`user-room-${ownerIdStr}`);
 
-      let ownerSocketFound = false;
-      for (const [sId, s] of io.of("/").sockets) {
-        if (s.userId && s.userId.toString() === ownerIdStr) {
-          ownerSocketFound = true;
-          s.join(ownerIdStr);
-          s.join(`user-room-${ownerIdStr}`);
-          break;
+      if ((!directRoom || directRoom.size === 0) && (!userRoom || userRoom.size === 0)) {
+        for (const [, s] of io.of("/").sockets) {
+          if (s.userId && s.userId.toString() === ownerIdStr) {
+            s.join(ownerIdStr);
+            s.join(`user-room-${ownerIdStr}`);
+            break;
+          }
         }
       }
-
-      const isOwnerConnected = (directRoom && directRoom.size > 0) || (userRoom && userRoom.size > 0) || ownerSocketFound;
 
       // Clean up previous call session from this socket if any
       if (activeCalls.has(socket.id)) {
@@ -593,6 +613,39 @@ app.set('recordCallEvent', recordCallEvent);
         ownerId: session?.ownerId
       });
     }
+  });
+
+  // Forward ICE-restart / track renegotiation offers from caller to active recipient
+  socket.on('call-renegotiate', (data) => {
+    const session = findCallSession({ callId: data?.callId, socketId: socket.id, userId: socket.userId });
+    const signalData = data?.signalData || data?.signal;
+    if (!signalData) return;
+    if (session?.recipientSocketId) {
+      io.to(session.recipientSocketId).emit('call-renegotiate', {
+        callId: session.callId,
+        callerId: session.callerSocketId || socket.id,
+        signalData
+      });
+    } else if (session?.ownerId) {
+      io.to(`owner_${session.ownerId}`).emit('call-renegotiate', {
+        callId: session.callId,
+        callerId: session.callerSocketId || socket.id,
+        signalData
+      });
+    }
+  });
+
+  // Forward renegotiation answer back to caller
+  socket.on('answer-renegotiate', (data) => {
+    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
+    const signalData = data?.signalData || data?.signal;
+    const targetCaller = session?.callerSocketId || data?.callerId;
+    if (!signalData || !targetCaller) return;
+    io.to(targetCaller).emit('answer-renegotiate', {
+      callId: session?.callId || data?.callId,
+      signalData,
+      recipientSocketId: socket.id
+    });
   });
 
   // Owner rejects the call

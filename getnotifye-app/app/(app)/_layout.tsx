@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Tabs, useRouter } from 'expo-router';
 import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, Pressable, AppState, DeviceEventEmitter } from 'react-native';
 import api from '../../services/api';
@@ -44,6 +44,8 @@ export default function AppLayout() {
   const callStartedRef = useRef(false);
   const callOfferFetchingRef = useRef<string | null>(null);
   const ringtonePlayerRef = useRef<any>(null);
+  const endCallRef = useRef(endCall);
+  endCallRef.current = endCall;
 
   useEffect(() => {
     const sub = DeviceEventEmitter.addListener('open-ai-assistant', () => setIsAIOpen(true));
@@ -156,12 +158,18 @@ export default function AppLayout() {
     }
   }, [incomingCall?.signal, incomingCall?.callId, callState]);
 
-  // Socket listener for remote ICE candidates and reconnect recovery
+  // Socket listener for remote ICE candidates, ICE-restart renegotiation, and reconnect recovery
   useEffect(() => {
     if (!socket) return;
     const onCandidate = (data: any) => {
       if (data?.candidate && audioEngineRef.current) {
         audioEngineRef.current.addIceCandidate(data.candidate);
+      }
+    };
+    const onRenegotiate = (data: any) => {
+      const sig = data?.signalData || data?.signal;
+      if (sig && audioEngineRef.current) {
+        audioEngineRef.current.handleRenegotiateOffer(sig);
       }
     };
     const onSocketReconnect = () => {
@@ -171,19 +179,29 @@ export default function AppLayout() {
       }
     };
     socket.on('ice-candidate', onCandidate);
+    socket.on('call-renegotiate', onRenegotiate);
     socket.on('connect', onSocketReconnect);
     return () => {
       socket.off('ice-candidate', onCandidate);
+      socket.off('call-renegotiate', onRenegotiate);
       socket.off('connect', onSocketReconnect);
     };
   }, [socket]);
 
-  const handleAcceptCall = async () => {
+  const handleAcceptCall = useCallback(async () => {
     console.log('[VoIP RN] User answered call, setting callState to connecting');
+    try { Vibration.cancel(); } catch {}
+    if (ringtonePlayerRef.current) {
+      try {
+        if (typeof ringtonePlayerRef.current.pause === 'function') ringtonePlayerRef.current.pause();
+        if (typeof ringtonePlayerRef.current.remove === 'function') ringtonePlayerRef.current.remove();
+      } catch {}
+      ringtonePlayerRef.current = null;
+    }
     acceptCall();
-  };
+  }, [acceptCall]);
 
-  const handleAnswerCreated = (answerSignal: any) => {
+  const handleAnswerCreated = useCallback((answerSignal: any) => {
     const activeCall = incomingCallRef.current;
     const activeSocket = socketRef.current;
     console.log('[VoIP RN] Answer SDP created by engine. Sending to callerId:', activeCall?.callerId);
@@ -209,9 +227,22 @@ export default function AppLayout() {
       });
     }
     setCallAccepted(true);
-  };
+  }, [setCallAccepted]);
 
-  const handleIceCandidate = (candidate: any) => {
+  const handleRenegotiateAnswer = useCallback((answerSignal: any) => {
+    const activeCall = incomingCallRef.current;
+    const activeSocket = socketRef.current;
+    if (!answerSignal || !activeSocket?.connected) return;
+    if (activeCall?.callerId || activeCall?.callId) {
+      activeSocket.emit('answer-renegotiate', {
+        callerId: activeCall?.callerId,
+        callId: activeCall?.callId,
+        signalData: answerSignal
+      });
+    }
+  }, []);
+
+  const handleIceCandidate = useCallback((candidate: any) => {
     const activeCall = incomingCallRef.current;
     const activeSocket = socketRef.current;
     if (!candidate || (!activeCall?.callerId && !activeCall?.callId)) return;
@@ -230,15 +261,24 @@ export default function AppLayout() {
         candidate
       }).catch(() => {});
     }
-  };
+  }, []);
 
-  const handleCallConnected = () => {
+  const handleCallConnected = useCallback(() => {
     console.log('WebRTC audio connected successfully!');
     setCallAccepted(true);
     setCallState('connected');
-  };
+  }, [setCallAccepted, setCallState]);
 
-  const handleConnectionStateChange = (state: string) => {
+  const handleAudioEngineError = useCallback((err: string) => {
+    console.warn('WebRTC Audio Engine error:', err);
+  }, []);
+
+  const handleEndCall = useCallback(() => {
+    audioEngineRef.current?.endCall();
+    endCallRef.current();
+  }, []);
+
+  const handleConnectionStateChange = useCallback((state: string) => {
     console.log('WebRTC connection state change:', state);
     if (state === 'connected') {
       setCallState('connected');
@@ -253,7 +293,7 @@ export default function AppLayout() {
         handleEndCall();
       }, 1500);
     }
-  };
+  }, [setCallState, setCallAccepted, handleEndCall]);
 
   const handleToggleMute = () => {
     setIsMuted(prev => {
@@ -274,11 +314,6 @@ export default function AppLayout() {
   const handleDeclineCall = () => {
     audioEngineRef.current?.endCall();
     rejectCall();
-  };
-
-  const handleEndCall = () => {
-    audioEngineRef.current?.endCall();
-    endCall();
   };
 
   const formatDuration = (secs: number) => {
@@ -563,12 +598,11 @@ export default function AppLayout() {
     <WebRTCAudioEngine
       ref={audioEngineRef}
       onAnswerCreated={handleAnswerCreated}
+      onRenegotiateAnswer={handleRenegotiateAnswer}
       onIceCandidate={handleIceCandidate}
       onCallConnected={handleCallConnected}
       onConnectionStateChange={handleConnectionStateChange}
-      onError={(err) => {
-        console.warn('WebRTC Audio Engine error:', err);
-      }}
+      onError={handleAudioEngineError}
     />
 
     {/* Native iPhone-style Incoming & Active Call Screen Modal */}
