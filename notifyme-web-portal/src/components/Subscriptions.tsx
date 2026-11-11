@@ -481,9 +481,17 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
                                   alt={`${plan.name} Sticker Kit`} 
                                   style={{ width: '100%', height: '180px', objectFit: 'contain', borderRadius: '10px' }} 
                               />
-                              <div style={{ marginTop: '8px', display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: '700', color: '#4338ca', background: '#e0e7ff', padding: '4px 10px', borderRadius: '100px' }}>
-                                  <Package size={14} /> Physical QR Sticker Included
-                              </div>
+                              {plan.hasPhysicalSticker && (
+                                <div style={{ marginTop: '8px', display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: '700', color: '#4338ca', background: '#e0e7ff', padding: '4px 10px', borderRadius: '100px' }}>
+                                    <Package size={14} /> Physical QR Sticker Included
+                                </div>
+                              )}
+                          </div>
+                      )}
+
+                      {plan.hasPhysicalSticker && !plan.imageUrl && (
+                          <div style={{ marginBottom: '16px', display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: '700', color: '#4338ca', background: '#e0e7ff', padding: '6px 12px', borderRadius: '100px', alignSelf: 'flex-start' }}>
+                              <Package size={14} /> Physical QR Sticker Included
                           </div>
                       )}
 

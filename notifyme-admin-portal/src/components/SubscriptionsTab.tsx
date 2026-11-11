@@ -20,6 +20,7 @@ interface SubscriptionPlan {
     allowLocationShare: boolean;
     imageUrl?: string | null;
     deliveryInfo?: string | null;
+    hasPhysicalSticker?: boolean;
 }
 
 const SubscriptionsTab: React.FC = () => {
@@ -27,6 +28,7 @@ const SubscriptionsTab: React.FC = () => {
     const [loading, setLoading] = useState(true);
     const [isEditing, setIsEditing] = useState<string | null>(null);
     const [isUploading, setIsUploading] = useState(false);
+    const [togglingStickerId, setTogglingStickerId] = useState<string | null>(null);
     const [formData, setFormData] = useState({
         name: '',
         price: 0,
@@ -40,7 +42,8 @@ const SubscriptionsTab: React.FC = () => {
         allowImageUpload: false,
         allowLocationShare: false,
         imageUrl: '',
-        deliveryInfo: ''
+        deliveryInfo: '',
+        hasPhysicalSticker: false
     });
     const [benefits, setBenefits] = useState<string[]>([]);
     const [newBenefit, setNewBenefit] = useState('');
@@ -169,7 +172,8 @@ const SubscriptionsTab: React.FC = () => {
             allowImageUpload: !!plan.allowImageUpload,
             allowLocationShare: !!plan.allowLocationShare,
             imageUrl: plan.imageUrl || '',
-            deliveryInfo: plan.deliveryInfo || ''
+            deliveryInfo: plan.deliveryInfo || '',
+            hasPhysicalSticker: !!plan.hasPhysicalSticker
         });
         try {
             setBenefits(JSON.parse(plan.benefits || '[]'));
@@ -193,9 +197,27 @@ const SubscriptionsTab: React.FC = () => {
             allowImageUpload: false,
             allowLocationShare: false,
             imageUrl: '',
-            deliveryInfo: 'Includes 1x Premium Weatherproof QR Sticker Couriered to Doorstep!'
+            deliveryInfo: '',
+            hasPhysicalSticker: false
         });
-        setBenefits(['1 QR Code Included', 'Instant Scan Alerts', 'Free Doorstep Courier Delivery']);
+        setBenefits(['1 QR Code Included', 'Instant Scan Alerts']);
+    };
+
+    const handleTogglePhysicalSticker = async (plan: SubscriptionPlan) => {
+        const nextVal = !plan.hasPhysicalSticker;
+        setTogglingStickerId(plan.id);
+        try {
+            await axios.put(`${API_BASE}/subscriptions/${plan.id}`, { hasPhysicalSticker: nextVal }, {
+                headers: getAuthHeader()
+            });
+            setPlans(prev => prev.map(p => p.id === plan.id ? { ...p, hasPhysicalSticker: nextVal } : p));
+        } catch (err: any) {
+            console.error('Failed to toggle physical sticker switch:', err);
+            const msg = err.response?.data?.error || err.response?.data?.message || err.message;
+            alert('Error updating physical sticker switch: ' + msg);
+        } finally {
+            setTogglingStickerId(null);
+        }
     };
 
     if (loading) return <div style={{ padding: '24px' }}>Loading subscription plans...</div>;
@@ -264,14 +286,60 @@ const SubscriptionsTab: React.FC = () => {
                         </div>
                     </div>
 
-                    {/* Section 2: QR Sticker / Physical Courier Image Upload */}
-                    <div style={{ background: '#f8fafc', padding: '20px', borderRadius: '12px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
+                    {/* Section 2: Physical QR Sticker Delivery Switch & Image */}
+                    <div style={{ background: formData.hasPhysicalSticker ? '#eef2ff' : '#f8fafc', padding: '20px', borderRadius: '12px', border: formData.hasPhysicalSticker ? '2px solid #818cf8' : '1px solid #e2e8f0', marginBottom: '20px', transition: 'all 0.2s' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '12px', paddingBottom: '12px', borderBottom: '1px solid #e2e8f0' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                                <Package size={22} color={formData.hasPhysicalSticker ? '#4f46e5' : '#64748b'} />
+                                <div>
+                                    <h4 style={{ margin: 0, fontSize: '15px', color: '#1e293b', fontWeight: '700' }}>
+                                        Includes Physical QR Sticker (Switch ON to Ask Address After Payment)
+                                    </h4>
+                                    <p style={{ margin: '2px 0 0 0', fontSize: '12px', color: '#64748b' }}>
+                                        {formData.hasPhysicalSticker
+                                            ? 'ON: Customers purchasing this plan will be prompted for their delivery address (with Landmark) & a Physical Sticker Order will be created.'
+                                            : 'OFF: Digital subscription only. Customers will NOT be asked for delivery address after payment.'}
+                                    </p>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setFormData(prev => ({ ...prev, hasPhysicalSticker: !prev.hasPhysicalSticker }))}
+                                role="switch"
+                                aria-checked={formData.hasPhysicalSticker}
+                                style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '10px',
+                                    padding: '6px 14px 6px 8px',
+                                    borderRadius: '999px',
+                                    border: 'none',
+                                    cursor: 'pointer',
+                                    background: formData.hasPhysicalSticker ? '#4f46e5' : '#cbd5e1',
+                                    color: 'white',
+                                    fontWeight: '700',
+                                    fontSize: '13px'
+                                }}
+                            >
+                                <span style={{
+                                    width: '22px',
+                                    height: '22px',
+                                    borderRadius: '50%',
+                                    background: 'white',
+                                    display: 'inline-block',
+                                    transform: formData.hasPhysicalSticker ? 'translateX(4px)' : 'translateX(0)',
+                                    transition: 'transform 0.2s'
+                                }} />
+                                {formData.hasPhysicalSticker ? 'ON (Physical Sticker)' : 'OFF (Digital Only)'}
+                            </button>
+                        </div>
+
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
-                            <Package size={20} color="#4f46e5" />
-                            <h4 style={{ margin: 0, fontSize: '15px', color: '#1e293b', fontWeight: '700' }}>Physical QR Sticker / Product Courier Image</h4>
+                            <ImageIcon size={18} color="#4f46e5" />
+                            <h4 style={{ margin: 0, fontSize: '14px', color: '#1e293b', fontWeight: '700' }}>Physical QR Sticker / Product Courier Image</h4>
                         </div>
                         <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#64748b' }}>
-                            Upload or paste a photo of the QR sticker / physical package so users can clearly see the sticker they will receive via courier when purchasing this plan.
+                            Upload or paste a photo of the QR sticker / physical package so users can clearly see the sticker they will receive via courier when this switch is ON.
                         </p>
 
                         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', alignItems: 'flex-start' }}>
@@ -412,6 +480,7 @@ const SubscriptionsTab: React.FC = () => {
                             <th style={{ padding: '16px 20px', color: '#64748b' }}>Duration / Cycle</th>
                             <th style={{ padding: '16px 20px', color: '#64748b' }}>Price</th>
                             <th style={{ padding: '16px 20px', color: '#64748b' }}>Max QRs</th>
+                            <th style={{ padding: '16px 20px', color: '#64748b' }}>Physical Sticker Switch</th>
                             <th style={{ padding: '16px 20px', color: '#64748b' }}>Courier Delivery Info</th>
                             <th style={{ padding: '16px 20px', color: '#64748b' }}>Status</th>
                             <th style={{ padding: '16px 20px', color: '#64748b', textAlign: 'right' }}>Actions</th>
@@ -472,6 +541,36 @@ const SubscriptionsTab: React.FC = () => {
                                     <td style={{ padding: '16px 20px', color: '#475569' }}>
                                         {plan.maxQrCodes}
                                     </td>
+                                    <td style={{ padding: '16px 20px' }}>
+                                        <button
+                                            type="button"
+                                            disabled={togglingStickerId === plan.id}
+                                            onClick={() => handleTogglePhysicalSticker(plan)}
+                                            title={plan.hasPhysicalSticker ? 'Switch OFF to stop asking for address on this plan' : 'Switch ON to ship physical stickers & ask for address after payment'}
+                                            style={{
+                                                display: 'inline-flex',
+                                                alignItems: 'center',
+                                                gap: '8px',
+                                                padding: '6px 12px',
+                                                borderRadius: '999px',
+                                                border: plan.hasPhysicalSticker ? '1px solid #818cf8' : '1px solid #cbd5e1',
+                                                background: plan.hasPhysicalSticker ? '#4f46e5' : '#f1f5f9',
+                                                color: plan.hasPhysicalSticker ? '#ffffff' : '#475569',
+                                                fontWeight: '700',
+                                                fontSize: '12px',
+                                                cursor: togglingStickerId === plan.id ? 'wait' : 'pointer',
+                                                whiteSpace: 'nowrap'
+                                            }}
+                                        >
+                                            <span style={{
+                                                width: '10px',
+                                                height: '10px',
+                                                borderRadius: '50%',
+                                                background: plan.hasPhysicalSticker ? '#4ade80' : '#94a3b8'
+                                            }} />
+                                            {togglingStickerId === plan.id ? 'Saving...' : (plan.hasPhysicalSticker ? 'ON • Sticker & Address' : 'OFF • Digital')}
+                                        </button>
+                                    </td>
                                     <td style={{ padding: '16px 20px', color: '#64748b', fontSize: '13px' }}>
                                         {plan.deliveryInfo ? (
                                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', background: '#ecfdf5', color: '#059669', padding: '3px 8px', borderRadius: '6px', fontWeight: '600' }}>
@@ -495,7 +594,7 @@ const SubscriptionsTab: React.FC = () => {
                         })}
                         {plans.length === 0 && (
                             <tr>
-                                <td colSpan={8} style={{ padding: '32px', textAlign: 'center', color: '#94a3b8' }}>No subscription plans found. Click "+ Add New Plan" to create one.</td>
+                                <td colSpan={9} style={{ padding: '32px', textAlign: 'center', color: '#94a3b8' }}>No subscription plans found. Click "+ Add New Plan" to create one.</td>
                             </tr>
                         )}
                     </tbody>

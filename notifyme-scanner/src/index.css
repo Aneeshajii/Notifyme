@@ -44,6 +44,41 @@ body {
   }
 }
 
+@keyframes getnotifye-arc-inner {
+  0%, 100% { opacity: 0.28; }
+  35%, 55% { opacity: 1; }
+}
+
+@keyframes getnotifye-arc-outer {
+  0%, 15%, 100% { opacity: 0.16; }
+  55%, 72% { opacity: 1; }
+}
+
+@keyframes getnotifye-arc-wave {
+  0% {
+    transform: scale(0.94);
+    opacity: 0;
+  }
+  22% {
+    opacity: 0.42;
+  }
+  78% {
+    opacity: 0.08;
+  }
+  100% {
+    transform: scale(1.18);
+    opacity: 0;
+  }
+}
+
+.getnotifye-call-btn {
+  transition: transform 0.14s cubic-bezier(0.25, 1, 0.5, 1), background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.getnotifye-call-btn:active {
+  transform: scale(0.96);
+}
+
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: translateY(0); }

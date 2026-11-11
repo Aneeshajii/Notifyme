@@ -150,6 +150,9 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
         const existingUser = await prisma.user.findUnique({ where: { id: req.user.id } });
         const isMasterOrAdmin = existingUser?.role === 'MASTER_ADMIN' || existingUser?.role === 'ADMIN';
 
+        const isPhysical = isPhysicalStickerPlan(plan);
+        const requiresAddress = isPhysical;
+
         const updatedUser = await prisma.user.update({
             where: { id: req.user.id },
             data: {
@@ -158,7 +161,8 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
                 subscriptionId: payment.subscriptionPlanId,
                 premiumGrantType: plan ? plan.name : 'Subscription',
                 role: isMasterOrAdmin ? existingUser.role : 'PREMIUM_USER',
-                pendingSubscriptionId: null
+                pendingSubscriptionId: null,
+                ...(isPhysical ? { physicalStickerAddressCompleted: false } : {})
             },
             include: { subscription: true }
         });
@@ -181,9 +185,6 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
                 ipAddress: req.ip || req.socket.remoteAddress
             }
         });
-        
-        const isPhysical = isPhysicalStickerPlan(plan);
-        const requiresAddress = isPhysical && !updatedUser.physicalStickerAddressCompleted;
 
         res.json({
             message: 'Payment verified and subscription activated successfully.',
@@ -339,7 +340,7 @@ router.get('/admin/revenue', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', '
 // Admin create a new plan
 router.post('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), async (req, res) => {
     try {
-        const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare, imageUrl, deliveryInfo, durationMonths, billingPeriod } = req.body;
+        const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare, imageUrl, deliveryInfo, hasPhysicalSticker, durationMonths, billingPeriod } = req.body;
         
         let months = 1;
         if (billingPeriod === '3_days' || durationMonths === -3) {
@@ -366,7 +367,8 @@ router.post('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), asy
                 allowImageUpload: allowImageUpload ?? false,
                 allowLocationShare: allowLocationShare ?? false,
                 imageUrl: imageUrl || null,
-                deliveryInfo: deliveryInfo || null
+                deliveryInfo: deliveryInfo || null,
+                hasPhysicalSticker: Boolean(hasPhysicalSticker)
             }
         });
 
@@ -400,7 +402,7 @@ router.post('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), asy
 // Admin edit plan
 router.put('/:id', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), async (req, res) => {
     try {
-        const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare, imageUrl, deliveryInfo, durationMonths, billingPeriod } = req.body;
+        const { name, price, maxQrCodes, benefits, isActive, allowAudioCall, allowVideoCall, allowVoiceNotes, allowImageUpload, allowLocationShare, imageUrl, deliveryInfo, hasPhysicalSticker, durationMonths, billingPeriod } = req.body;
         
         const prevPlan = await prisma.subscriptionPlan.findUnique({ where: { id: req.params.id } });
         if (!prevPlan) return res.status(404).json({ error: 'Subscription plan not found.' });
@@ -432,7 +434,8 @@ router.put('/:id', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), a
                 allowImageUpload,
                 allowLocationShare,
                 imageUrl: imageUrl !== undefined ? imageUrl : undefined,
-                deliveryInfo: deliveryInfo !== undefined ? deliveryInfo : undefined
+                deliveryInfo: deliveryInfo !== undefined ? deliveryInfo : undefined,
+                hasPhysicalSticker: hasPhysicalSticker !== undefined ? Boolean(hasPhysicalSticker) : undefined
             }
         });
 
@@ -512,6 +515,7 @@ router.get('/delivery-address', verifyToken, async (req, res) => {
             phone: latestOrder?.phone || user.phone || '',
             houseFlatBuilding,
             streetLocality,
+            landmark: latestOrder?.landmark || '',
             city: latestOrder?.city || user.city || '',
             district: latestOrder?.district || user.district || '',
             state: latestOrder?.state || user.state || '',
@@ -607,6 +611,7 @@ router.get('/my-sticker-order', verifyToken, async (req, res) => {
         const fullDeliveryAddress = [
             order.houseFlatBuilding,
             order.streetLocality,
+            order.landmark ? `Landmark: ${order.landmark}` : '',
             order.city,
             order.district,
             order.state,
@@ -632,6 +637,7 @@ router.get('/my-sticker-order', verifyToken, async (req, res) => {
                     phone: order.phone,
                     houseFlatBuilding: order.houseFlatBuilding,
                     streetLocality: order.streetLocality,
+                    landmark: order.landmark || '',
                     city: order.city,
                     district: order.district,
                     state: order.state,
@@ -665,6 +671,7 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
             phone,
             houseFlatBuilding,
             streetLocality,
+            landmark = '',
             city,
             district,
             state,
@@ -707,6 +714,7 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
         const trimmedFullName = fullName.trim();
         const trimmedHouse = houseFlatBuilding.trim();
         const trimmedStreet = streetLocality.trim();
+        const trimmedLandmark = typeof landmark === 'string' ? landmark.trim() : '';
         const trimmedCity = city.trim();
         const trimmedDistrict = district.trim();
         const trimmedState = state.trim();
@@ -714,7 +722,7 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
         const trimmedPincode = String(pincode).trim();
 
         // 1. Update user record
-        const combinedAddress = `${trimmedHouse}, ${trimmedStreet}`;
+        const combinedAddress = [trimmedHouse, trimmedStreet, trimmedLandmark ? `Landmark: ${trimmedLandmark}` : ''].filter(Boolean).join(', ');
         const updatedUser = await prisma.user.update({
             where: { id: req.user.id },
             data: {
@@ -742,13 +750,19 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
             orderBy: { createdAt: 'desc' }
         });
 
-        // 4. Upsert or update PhysicalStickerOrder
+        // 4. Upsert or update PhysicalStickerOrder for current subscription payment
         let order = await prisma.physicalStickerOrder.findFirst({
             where: { userId: req.user.id },
             orderBy: { createdAt: 'desc' }
         });
 
-        if (order) {
+        const shouldUpdateExisting = Boolean(
+            order &&
+            !order.isSent &&
+            (!payment || !order.paymentId || order.paymentId === payment.id)
+        );
+
+        if (shouldUpdateExisting) {
             // Update existing order with the verified address
             order = await prisma.physicalStickerOrder.update({
                 where: { id: order.id },
@@ -757,6 +771,7 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
                     phone: cleanedPhone,
                     houseFlatBuilding: trimmedHouse,
                     streetLocality: trimmedStreet,
+                    landmark: trimmedLandmark || null,
                     city: trimmedCity,
                     district: trimmedDistrict,
                     state: trimmedState,
@@ -782,6 +797,7 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
                     phone: cleanedPhone,
                     houseFlatBuilding: trimmedHouse,
                     streetLocality: trimmedStreet,
+                    landmark: trimmedLandmark || null,
                     city: trimmedCity,
                     district: trimmedDistrict,
                     state: trimmedState,
@@ -802,7 +818,7 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
                 data: {
                     userId: req.user.id,
                     title: 'QR Sticker Delivery Address Confirmed! 🚚',
-                    message: `Your physical GetNotifye QR sticker will be delivered to: ${trimmedHouse}, ${trimmedStreet}, ${trimmedCity}, ${trimmedDistrict}, ${trimmedState} - ${trimmedPincode}. Order ID: ${order.orderNumber}. Our team will prepare and dispatch it shortly.`
+                    message: `Your physical GetNotifye QR sticker will be delivered to: ${combinedAddress}, ${trimmedCity}, ${trimmedDistrict}, ${trimmedState} - ${trimmedPincode}. Order ID: ${order.orderNumber}. Our team will prepare and dispatch it shortly.`
                 }
             });
         } catch (notifErr) {

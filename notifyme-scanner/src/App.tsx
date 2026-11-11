@@ -3,8 +3,9 @@ import { Routes, Route, useParams, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { io, Socket } from 'socket.io-client';
 import Peer from 'simple-peer/simplepeer.min.js';
-import { Shield, Phone, MessageSquare, MapPin, Send, CheckCircle, PhoneOff, Camera, Image as ImageIcon, Lock, ScanLine, ShieldCheck, ChevronRight, Mic, MicOff, Volume2, VolumeX, Paperclip, X, CheckCheck } from 'lucide-react';
+import { Shield, Phone, MessageSquare, MapPin, Send, CheckCircle, PhoneOff, Camera, Image as ImageIcon, Lock, ScanLine, ShieldCheck, ChevronRight, Mic, MicOff, Paperclip, X, CheckCheck } from 'lucide-react';
 import { Html5QrcodeScanner } from 'html5-qrcode';
+import { SignatureCallOverlay } from './components/SignatureCallOverlay';
 import './index.css';
 
 const API_BASE = 'https://notifyme-api-px9n.onrender.com/api';
@@ -954,290 +955,22 @@ function ScannerProfile() {
             </div>
         </div>
 
-        {/* Full-Screen GetNotifye VoIP Call Overlay */}
-        {(isCalling || callAccepted || isConnecting || callTerminationState !== 'none') && (
-          <div style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 9999,
-            backgroundColor: '#000000',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            padding: '48px 32px 56px',
-            color: '#ffffff',
-            fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", Roboto, sans-serif',
-            boxSizing: 'border-box',
-          }}>
-            {/* Top Minimal Branding */}
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-              paddingTop: '8px',
-            }}>
-              <ShieldCheck size={14} color="#9ca3af" />
-              <span style={{
-                color: '#9ca3af',
-                fontSize: '12px',
-                fontWeight: 500,
-                letterSpacing: '0.3px',
-              }}>
-                GetNotifye Internet Call
-              </span>
-            </div>
-
-            {/* Recipient Identity Section */}
-            <div style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              textAlign: 'center',
-              width: '100%',
-              maxWidth: '360px',
-            }}>
-              {/* Minimal Avatar Circle with Subtle Line Pulse */}
-              <div style={{
-                position: 'relative',
-                width: '104px',
-                height: '104px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                marginBottom: '20px',
-              }}>
-                {!callAccepted && callTerminationState === 'none' && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      borderRadius: '50%',
-                      border: '1.5px solid rgba(255, 255, 255, 0.4)',
-                      animation: 'getnotifye-pulse 2.2s cubic-bezier(0.2, 0, 0, 1) infinite',
-                    }}
-                  />
-                )}
-                <div style={{
-                  width: '96px',
-                  height: '96px',
-                  borderRadius: '50%',
-                  backgroundColor: '#1c1c1e',
-                  border: '1px solid #2c2c2e',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}>
-                  <Phone size={42} color="#ffffff" />
-                </div>
-              </div>
-
-              {/* Recipient Name */}
-              <h2 style={{
-                fontSize: '28px',
-                fontWeight: 600,
-                color: '#ffffff',
-                margin: '0 0 4px',
-                letterSpacing: '-0.4px',
-                lineHeight: 1.2,
-                wordBreak: 'break-word',
-              }}>
-                {tagData.ownerName || 'Vehicle Owner'}
-              </h2>
-
-              {/* Tag Name */}
-              {tagData.name && (
-                <div style={{
-                  fontSize: '15px',
-                  color: '#9ca3af',
-                  fontWeight: 400,
-                  marginBottom: '10px',
-                }}>
-                  {tagData.name}
-                </div>
-              )}
-
-              {/* Accurate Call State Label */}
-              <div style={{ minHeight: '28px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                {callTerminationState === 'ended' && (
-                  <span style={{ fontSize: '16px', color: '#9ca3af', fontWeight: 400 }}>
-                    Call Ended
-                  </span>
-                )}
-                {callTerminationState === 'declined' && (
-                  <span style={{ fontSize: '16px', color: '#ef4444', fontWeight: 400 }}>
-                    Call Declined
-                  </span>
-                )}
-                {callTerminationState === 'failed' && (
-                  <span style={{ fontSize: '16px', color: '#ef4444', fontWeight: 400 }}>
-                    Unavailable
-                  </span>
-                )}
-                {callTerminationState === 'reconnecting' && (
-                  <span style={{ fontSize: '16px', color: '#f59e0b', fontWeight: 400 }}>
-                    Reconnecting...
-                  </span>
-                )}
-                {callTerminationState === 'none' && (
-                  callAccepted ? (
-                    <span style={{
-                      fontSize: '20px',
-                      fontWeight: 600,
-                      color: '#ffffff',
-                      fontVariantNumeric: 'tabular-nums',
-                      letterSpacing: '0.5px',
-                    }}>
-                      {formatDuration(callDuration)}
-                    </span>
-                  ) : isConnecting ? (
-                    <span style={{ fontSize: '16px', color: '#d4d4d8', fontWeight: 400 }}>
-                      Connecting...
-                    </span>
-                  ) : isRingingConfirmed ? (
-                    <span style={{ fontSize: '16px', color: '#9ca3af', fontWeight: 400 }}>
-                      Ringing...
-                    </span>
-                  ) : (
-                    <span style={{ fontSize: '16px', color: '#9ca3af', fontWeight: 400 }}>
-                      Calling...
-                    </span>
-                  )
-                )}
-              </div>
-            </div>
-
-            {/* Bottom Call Controls */}
-            <div style={{
-              width: '100%',
-              maxWidth: '340px',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              paddingBottom: '16px',
-            }}>
-              {callAccepted && callTerminationState === 'none' ? (
-                /* Connected State: Mute + Speaker + End Call */
-                <div style={{ width: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '36px' }}>
-                  {/* Utility Controls Row */}
-                  <div style={{ display: 'flex', justifyContent: 'center', gap: '52px' }}>
-                    {/* Mute Toggle */}
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                      <button
-                        onClick={toggleMute}
-                        style={{
-                          width: '64px',
-                          height: '64px',
-                          borderRadius: '50%',
-                          backgroundColor: isMuted ? '#ffffff' : '#1c1c1e',
-                          color: isMuted ? '#000000' : '#ffffff',
-                          border: '1px solid #2c2c2e',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                          outline: 'none',
-                          transition: 'background-color 0.15s ease, color 0.15s ease',
-                        }}
-                      >
-                        {isMuted ? <MicOff size={26} /> : <Mic size={26} />}
-                      </button>
-                      <span style={{ color: '#9ca3af', fontSize: '13px', fontWeight: 500, marginTop: '8px' }}>
-                        {isMuted ? 'Muted' : 'Mute'}
-                      </span>
-                    </div>
-
-                    {/* Speaker Toggle */}
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                      <button
-                        onClick={toggleSpeaker}
-                        style={{
-                          width: '64px',
-                          height: '64px',
-                          borderRadius: '50%',
-                          backgroundColor: isSpeakerOn ? '#ffffff' : '#1c1c1e',
-                          color: isSpeakerOn ? '#000000' : '#ffffff',
-                          border: '1px solid #2c2c2e',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          cursor: 'pointer',
-                          outline: 'none',
-                          transition: 'background-color 0.15s ease, color 0.15s ease',
-                        }}
-                      >
-                        {isSpeakerOn ? <Volume2 size={26} /> : <VolumeX size={26} />}
-                      </button>
-                      <span style={{ color: '#9ca3af', fontSize: '13px', fontWeight: 500, marginTop: '8px' }}>
-                        {isSpeakerOn ? 'Speaker On' : 'Speaker'}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* End Call Button */}
-                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                    <button
-                      onClick={endCall}
-                      style={{
-                        width: '72px',
-                        height: '72px',
-                        borderRadius: '50%',
-                        backgroundColor: '#ef4444',
-                        color: '#ffffff',
-                        border: 'none',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        cursor: 'pointer',
-                        outline: 'none',
-                        transition: 'transform 0.1s ease',
-                      }}
-                      onMouseDown={e => e.currentTarget.style.transform = 'scale(0.92)'}
-                      onMouseUp={e => e.currentTarget.style.transform = 'scale(1)'}
-                      onTouchStart={e => e.currentTarget.style.transform = 'scale(0.92)'}
-                      onTouchEnd={e => e.currentTarget.style.transform = 'scale(1)'}
-                    >
-                      <PhoneOff size={32} color="#ffffff" />
-                    </button>
-                    <span style={{ color: '#9ca3af', fontSize: '13px', fontWeight: 500, marginTop: '10px' }}>
-                      End Call
-                    </span>
-                  </div>
-                </div>
-              ) : callTerminationState === 'none' ? (
-                /* Dialing / Ringing / Connecting State: Cancel Call Button */
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                  <button
-                    onClick={endCall}
-                    style={{
-                      width: '72px',
-                      height: '72px',
-                      borderRadius: '50%',
-                      backgroundColor: '#ef4444',
-                      color: '#ffffff',
-                      border: 'none',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      cursor: 'pointer',
-                      outline: 'none',
-                      transition: 'transform 0.1s ease',
-                    }}
-                    onMouseDown={e => e.currentTarget.style.transform = 'scale(0.92)'}
-                    onMouseUp={e => e.currentTarget.style.transform = 'scale(1)'}
-                    onTouchStart={e => e.currentTarget.style.transform = 'scale(0.92)'}
-                    onTouchEnd={e => e.currentTarget.style.transform = 'scale(1)'}
-                  >
-                    <PhoneOff size={32} color="#ffffff" />
-                  </button>
-                  <span style={{ color: '#9ca3af', fontSize: '13px', fontWeight: 500, marginTop: '10px' }}>
-                    Cancel
-                  </span>
-                </div>
-              ) : null}
-            </div>
-          </div>
-        )}
+        {/* Full-Screen GetNotifye Signature Calling Experience */}
+        <SignatureCallOverlay
+          visible={isCalling || callAccepted || isConnecting || callTerminationState !== 'none'}
+          ownerName={tagData.ownerName}
+          tagName={tagData.name}
+          callAccepted={callAccepted}
+          isConnecting={isConnecting}
+          isRingingConfirmed={isRingingConfirmed}
+          callTerminationState={callTerminationState}
+          callDuration={callDuration}
+          isMuted={isMuted}
+          isSpeakerOn={isSpeakerOn}
+          onToggleMute={toggleMute}
+          onToggleSpeaker={toggleSpeaker}
+          onEndCall={endCall}
+        />
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               

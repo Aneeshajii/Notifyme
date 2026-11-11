@@ -7,8 +7,11 @@ import {
   Platform,
   StatusBar,
   Animated,
+  Easing,
+  Image,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Svg, { Circle, Path } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { ApplePressable } from './AppleMotion';
 
@@ -38,6 +41,29 @@ export interface CallScreenModalProps {
   onToggleSpeaker: () => void;
 }
 
+const getStatusSubline = (state: CallVisualState): string => {
+  switch (state) {
+    case 'initiating':
+      return 'Establishing Internet Call...';
+    case 'calling':
+      return 'Calling via GetNotifye...';
+    case 'ringing':
+      return 'Incoming Internet Call';
+    case 'connecting':
+      return 'Connecting Audio...';
+    case 'connected':
+      return 'Connected';
+    case 'reconnecting':
+      return 'Reconnecting Audio...';
+    case 'ended':
+      return 'Call Ended';
+    case 'failed':
+      return 'Call Failed';
+    default:
+      return '';
+  }
+};
+
 export const CallScreenModal: React.FC<CallScreenModalProps> = ({
   visible,
   state,
@@ -52,31 +78,50 @@ export const CallScreenModal: React.FC<CallScreenModalProps> = ({
   onToggleMute,
   onToggleSpeaker,
 }) => {
-  const pulseAnim = useRef(new Animated.Value(0)).current;
+  const signalCycle = useRef(new Animated.Value(0)).current;
+  const connectScale = useRef(new Animated.Value(1)).current;
 
-  // Subtle natural breathing pulse for incoming ring state
   useEffect(() => {
-    if (state === 'ringing') {
+    const isAnimatedState =
+      state === 'initiating' ||
+      state === 'calling' ||
+      state === 'ringing' ||
+      state === 'connecting' ||
+      state === 'reconnecting';
+
+    if (isAnimatedState) {
+      signalCycle.setValue(0);
+      const duration = state === 'connecting' ? 950 : state === 'reconnecting' ? 1800 : 1550;
       const loop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, {
-            toValue: 1,
-            duration: 1400,
-            useNativeDriver: true,
-          }),
-          Animated.timing(pulseAnim, {
-            toValue: 0,
-            duration: 1400,
-            useNativeDriver: true,
-          }),
-        ])
+        Animated.timing(signalCycle, {
+          toValue: 1,
+          duration,
+          easing: Easing.bezier(0.25, 0.1, 0.25, 1),
+          useNativeDriver: true,
+        })
       );
       loop.start();
       return () => loop.stop();
-    } else {
-      pulseAnim.setValue(0);
     }
-  }, [state]);
+
+    signalCycle.stopAnimation();
+    signalCycle.setValue(0);
+    return undefined;
+  }, [state, signalCycle]);
+
+  useEffect(() => {
+    if (state === 'connected') {
+      connectScale.setValue(0.92);
+      Animated.spring(connectScale, {
+        toValue: 1,
+        damping: 22,
+        stiffness: 260,
+        useNativeDriver: true,
+      }).start();
+    } else {
+      connectScale.setValue(1);
+    }
+  }, [state, connectScale]);
 
   if (!visible) return null;
 
@@ -87,17 +132,62 @@ export const CallScreenModal: React.FC<CallScreenModalProps> = ({
   };
 
   const isIncoming = state === 'ringing';
+  const isOutgoing = state === 'initiating' || state === 'calling';
+  const isConnected = state === 'connected';
   const isTerminal = state === 'ended' || state === 'failed';
 
-  const pulseScale = pulseAnim.interpolate({
+  const isPulsing =
+    state === 'initiating' ||
+    state === 'calling' ||
+    state === 'ringing' ||
+    state === 'connecting' ||
+    state === 'reconnecting';
+
+  // Signature staggered connectivity animation derived cleanly from one native driver clock
+  const dotOpacity = isPulsing
+    ? signalCycle.interpolate({
+        inputRange: [0, 0.25, 0.7, 1],
+        outputRange: [0.65, 1, 0.85, 0.65],
+      })
+    : isTerminal
+      ? 0.4
+      : 1;
+
+  const innerArcOpacity = isPulsing
+    ? signalCycle.interpolate({
+        inputRange: [0, 0.15, 0.45, 0.85, 1],
+        outputRange: [0.25, 0.95, 1, 0.35, 0.25],
+      })
+    : isTerminal
+      ? 0.28
+      : 1;
+
+  const outerArcOpacity = isPulsing
+    ? signalCycle.interpolate({
+        inputRange: [0, 0.25, 0.55, 0.92, 1],
+        outputRange: [0.16, 0.25, 1, 0.28, 0.16],
+      })
+    : isTerminal
+      ? 0.2
+      : 1;
+
+  const waveScale = signalCycle.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 1.14],
+    outputRange: [0.94, 1.18],
   });
 
-  const pulseOpacity = pulseAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.35, 0],
-  });
+  const waveOpacity = isPulsing
+    ? signalCycle.interpolate({
+        inputRange: [0, 0.2, 0.75, 1],
+        outputRange: [0, 0.45, 0.08, 0],
+      })
+    : 0;
+
+  const primarySymbolColor =
+    state === 'failed' ? '#DC2626' : state === 'ended' ? '#71717A' : '#FFFFFF';
+
+  const displayName =
+    callerName && callerName.trim().length > 0 ? callerName : 'Anonymous Caller';
 
   return (
     <Modal
@@ -109,175 +199,253 @@ export const CallScreenModal: React.FC<CallScreenModalProps> = ({
       <StatusBar barStyle="light-content" backgroundColor="#000000" />
       <View style={styles.container}>
         <SafeAreaView style={styles.safeArea}>
-          {/* Minimal GetNotifye Identity Bar */}
+          {/* Top Signature GetNotifye Header */}
           <View style={styles.topBar}>
-            <View style={styles.brandRow}>
-              <Ionicons name="lock-closed-outline" size={13} color="#9ca3af" />
-              <Text style={styles.brandText}>GetNotifye Internet Call</Text>
+            <Image
+              source={require('../assets/logo.png')}
+              style={styles.brandLogo}
+              resizeMode="contain"
+              accessibilityLabel="GetNotifye"
+            />
+            <View style={styles.topStatusPill}>
+              <View
+                style={[
+                  styles.topStatusDot,
+                  isConnected && styles.topStatusDotConnected,
+                  state === 'failed' && styles.topStatusDotFailed,
+                  state === 'reconnecting' && styles.topStatusDotReconnect,
+                ]}
+              />
+              <Text style={styles.topStatusText}>
+                {isConnected ? 'Internet Voice · Live' : 'Internet Voice · Private'}
+              </Text>
             </View>
           </View>
 
-          {/* Recipient / Caller Identity Section */}
-          <View style={styles.identitySection}>
-            {/* Minimal Avatar with Ambient Subtle Ring */}
-            <View style={styles.avatarWrapper}>
-              {isIncoming && (
+          {/* Centerpiece: Signal Core & Identity Hierarchy */}
+          <View style={styles.heroSection}>
+            {/* GetNotifye Signature Connectivity Core */}
+            <Animated.View
+              style={[
+                styles.signalCoreFrame,
+                isConnected && styles.signalCoreFrameConnected,
+                { transform: [{ scale: connectScale }] },
+              ]}
+            >
+              <View style={styles.signalCoreInnerRing} />
+
+              <View style={styles.signalSvgBox}>
+                {/* Base / Expanding Outer Propagation Wave */}
                 <Animated.View
+                  pointerEvents="none"
                   style={[
-                    styles.pulseRing,
+                    styles.svgLayer,
                     {
-                      transform: [{ scale: pulseScale }],
-                      opacity: pulseOpacity,
+                      opacity: waveOpacity,
+                      transform: [{ scale: waveScale }],
                     },
                   ]}
-                />
-              )}
-              <View style={styles.avatarCircle}>
-                <Ionicons name="person" size={46} color="#e5e5e5" />
-              </View>
-            </View>
+                >
+                  <Svg width={68} height={68} viewBox="0 0 72 72">
+                    <Path
+                      d="M 19 6 A 47 47 0 0 1 66 53"
+                      stroke="#FFFFFF"
+                      strokeWidth={2.5}
+                      strokeLinecap="round"
+                      fill="none"
+                    />
+                  </Svg>
+                </Animated.View>
 
-            {/* Caller / Recipient Name */}
-            <Text style={styles.callerName} numberOfLines={1}>
-              {callerName || 'Anonymous Caller'}
+                {/* Anchor Dot */}
+                <Animated.View
+                  pointerEvents="none"
+                  style={[styles.svgLayer, { opacity: dotOpacity }]}
+                >
+                  <Svg width={68} height={68} viewBox="0 0 72 72">
+                    <Circle cx={19} cy={53} r={6.8} fill={primarySymbolColor} />
+                  </Svg>
+                </Animated.View>
+
+                {/* Inner Geometric Signal Arc */}
+                <Animated.View
+                  pointerEvents="none"
+                  style={[styles.svgLayer, { opacity: innerArcOpacity }]}
+                >
+                  <Svg width={68} height={68} viewBox="0 0 72 72">
+                    <Path
+                      d="M 19 32.5 A 20.5 20.5 0 0 1 39.5 53"
+                      stroke={primarySymbolColor}
+                      strokeWidth={7}
+                      strokeLinecap="round"
+                      fill="none"
+                    />
+                  </Svg>
+                </Animated.View>
+
+                {/* Outer Geometric Signal Arc */}
+                <Animated.View
+                  pointerEvents="none"
+                  style={[styles.svgLayer, { opacity: outerArcOpacity }]}
+                >
+                  <Svg width={68} height={68} viewBox="0 0 72 72">
+                    <Path
+                      d="M 19 14.5 A 38.5 38.5 0 0 1 57.5 53"
+                      stroke={primarySymbolColor}
+                      strokeWidth={7}
+                      strokeLinecap="round"
+                      fill="none"
+                    />
+                  </Svg>
+                </Animated.View>
+              </View>
+            </Animated.View>
+
+            {/* Primary Identity */}
+            <Text style={styles.callerName} numberOfLines={2}>
+              {displayName}
             </Text>
 
-            {/* Tag Identity */}
+            {/* Scanned Tag Badge */}
             {!!tagName && (
-              <Text style={styles.tagName} numberOfLines={1}>
-                {tagName}
-              </Text>
+              <View style={styles.tagBadge}>
+                <Ionicons name="qr-code-outline" size={14} color="#A1A1AA" />
+                <Text style={styles.tagName} numberOfLines={1}>
+                  {tagName}
+                </Text>
+              </View>
             )}
 
-            {/* Accurate Call Status Label */}
+            {/* Accurate Call State & Duration Display */}
             <View style={styles.stateWrapper}>
-              {state === 'initiating' && (
-                <Text style={styles.stateSubtitle}>Initiating Call...</Text>
-              )}
-              {state === 'calling' && (
-                <Text style={styles.stateSubtitle}>Calling...</Text>
-              )}
-              {state === 'ringing' && (
-                <Text style={styles.stateSubtitle}>Incoming Internet Call</Text>
-              )}
-              {state === 'connecting' && (
-                <Text style={styles.stateSubtitle}>Connecting...</Text>
-              )}
-              {state === 'connected' && (
-                <Text style={styles.timerText}>{formatDuration(callDuration)}</Text>
-              )}
-              {state === 'reconnecting' && (
-                <Text style={[styles.stateSubtitle, styles.reconnectingText]}>
-                  Reconnecting...
-                </Text>
-              )}
-              {state === 'ended' && (
-                <Text style={styles.stateSubtitle}>Call Ended</Text>
-              )}
-              {state === 'failed' && (
-                <Text style={[styles.stateSubtitle, styles.failedText]}>
-                  Call Failed
+              {isConnected ? (
+                <View style={styles.connectedBlock}>
+                  <View style={styles.connectedLabelRow}>
+                    <View style={styles.liveDot} />
+                    <Text style={styles.connectedStatusText}>Connected</Text>
+                  </View>
+                  <Text style={styles.timerText}>{formatDuration(callDuration)}</Text>
+                </View>
+              ) : (
+                <Text
+                  style={[
+                    styles.stateSubtitle,
+                    state === 'connecting' && styles.stateSubtitleBright,
+                    state === 'reconnecting' && styles.reconnectingText,
+                    state === 'failed' && styles.failedText,
+                    state === 'ended' && styles.endedText,
+                  ]}
+                >
+                  {getStatusSubline(state)}
                 </Text>
               )}
             </View>
           </View>
 
-          {/* Action Controls Section */}
+          {/* Bottom Controls Dock */}
           <View style={styles.controlsSection}>
             {isIncoming ? (
-              /* INCOMING CALL CONTROLS: Decline and Answer */
-              <View style={styles.incomingRow}>
-                <View style={styles.actionCol}>
+              /* INCOMING RECEIVER CONTROLS */
+              <View style={styles.actionDock}>
+                <ApplePressable
+                  style={styles.declineCapsule}
+                  onPress={onDecline}
+                  activeScale={0.96}
+                >
+                  <Ionicons
+                    name="call"
+                    size={20}
+                    color="#EF4444"
+                    style={styles.hangupIconRotate}
+                  />
+                  <Text style={styles.capsuleLabel}>Decline</Text>
+                </ApplePressable>
+
+                <ApplePressable
+                  style={styles.answerCapsule}
+                  onPress={onAccept}
+                  activeScale={0.96}
+                >
+                  <Ionicons name="call" size={20} color="#FFFFFF" />
+                  <Text style={styles.capsuleLabel}>Answer</Text>
+                </ApplePressable>
+              </View>
+            ) : isOutgoing ? (
+              /* OUTGOING CANCEL CONTROL (if invoked from mobile) */
+              <ApplePressable
+                style={styles.cancelSingleCapsule}
+                onPress={onEndCall}
+                activeScale={0.96}
+              >
+                <Ionicons
+                  name="call"
+                  size={20}
+                  color="#EF4444"
+                  style={styles.hangupIconRotate}
+                />
+                <Text style={styles.capsuleLabel}>Cancel Call</Text>
+              </ApplePressable>
+            ) : !isTerminal ? (
+              /* CONNECTING / CONNECTED CONTROLS */
+              <View style={styles.activeControlsStack}>
+                <View style={styles.utilityRow}>
                   <ApplePressable
-                    style={[styles.callBtn, styles.declineBtn]}
-                    onPress={onDecline}
-                    activeScale={0.9}
+                    style={[styles.utilityTile, isMuted && styles.utilityTileActive]}
+                    onPress={onToggleMute}
+                    activeScale={0.96}
                   >
                     <Ionicons
-                      name="call"
-                      size={32}
-                      color="#ffffff"
-                      style={{ transform: [{ rotate: '135deg' }] }}
+                      name={isMuted ? 'mic-off' : 'mic'}
+                      size={22}
+                      color={isMuted ? '#000000' : '#FFFFFF'}
                     />
-                  </ApplePressable>
-                  <Text style={styles.controlLabel}>Decline</Text>
-                </View>
-
-                <View style={styles.actionCol}>
-                  <ApplePressable
-                    style={[styles.callBtn, styles.answerBtn]}
-                    onPress={onAccept}
-                    activeScale={0.9}
-                  >
-                    <Ionicons name="call" size={32} color="#ffffff" />
-                  </ApplePressable>
-                  <Text style={styles.controlLabel}>Answer</Text>
-                </View>
-              </View>
-            ) : !isTerminal ? (
-              /* ACTIVE / CONNECTING CALL CONTROLS */
-              <View style={styles.activeContainer}>
-                {/* Utility Controls Row */}
-                <View style={styles.utilityRow}>
-                  {/* Mute Toggle */}
-                  <View style={styles.actionCol}>
-                    <ApplePressable
+                    <Text
                       style={[
-                        styles.utilityBtn,
-                        isMuted && styles.utilityBtnActive,
+                        styles.utilityLabel,
+                        isMuted && styles.utilityLabelActive,
                       ]}
-                      onPress={onToggleMute}
-                      activeScale={0.9}
                     >
-                      <Ionicons
-                        name={isMuted ? 'mic-off' : 'mic'}
-                        size={26}
-                        color={isMuted ? '#000000' : '#ffffff'}
-                      />
-                    </ApplePressable>
-                    <Text style={styles.utilityLabel}>
                       {isMuted ? 'Muted' : 'Mute'}
                     </Text>
-                  </View>
+                  </ApplePressable>
 
-                  {/* Speaker Toggle */}
-                  <View style={styles.actionCol}>
-                    <ApplePressable
-                      style={[
-                        styles.utilityBtn,
-                        isSpeakerOn && styles.utilityBtnActive,
-                      ]}
-                      onPress={onToggleSpeaker}
-                      activeScale={0.9}
-                    >
-                      <Ionicons
-                        name={isSpeakerOn ? 'volume-high' : 'volume-medium'}
-                        size={26}
-                        color={isSpeakerOn ? '#000000' : '#ffffff'}
-                      />
-                    </ApplePressable>
-                    <Text style={styles.utilityLabel}>
-                      {isSpeakerOn ? 'Speaker On' : 'Speaker'}
-                    </Text>
-                  </View>
-                </View>
-
-                {/* End Call Button */}
-                <View style={styles.actionCol}>
                   <ApplePressable
-                    style={[styles.callBtn, styles.endCallBtn]}
-                    onPress={onEndCall}
-                    activeScale={0.9}
+                    style={[
+                      styles.utilityTile,
+                      isSpeakerOn && styles.utilityTileActive,
+                    ]}
+                    onPress={onToggleSpeaker}
+                    activeScale={0.96}
                   >
                     <Ionicons
-                      name="call"
-                      size={32}
-                      color="#ffffff"
-                      style={{ transform: [{ rotate: '135deg' }] }}
+                      name={isSpeakerOn ? 'volume-high' : 'volume-medium'}
+                      size={22}
+                      color={isSpeakerOn ? '#000000' : '#FFFFFF'}
                     />
+                    <Text
+                      style={[
+                        styles.utilityLabel,
+                        isSpeakerOn && styles.utilityLabelActive,
+                      ]}
+                    >
+                      {isSpeakerOn ? 'Speaker On' : 'Speaker'}
+                    </Text>
                   </ApplePressable>
-                  <Text style={styles.controlLabel}>End Call</Text>
                 </View>
+
+                <ApplePressable
+                  style={styles.endCallCapsule}
+                  onPress={onEndCall}
+                  activeScale={0.96}
+                >
+                  <Ionicons
+                    name="call"
+                    size={20}
+                    color="#FFFFFF"
+                    style={styles.hangupIconRotate}
+                  />
+                  <Text style={styles.capsuleLabel}>End Call</Text>
+                </ApplePressable>
               </View>
             ) : null}
           </View>
@@ -295,154 +463,273 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     justifyContent: 'space-between',
-    paddingHorizontal: 32,
-    paddingTop: Platform.OS === 'android' ? 24 : 12,
-    paddingBottom: Platform.OS === 'ios' ? 44 : 36,
+    paddingHorizontal: 24,
+    paddingTop: Platform.OS === 'android' ? 28 : 12,
+    paddingBottom: Platform.OS === 'ios' ? 40 : 32,
   },
   topBar: {
     alignItems: 'center',
-    paddingTop: 8,
+    gap: 12,
+    paddingTop: 6,
   },
-  brandRow: {
+  brandLogo: {
+    width: 92,
+    height: 51,
+  },
+  topStatusPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#0A0A0B',
+    borderWidth: 1,
+    borderColor: '#222226',
   },
-  brandText: {
-    color: '#9ca3af',
+  topStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#A1A1AA',
+  },
+  topStatusDotConnected: {
+    backgroundColor: '#22C55E',
+  },
+  topStatusDotReconnect: {
+    backgroundColor: '#E4E4E7',
+  },
+  topStatusDotFailed: {
+    backgroundColor: '#DC2626',
+  },
+  topStatusText: {
+    color: '#A1A1AA',
     fontSize: 12,
     fontWeight: '500',
     letterSpacing: 0.3,
   },
-  identitySection: {
+  heroSection: {
     alignItems: 'center',
-    marginTop: 16,
+    paddingHorizontal: 8,
   },
-  avatarWrapper: {
-    position: 'relative',
-    width: 104,
-    height: 104,
+  signalCoreFrame: {
+    width: 128,
+    height: 128,
+    borderRadius: 64,
+    backgroundColor: '#070708',
+    borderWidth: 1,
+    borderColor: '#26262A',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 20,
+    marginBottom: 28,
+    position: 'relative',
   },
-  pulseRing: {
+  signalCoreFrameConnected: {
+    borderColor: '#3F3F46',
+    backgroundColor: '#0A0A0C',
+  },
+  signalCoreInnerRing: {
     position: 'absolute',
-    width: 104,
-    height: 104,
-    borderRadius: 52,
-    borderWidth: 2,
-    borderColor: '#ffffff',
-  },
-  avatarCircle: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    backgroundColor: '#1c1c1e',
+    width: 106,
+    height: 106,
+    borderRadius: 53,
     borderWidth: 1,
-    borderColor: '#2c2c2e',
+    borderColor: '#161618',
+  },
+  signalSvgBox: {
+    width: 68,
+    height: 68,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  svgLayer: {
+    position: 'absolute',
+    width: 68,
+    height: 68,
     justifyContent: 'center',
     alignItems: 'center',
   },
   callerName: {
-    fontSize: 28,
-    fontWeight: '600',
-    color: '#ffffff',
+    fontSize: 32,
+    fontWeight: '700',
+    color: '#FFFFFF',
     textAlign: 'center',
-    letterSpacing: -0.4,
-    marginBottom: 4,
+    letterSpacing: -0.9,
+    lineHeight: 38,
+    marginBottom: 12,
+  },
+  tagBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: '#0D0D0F',
+    borderWidth: 1,
+    borderColor: '#26262A',
+    marginBottom: 20,
+    maxWidth: '90%',
   },
   tagName: {
-    fontSize: 15,
-    color: '#9ca3af',
-    fontWeight: '400',
-    textAlign: 'center',
-    marginBottom: 10,
+    fontSize: 14,
+    color: '#E4E4E7',
+    fontWeight: '500',
+    letterSpacing: -0.1,
   },
   stateWrapper: {
-    marginTop: 4,
+    minHeight: 56,
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  connectedBlock: {
+    alignItems: 'center',
+    gap: 6,
+  },
+  connectedLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  liveDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+    backgroundColor: '#22C55E',
+  },
+  connectedStatusText: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#A1A1AA',
+    letterSpacing: 0.2,
+  },
+  timerText: {
+    fontSize: 34,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.5,
   },
   stateSubtitle: {
     fontSize: 16,
-    fontWeight: '400',
-    color: '#9ca3af',
+    fontWeight: '500',
+    color: '#A1A1AA',
     letterSpacing: -0.1,
   },
-  timerText: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: '#ffffff',
-    fontVariant: ['tabular-nums'],
-    letterSpacing: 0.5,
+  stateSubtitleBright: {
+    color: '#FFFFFF',
   },
   reconnectingText: {
-    color: '#f59e0b',
+    color: '#D4D4D8',
   },
   failedText: {
-    color: '#ef4444',
+    color: '#EF4444',
+  },
+  endedText: {
+    color: '#71717A',
   },
   controlsSection: {
-    paddingBottom: 16,
+    width: '100%',
+    paddingBottom: 6,
   },
-  incomingRow: {
+  actionDock: {
     flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    paddingHorizontal: 20,
+    gap: 12,
+    width: '100%',
+    padding: 8,
+    borderRadius: 24,
+    backgroundColor: '#09090B',
+    borderWidth: 1,
+    borderColor: '#1E1E22',
   },
-  activeContainer: {
+  declineCapsule: {
+    flex: 1,
+    height: 60,
+    borderRadius: 17,
+    backgroundColor: '#160B0B',
+    borderWidth: 1,
+    borderColor: '#4A1818',
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 36,
+    justifyContent: 'center',
+    gap: 10,
+  },
+  answerCapsule: {
+    flex: 1,
+    height: 60,
+    borderRadius: 17,
+    backgroundColor: '#15803D',
+    borderWidth: 1,
+    borderColor: '#22C55E',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  cancelSingleCapsule: {
+    width: '100%',
+    height: 60,
+    borderRadius: 18,
+    backgroundColor: '#160B0B',
+    borderWidth: 1,
+    borderColor: '#4A1818',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+  },
+  capsuleLabel: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+  },
+  hangupIconRotate: {
+    transform: [{ rotate: '135deg' }],
+  },
+  activeControlsStack: {
+    width: '100%',
+    gap: 12,
   },
   utilityRow: {
     flexDirection: 'row',
-    justifyContent: 'center',
-    gap: 52,
+    gap: 12,
+    width: '100%',
   },
-  actionCol: {
-    alignItems: 'center',
-  },
-  callBtn: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  declineBtn: {
-    backgroundColor: '#ef4444',
-  },
-  answerBtn: {
-    backgroundColor: '#22c55e',
-  },
-  endCallBtn: {
-    backgroundColor: '#ef4444',
-  },
-  utilityBtn: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: '#1c1c1e',
+  utilityTile: {
+    flex: 1,
+    height: 76,
+    borderRadius: 20,
+    backgroundColor: '#0E0E10',
     borderWidth: 1,
-    borderColor: '#2c2c2e',
+    borderColor: '#26262A',
     justifyContent: 'center',
     alignItems: 'center',
+    gap: 8,
   },
-  utilityBtnActive: {
-    backgroundColor: '#ffffff',
-    borderColor: '#ffffff',
-  },
-  controlLabel: {
-    color: '#9ca3af',
-    fontSize: 13,
-    fontWeight: '500',
-    marginTop: 10,
+  utilityTileActive: {
+    backgroundColor: '#FFFFFF',
+    borderColor: '#FFFFFF',
   },
   utilityLabel: {
-    color: '#9ca3af',
+    color: '#D4D4D8',
     fontSize: 13,
-    fontWeight: '500',
-    marginTop: 8,
+    fontWeight: '600',
+    letterSpacing: -0.1,
+  },
+  utilityLabelActive: {
+    color: '#000000',
+  },
+  endCallCapsule: {
+    width: '100%',
+    height: 60,
+    borderRadius: 18,
+    backgroundColor: '#B91C1C',
+    borderWidth: 1,
+    borderColor: '#DC2626',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
   },
 });

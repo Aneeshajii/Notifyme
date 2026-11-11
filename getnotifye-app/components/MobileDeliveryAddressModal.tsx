@@ -28,6 +28,7 @@ export const MobileDeliveryAddressModal: React.FC<MobileDeliveryAddressModalProp
   const [phone, setPhone] = useState('');
   const [houseFlatBuilding, setHouseFlatBuilding] = useState('');
   const [streetLocality, setStreetLocality] = useState('');
+  const [landmark, setLandmark] = useState('');
   const [city, setCity] = useState('');
   const [district, setDistrict] = useState('');
   const [state, setState] = useState('Kerala');
@@ -48,6 +49,7 @@ export const MobileDeliveryAddressModal: React.FC<MobileDeliveryAddressModalProp
             if (addr.phone) setPhone(addr.phone);
             if (addr.houseFlatBuilding) setHouseFlatBuilding(addr.houseFlatBuilding);
             if (addr.streetLocality) setStreetLocality(addr.streetLocality);
+            if (addr.landmark) setLandmark(addr.landmark);
             if (addr.city) setCity(addr.city);
             if (addr.district) setDistrict(addr.district);
             if (addr.state) setState(addr.state);
@@ -82,7 +84,7 @@ export const MobileDeliveryAddressModal: React.FC<MobileDeliveryAddressModalProp
     }
 
     if (!streetLocality.trim()) {
-      Alert.alert('Required', 'Please enter Street / Locality / Landmark.');
+      Alert.alert('Required', 'Please enter Street / Locality.');
       return;
     }
 
@@ -114,6 +116,7 @@ export const MobileDeliveryAddressModal: React.FC<MobileDeliveryAddressModalProp
         phone: cleanedPhone,
         houseFlatBuilding: houseFlatBuilding.trim(),
         streetLocality: streetLocality.trim(),
+        landmark: landmark.trim(),
         city: city.trim(),
         district: district.trim(),
         state: state.trim(),
@@ -207,13 +210,23 @@ export const MobileDeliveryAddressModal: React.FC<MobileDeliveryAddressModalProp
             />
 
             {/* Street / Locality */}
-            <Text style={styles.label}>Street / Locality / Landmark <Text style={{ color: '#ef4444' }}>*</Text></Text>
+            <Text style={styles.label}>Street / Locality <Text style={{ color: '#ef4444' }}>*</Text></Text>
             <TextInput
               style={styles.input}
-              placeholder="e.g. Near City Hospital, MG Road"
+              placeholder="e.g. MG Road, Anna Nagar"
               placeholderTextColor="#94a3b8"
               value={streetLocality}
               onChangeText={setStreetLocality}
+            />
+
+            {/* Landmark */}
+            <Text style={styles.label}>Landmark <Text style={{ color: '#94a3b8', fontWeight: '400' }}>(Optional)</Text></Text>
+            <TextInput
+              style={styles.input}
+              placeholder="e.g. Near City Hospital, Opp. Petrol Pump"
+              placeholderTextColor="#94a3b8"
+              value={landmark}
+              onChangeText={setLandmark}
             />
 
             {/* City & District */}

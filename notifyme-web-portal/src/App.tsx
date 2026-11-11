@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
 import axios from 'axios';
 import { io, Socket } from 'socket.io-client';
 import Peer from 'simple-peer/simplepeer.min.js';
-import { AlertCircle, QrCode, Home, Shield, History, MapPin, EyeOff, FileText, Smartphone, Lock, Search, Eye, Download, Info, Activity, Star, Users, PhoneOff, Phone, HelpCircle, ShieldCheck, Mail, Zap, X, Image as ImageIcon, Send, Clock, User, LogOut, CheckCircle2, ChevronRight, ChevronDown, Inbox, MessageSquare, CreditCard, Bell, ChevronLeft, Plus, Settings, TriangleAlert, ShieldAlert, FileSpreadsheet, List, Menu, Globe, Smile, Key, MessageCircle } from 'lucide-react';
+import { AlertCircle, QrCode, Home, Shield, History, MapPin, EyeOff, FileText, Smartphone, Lock, Search, Eye, Download, Info, Activity, Star, Users, Phone, HelpCircle, ShieldCheck, Mail, Zap, X, Image as ImageIcon, Send, Clock, User, LogOut, CheckCircle2, ChevronRight, ChevronDown, Inbox, MessageSquare, CreditCard, Bell, ChevronLeft, Plus, Settings, TriangleAlert, ShieldAlert, FileSpreadsheet, List, Menu, Globe, Smile, Key, MessageCircle } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell, BarChart, Bar } from 'recharts';
 import ChatInterface from './components/ChatInterface';
 import QRDownloadModal from './components/QRDownloadModal';
@@ -10,6 +10,7 @@ import LoadingScreen from './components/LoadingScreen';
 import FloatingAssistant from './components/FloatingAssistant';
 import OnboardingFlow from './components/OnboardingFlow';
 import DeliveryAddressModal from './components/DeliveryAddressModal';
+import { SignatureCallOverlay } from './components/SignatureCallOverlay';
 import { GoogleLogin, useGoogleLogin } from '@react-oauth/google';
 import { Capacitor } from '@capacitor/core';
 import { GoogleAuth } from '@codetrix-studio/capacitor-google-auth';
@@ -329,8 +330,24 @@ function App() {
   const [isCameraOn, setIsCameraOn] = useState(false);
   const [isSpeaker, setIsSpeaker] = useState(true);
   const [callStartTime, setCallStartTime] = useState<number | null>(null);
+  const [isWebAudioConnected, setIsWebAudioConnected] = useState(false);
+  const [webCallDuration, setWebCallDuration] = useState(0);
   const callerAudio = useRef<HTMLAudioElement>(null);
   const connectionRef = useRef<any>();
+
+  useEffect(() => {
+    let timer: any = null;
+    if (callAccepted && isWebAudioConnected) {
+      timer = setInterval(() => {
+        setWebCallDuration(prev => prev + 1);
+      }, 1000);
+    } else if (!callAccepted) {
+      setWebCallDuration(0);
+    }
+    return () => {
+      if (timer) clearInterval(timer);
+    };
+  }, [callAccepted, isWebAudioConnected]);
 
   const toggleMute = () => { if (stream) { stream.getAudioTracks()[0].enabled = isMuted; setIsMuted(!isMuted); } };
   const toggleCamera = () => { if (stream) { stream.getVideoTracks()[0].enabled = !isCameraOn; setIsCameraOn(!isCameraOn); } };
@@ -427,6 +444,9 @@ function urlBase64ToUint8Array(base64String: string) {
         signal: data.signal,
         callerId: data.callerId,
         tagId: data.tagId,
+        tagName: data.tagName,
+        callerName: data.callerName,
+        callId: data.callId,
         scannerId: data.scannerId
       });
     });
@@ -434,7 +454,15 @@ function urlBase64ToUint8Array(base64String: string) {
     const handleSwMessage = (event: MessageEvent) => {
       if (event.data && event.data.type === 'incoming-call-action') {
           const { action, data } = event.data;
-          setIncomingCall({ signal: data.signal, callerId: data.callerId, tagId: data.tagId, scannerId: data.scannerId });
+          setIncomingCall({
+            signal: data.signal,
+            callerId: data.callerId,
+            tagId: data.tagId,
+            tagName: data.tagName,
+            callerName: data.callerName,
+            callId: data.callId,
+            scannerId: data.scannerId
+          });
           // If action was 'decline', we can reject immediately
           // If 'answer', we show the UI and let the user click accept (due to browser autoplay policies)
       }
@@ -465,6 +493,8 @@ function urlBase64ToUint8Array(base64String: string) {
 
   const acceptCall = () => {
     setCallAccepted(true);
+    setIsWebAudioConnected(false);
+    setWebCallDuration(0);
     setCallStartTime(Date.now());
     navigator.mediaDevices.getUserMedia({ video: isCameraOn, audio: true }).then((currentStream) => {
       setStream(currentStream);
@@ -479,7 +509,12 @@ function urlBase64ToUint8Array(base64String: string) {
         socket.emit('answer-call', { signalData: data, callerId: incomingCall.callerId });
       });
 
+      peer.on('connect', () => {
+        setIsWebAudioConnected(true);
+      });
+
       peer.on('stream', (remoteStream: MediaStream) => {
+        setIsWebAudioConnected(true);
         if (callerAudio.current) {
           callerAudio.current.srcObject = remoteStream;
           callerAudio.current.play();
@@ -496,6 +531,8 @@ function urlBase64ToUint8Array(base64String: string) {
         socket.emit('reject-call', { callerId: incomingCall.callerId });
         logCall(incomingCall.tagId, 'rejected', 0, incomingCall.scannerId || incomingCall.callerId);
     }
+    setIsWebAudioConnected(false);
+    setWebCallDuration(0);
     setIncomingCall(null);
   };
 
@@ -508,6 +545,8 @@ function urlBase64ToUint8Array(base64String: string) {
         }
     }
     setCallAccepted(false);
+    setIsWebAudioConnected(false);
+    setWebCallDuration(0);
     setIncomingCall(null);
     setIsMuted(false);
     setIsCameraOn(false);
@@ -1275,48 +1314,24 @@ function urlBase64ToUint8Array(base64String: string) {
         </div>
       )}
 
-      {/* Incoming Call Overlay */}
-      {incomingCall && !callAccepted && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.9)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999, animation: 'fadeIn 0.2s' }}>
-            <div style={{ background: 'white', padding: '48px', borderRadius: '24px', textAlign: 'center', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5)', maxWidth: '400px', width: '100%', animation: 'slideUp 0.3s' }}>
-                <div style={{ background: '#ef4444', color: 'white', width: '80px', height: '80px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px', animation: 'pulse 1s infinite' }}>
-                    <Phone size={40} />
-                </div>
-                <p style={{ color: '#64748b', fontSize: '18px', marginBottom: '32px' }}>Incoming Secure Call</p>
-                <div style={{ display: 'flex', gap: '16px', justifyContent: 'center' }}>
-                    <button onClick={rejectCall} style={{ background: '#f1f5f9', color: '#0f172a', border: 'none', padding: '16px 32px', borderRadius: '100px', fontWeight: 'bold', cursor: 'pointer', flex: 1, fontSize: '16px' }}>Reject</button>
-                    <button onClick={acceptCall} style={{ background: '#10b981', color: 'white', border: 'none', padding: '16px 32px', borderRadius: '100px', fontWeight: 'bold', cursor: 'pointer', flex: 1, fontSize: '16px', boxShadow: '0 10px 15px -3px rgba(16,185,129,0.3)' }}>Answer</button>
-                </div>
-            </div>
-        </div>
-      )}
-
-      {/* Active Call Overlay */}
-      {callAccepted && (
-        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.95)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', zIndex: 9999, animation: 'fadeIn 0.2s' }}>
-            <div style={{ textAlign: 'center', marginBottom: '48px' }}>
-                <div style={{ background: 'rgba(16, 185, 129, 0.2)', width: '120px', height: '120px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 24px' }}>
-                    <div style={{ background: '#10b981', width: '80px', height: '80px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        <Phone size={40} color="white" />
-                    </div>
-                </div>
-                <h2 style={{ color: 'white', fontSize: '32px', margin: '0 0 8px' }}>Active Call</h2>
-                <p style={{ color: '#94a3b8', fontSize: '18px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}><div style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10b981', animation: 'pulse 2s infinite' }}></div> Secure Connection</p>
-            </div>
-            <div style={{ display: 'flex', gap: '24px' }}>
-                <button onClick={toggleMute} style={{ background: isMuted ? '#f59e0b' : 'rgba(255,255,255,0.2)', color: 'white', border: 'none', padding: '20px', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'background 0.2s' }}>
-                    {isMuted ? 'Muted' : 'Mute'}
-                </button>
-                <button onClick={toggleCamera} style={{ background: isCameraOn ? '#4f46e5' : 'rgba(255,255,255,0.2)', color: 'white', border: 'none', padding: '20px', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'background 0.2s' }}>
-                    {isCameraOn ? 'Cam On' : 'Cam Off'}
-                </button>
-                <button onClick={toggleSpeaker} style={{ background: isSpeaker ? '#10b981' : 'rgba(255,255,255,0.2)', color: 'white', border: 'none', padding: '20px', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'background 0.2s' }}>
-                    {isSpeaker ? 'Speaker On' : 'Speaker Off'}
-                </button>
-                <button onClick={endCall} style={{ background: '#ef4444', color: 'white', border: 'none', padding: '20px 40px', borderRadius: '100px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px', fontSize: '18px', boxShadow: '0 10px 15px -3px rgba(239,68,68,0.3)' }}><PhoneOff size={24} /> End Call</button>
-            </div>
-        </div>
-      )}
+      {/* GetNotifye Signature Call Experience */}
+      <SignatureCallOverlay
+        visible={Boolean(incomingCall || callAccepted)}
+        mode={callAccepted ? 'connected' : 'incoming'}
+        callerName={incomingCall?.callerName || 'Anonymous Caller'}
+        tagName={incomingCall?.tagName}
+        isAudioConnected={isWebAudioConnected}
+        callDuration={webCallDuration}
+        isMuted={isMuted}
+        isSpeakerOn={isSpeaker}
+        isCameraOn={isCameraOn}
+        onAccept={acceptCall}
+        onDecline={rejectCall}
+        onEndCall={endCall}
+        onToggleMute={toggleMute}
+        onToggleSpeaker={toggleSpeaker}
+        onToggleCamera={toggleCamera}
+      />
       
       <audio ref={callerAudio} />
 

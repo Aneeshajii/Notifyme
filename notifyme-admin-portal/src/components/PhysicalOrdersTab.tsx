@@ -63,6 +63,7 @@ export interface PhysicalOrder {
   address: {
     houseFlatBuilding: string;
     streetLocality: string;
+    landmark?: string;
     city: string;
     district: string;
     state: string;

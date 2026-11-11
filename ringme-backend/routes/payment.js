@@ -350,6 +350,11 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, re
           });
           const isMasterOrAdmin = existingUser?.role === 'MASTER_ADMIN' || existingUser?.role === 'ADMIN';
 
+          if (plan) {
+            isPhysical = isPhysicalStickerPlan(plan);
+            requiresAddress = isPhysical;
+          }
+
           await prisma.user.update({
             where: { id: payment.userId },
             data: {
@@ -358,13 +363,9 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, re
               subscriptionId: payment.subscriptionPlanId,
               premiumGrantType: isSubscription ? `Autopay:${effectiveSubId}` : (plan ? plan.name : 'Subscription'),
               role: isMasterOrAdmin ? existingUser.role : 'PREMIUM_USER',
+              ...(isPhysical ? { physicalStickerAddressCompleted: false } : {}),
             },
           });
-
-          if (plan) {
-            isPhysical = isPhysicalStickerPlan(plan);
-            requiresAddress = isPhysical && !existingUser?.physicalStickerAddressCompleted;
-          }
 
           const io = req.app.get('io');
           if (io) io.to(`user-room-${payment.userId}`).emit('account-updated');

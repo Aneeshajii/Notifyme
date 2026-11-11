@@ -26,6 +26,7 @@ interface UserType {
   city?: string;
   state?: string;
   createdAt: string;
+  updatedAt?: string;
   isBlocked?: boolean;
   isPremium?: boolean;
   subscription?: any;
@@ -64,7 +65,7 @@ export default function SubscriptionListTab({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedPlan, setSelectedPlan] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
-  const [sortBy, setSortBy] = useState<'joined_desc' | 'joined_asc' | 'name_asc' | 'name_desc' | 'email_asc' | 'plan_asc' | 'expiry_desc' | 'amount_desc'>('joined_desc');
+  const [sortBy, setSortBy] = useState<'subscribed_desc' | 'joined_desc' | 'joined_asc' | 'name_asc' | 'name_desc' | 'email_asc' | 'plan_asc' | 'expiry_desc' | 'amount_desc'>('subscribed_desc');
 
   // Compute helper to derive accurate subscription status for any user
   const getUserSubscriptionInfo = (user: UserType) => {
@@ -79,6 +80,9 @@ export default function SubscriptionListTab({
       ? user.payments.filter((p: any) => p.status === 'pending')
       : [];
     const totalPaid = completedPayments.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+    const latestCompletedPayment = completedPayments.length > 0
+      ? [...completedPayments].sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0]
+      : null;
     const latestPayment = Array.isArray(user.payments) && user.payments.length > 0 
       ? [...user.payments].sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0]
       : null;
@@ -102,13 +106,15 @@ export default function SubscriptionListTab({
       }
     }
 
+    const startedAtSource = latestCompletedPayment?.createdAt || latestPayment?.createdAt || (isPremium ? (user.updatedAt || user.createdAt) : user.createdAt);
+
     return {
       isPremium,
       planName,
       planPrice: plan?.price ?? (isPremium && totalPaid > 0 ? totalPaid : 0),
       status,
       expiresAt: user.premiumExpiresAt ? new Date(user.premiumExpiresAt) : null,
-      startedAt: latestPayment?.createdAt ? new Date(latestPayment.createdAt) : new Date(user.createdAt),
+      startedAt: new Date(startedAtSource),
       totalPaid,
       latestPayment,
     };
@@ -196,6 +202,12 @@ export default function SubscriptionListTab({
       const infoB = getUserSubscriptionInfo(b);
 
       switch (sortBy) {
+        case 'subscribed_desc': {
+          const rank = (s: string) => (s === 'Active' ? 3 : s === 'Pending' || s === 'Expired' ? 2 : 1);
+          const diffRank = rank(infoB.status) - rank(infoA.status);
+          if (diffRank !== 0) return diffRank;
+          return infoB.startedAt.getTime() - infoA.startedAt.getTime();
+        }
         case 'joined_desc':
           return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
         case 'joined_asc':
@@ -470,6 +482,7 @@ export default function SubscriptionListTab({
               cursor: 'pointer'
             }}
           >
+            <option value="subscribed_desc">Newly Subscribed (Top)</option>
             <option value="joined_desc">Joined (Newest First)</option>
             <option value="joined_asc">Joined (Oldest First)</option>
             <option value="name_asc">Name (A-Z)</option>

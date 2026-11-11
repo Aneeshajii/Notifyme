@@ -32,6 +32,7 @@ export const DeliveryAddressModal: React.FC<DeliveryAddressModalProps> = ({
   const [phone, setPhone] = useState('');
   const [houseFlatBuilding, setHouseFlatBuilding] = useState('');
   const [streetLocality, setStreetLocality] = useState('');
+  const [landmark, setLandmark] = useState('');
   const [city, setCity] = useState('');
   const [district, setDistrict] = useState('');
   const [state, setState] = useState('Kerala');
@@ -58,6 +59,7 @@ export const DeliveryAddressModal: React.FC<DeliveryAddressModalProps> = ({
             if (addr.phone) setPhone(addr.phone);
             if (addr.houseFlatBuilding) setHouseFlatBuilding(addr.houseFlatBuilding);
             if (addr.streetLocality) setStreetLocality(addr.streetLocality);
+            if (addr.landmark) setLandmark(addr.landmark);
             if (addr.city) setCity(addr.city);
             if (addr.district) setDistrict(addr.district);
             if (addr.state) setState(addr.state);
@@ -116,7 +118,7 @@ export const DeliveryAddressModal: React.FC<DeliveryAddressModalProps> = ({
     }
 
     if (!streetLocality.trim()) {
-      setErrorMessage('Please enter Street / Locality / Landmark.');
+      setErrorMessage('Please enter Street / Locality.');
       return;
     }
 
@@ -152,6 +154,7 @@ export const DeliveryAddressModal: React.FC<DeliveryAddressModalProps> = ({
         phone: cleanedPhone,
         houseFlatBuilding: houseFlatBuilding.trim(),
         streetLocality: streetLocality.trim(),
+        landmark: landmark.trim(),
         city: city.trim(),
         district: district.trim(),
         state: state.trim(),
@@ -364,14 +367,36 @@ export const DeliveryAddressModal: React.FC<DeliveryAddressModalProps> = ({
               {/* Street / Locality */}
               <div>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
-                  Street / Locality / Landmark <span style={{ color: '#ef4444' }}>*</span>
+                  Street / Locality <span style={{ color: '#ef4444' }}>*</span>
                 </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. MG Road, Near City Hospital"
+                  placeholder="e.g. MG Road, Anna Nagar"
                   value={streetLocality}
                   onChange={(e) => setStreetLocality(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    fontSize: '14px',
+                    outline: 'none',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              {/* Landmark */}
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '5px' }}>
+                  Landmark <span style={{ color: '#94a3b8', fontWeight: 400 }}>(Optional)</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Near City Hospital, Opposite Petrol Pump"
+                  value={landmark}
+                  onChange={(e) => setLandmark(e.target.value)}
                   style={{
                     width: '100%',
                     padding: '10px 12px',

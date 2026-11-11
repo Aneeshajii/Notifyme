@@ -246,10 +246,19 @@ export default function SubscriptionsScreen() {
                       style={styles.stickerImage}
                       resizeMode="contain"
                     />
-                    <View style={styles.stickerTag}>
-                      <Ionicons name="cube-outline" size={13} color="#4f46e5" />
-                      <Text style={styles.stickerTagText}>Physical QR Sticker Included</Text>
-                    </View>
+                    {!!plan.hasPhysicalSticker && (
+                      <View style={styles.stickerTag}>
+                        <Ionicons name="cube-outline" size={13} color="#4f46e5" />
+                        <Text style={styles.stickerTagText}>Physical QR Sticker Included</Text>
+                      </View>
+                    )}
+                  </View>
+                )}
+
+                {!!plan.hasPhysicalSticker && !plan.imageUrl && (
+                  <View style={[styles.stickerTag, { alignSelf: 'flex-start', marginBottom: 12 }]}>
+                    <Ionicons name="cube-outline" size={13} color="#4f46e5" />
+                    <Text style={styles.stickerTagText}>Physical QR Sticker Included</Text>
                   </View>
                 )}
 

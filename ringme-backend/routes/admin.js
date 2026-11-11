@@ -206,10 +206,8 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
             }
         }
 
-        // 3. Filter out digital-only or lifetime without physical sticker
+        // 3. Keep existing sticker orders visible unless payment failed/pending
         orders = orders.filter(o => {
-            const plan = o.subscriptionPlan;
-            if (plan && !isPhysicalStickerPlan(plan)) return false;
             if (o.payment && o.payment.status !== 'completed') return false;
             return true;
         });
@@ -262,6 +260,7 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
             const fullAddress = [
                 o.houseFlatBuilding,
                 o.streetLocality,
+                o.landmark ? `Landmark: ${o.landmark}` : '',
                 o.city,
                 o.district,
                 o.state,
@@ -299,6 +298,7 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
                 address: {
                     houseFlatBuilding: o.houseFlatBuilding,
                     streetLocality: o.streetLocality,
+                    landmark: o.landmark || '',
                     city: o.city,
                     district: o.district,
                     state: o.state,

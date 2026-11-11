@@ -368,6 +368,7 @@ model PhysicalStickerOrder {
   phone               String
   houseFlatBuilding   String
   streetLocality      String
+  landmark            String?
   city                String
   district            String
   state               String
