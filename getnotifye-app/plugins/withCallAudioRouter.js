@@ -231,16 +231,19 @@ class CallAudioRouterModule(
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
     if (commListenerObj != null) return
     commListenerObj = Api31Helper.registerListener(am, mainExecutor) { device ->
-      if (!inCallActive || desiredSpeakerOn || device == null) return@registerListener
-      if (device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) {
+      if (!inCallActive || device == null) return@registerListener
+      val wrongRouteForEarpiece = !desiredSpeakerOn && device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+      val wrongRouteForSpeaker = desiredSpeakerOn && device.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+      if (wrongRouteForEarpiece || wrongRouteForSpeaker) {
+        val targetSpeaker = desiredSpeakerOn
         val now = SystemClock.elapsedRealtime()
         if (now - lastEnforceMs >= 80L) {
           lastEnforceMs = now
           mainHandler.post {
-            if (inCallActive && !desiredSpeakerOn) {
+            if (inCallActive && desiredSpeakerOn == targetSpeaker) {
               val manager = getAudioManager()
               if (manager != null) {
-                applyRoutingInternal(manager, false)
+                applyRoutingInternal(manager, targetSpeaker)
               }
             }
           }
