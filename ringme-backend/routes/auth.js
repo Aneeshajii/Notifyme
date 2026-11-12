@@ -1146,16 +1146,6 @@ router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (r
       include: {
         subscription: true,
         payments: {
-          include: {
-            subscriptionPlan: {
-              select: {
-                id: true,
-                name: true,
-                hasPhysicalSticker: true,
-                price: true
-              }
-            }
-          },
           orderBy: { createdAt: 'desc' }
         },
         physicalStickerOrders: {
@@ -1185,7 +1175,21 @@ router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (r
         users = await prisma.user.findMany(userQueryArgs);
     }
     
-    res.json(users);
+    const allPlans = await prisma.subscriptionPlan.findMany({
+      select: { id: true, name: true, hasPhysicalSticker: true, price: true }
+    });
+    const planById = new Map(allPlans.map((pl) => [pl.id, pl]));
+    const enrichedUsers = users.map((u) => ({
+      ...u,
+      payments: Array.isArray(u.payments)
+        ? u.payments.map((pay) => ({
+            ...pay,
+            subscriptionPlan: pay.subscriptionPlanId ? (planById.get(pay.subscriptionPlanId) || null) : null
+          }))
+        : []
+    }));
+    
+    res.json(enrichedUsers);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

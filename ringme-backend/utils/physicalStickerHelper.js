@@ -16,7 +16,7 @@ async function hasPriorPhysicalStickerFulfillment(prisma, userId, excludePayment
     return { isRenewal: false, hasExistingOrder: false, hasSentOrder: false };
   }
 
-  const [existingOrder, priorPhysicalPayments] = await Promise.all([
+  const [existingOrder, priorPayments, plans] = await Promise.all([
     prisma.physicalStickerOrder.findFirst({
       where: { userId },
       select: { id: true, isSent: true, status: true, paymentId: true }
@@ -27,16 +27,19 @@ async function hasPriorPhysicalStickerFulfillment(prisma, userId, excludePayment
         status: 'completed',
         ...(excludePaymentId ? { id: { not: excludePaymentId } } : {})
       },
-      include: {
-        subscriptionPlan: {
-          select: { id: true, hasPhysicalSticker: true }
-        }
+      select: {
+        id: true,
+        subscriptionPlanId: true
       }
+    }),
+    prisma.subscriptionPlan.findMany({
+      select: { id: true, hasPhysicalSticker: true }
     })
   ]);
 
-  const hasPriorPhysicalPayment = priorPhysicalPayments.some((p) =>
-    isPhysicalStickerPlan(p.subscriptionPlan)
+  const planById = new Map(plans.map((pl) => [pl.id, pl]));
+  const hasPriorPhysicalPayment = priorPayments.some((p) =>
+    isPhysicalStickerPlan(planById.get(p.subscriptionPlanId))
   );
 
   return {
