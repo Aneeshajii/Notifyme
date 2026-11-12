@@ -1,6 +1,8 @@
 import React, { memo, useRef, useImperativeHandle, forwardRef, useMemo } from 'react';
-import { View, StyleSheet, Platform, PermissionsAndroid } from 'react-native';
+import { View, StyleSheet, Platform, PermissionsAndroid, NativeModules } from 'react-native';
 import { WebView } from 'react-native-webview';
+
+const CallAudioRouter = Platform.OS === 'android' ? NativeModules.CallAudioRouter : null;
 
 export interface WebRTCAudioEngineRef {
   startCall: (offerSignal: any) => Promise<void>;
@@ -107,9 +109,7 @@ const WEBRTC_HTML = `<!DOCTYPE html>
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true,
-        channelCount: { ideal: 1 },
-        sampleRate: { ideal: 48000 }
+        autoGainControl: true
       },
       video: false
     };
@@ -153,7 +153,7 @@ const WEBRTC_HTML = `<!DOCTYPE html>
         map['usedtx'] = '0';
         map['stereo'] = '0';
         map['sprop-stereo'] = '0';
-        map['maxaveragebitrate'] = '40000';
+        map['maxaveragebitrate'] = '28000';
         map['cbr'] = '0';
         return Object.keys(map).map(function(k) { return k + '=' + map[k]; }).join(';');
       }
@@ -179,22 +179,13 @@ const WEBRTC_HTML = `<!DOCTYPE html>
 
     function applySenderAndJitterTuning(pc) {
       try {
-        if (pc.getTransceivers) {
-          pc.getTransceivers().forEach(function(t) {
-            if (t.receiver && t.receiver.track && t.receiver.track.kind === 'audio') {
-              if ('jitterBufferTarget' in t.receiver) {
-                try { t.receiver.jitterBufferTarget = 40; } catch(e) {}
-              }
-            }
-          });
-        }
         if (pc.getSenders) {
           pc.getSenders().forEach(function(sender) {
             if (sender.track && sender.track.kind === 'audio' && sender.getParameters && sender.setParameters) {
               try {
                 var params = sender.getParameters();
                 if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
-                params.encodings[0].maxBitrate = 48000;
+                params.encodings[0].maxBitrate = 32000;
                 params.encodings[0].priority = 'high';
                 params.encodings[0].networkPriority = 'high';
                 sender.setParameters(params).catch(function() {});
@@ -207,17 +198,20 @@ const WEBRTC_HTML = `<!DOCTYPE html>
 
     async function acquireMicStream() {
       if (window.localStream && window.localStream.getAudioTracks()[0] && window.localStream.getAudioTracks()[0].readyState === 'live') {
+        sendMessage('AUDIO_ACTIVE', { source: 'mic_cached' });
         return window.localStream;
       }
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return null;
       try {
         var s = await navigator.mediaDevices.getUserMedia(AUDIO_CONSTRAINTS);
         window.localStream = s;
+        sendMessage('AUDIO_ACTIVE', { source: 'mic' });
         return s;
       } catch(err) {
         try {
           var fallback = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
           window.localStream = fallback;
+          sendMessage('AUDIO_ACTIVE', { source: 'mic_fallback' });
           return fallback;
         } catch(e2) {
           return null;
@@ -327,7 +321,9 @@ const WEBRTC_HTML = `<!DOCTYPE html>
             remoteAudio.srcObject = mediaStream;
             remoteAudio.muted = false;
             remoteAudio.volume = 1.0;
-            remoteAudio.play().catch(function() {});
+            remoteAudio.play().then(function() {
+              sendMessage('AUDIO_ACTIVE', { source: 'remote_play' });
+            }).catch(function() {});
           }
         };
 
@@ -613,8 +609,23 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
   const pendingCandidatesRNRef = useRef<any[]>([]);
   const iceServersRef = useRef<any[] | null>(null);
   const hasAudioPermissionRef = useRef(false);
+  const desiredSpeakerRef = useRef(false);
 
-  const configureCallAudioMode = async (speakerOn: boolean) => {
+  const configureCallAudioMode = async (speakerOn: boolean, isStart = false) => {
+    desiredSpeakerRef.current = speakerOn;
+    if (Platform.OS === 'android' && CallAudioRouter) {
+      try {
+        if (isStart) {
+          await CallAudioRouter.startCallAudio(speakerOn);
+        } else {
+          await CallAudioRouter.setSpeaker(speakerOn);
+        }
+        return;
+      } catch (e) {
+        console.log('[WebRTC Engine RN] CallAudioRouter failed, falling back:', e);
+      }
+    }
+
     try {
       const { AudioModule } = await import('expo-audio');
       if (AudioModule?.setAudioModeAsync) {
@@ -701,7 +712,7 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
       }
 
       // Configure native full-duplex voice call audio session BEFORE mic capture initializes
-      await configureCallAudioMode(false);
+      await configureCallAudioMode(false, true);
 
       if (isEngineReadyRef.current) {
         flushIceServersRN();
@@ -735,9 +746,14 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
 
     endCall: () => {
       isConnectingRef.current = false;
+      desiredSpeakerRef.current = false;
       pendingOfferRef.current = null;
       pendingCandidatesRNRef.current = [];
       webViewRef.current?.injectJavaScript('handleEndCall(); true;');
+      if (Platform.OS === 'android' && CallAudioRouter?.stopCallAudio) {
+        CallAudioRouter.stopCallAudio().catch(() => {});
+        return;
+      }
       try {
         import('expo-audio').then(({ AudioModule }) => {
           if (AudioModule?.setAudioModeAsync) {
@@ -757,7 +773,7 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
     },
 
     setSpeaker: async (speakerOn: boolean) => {
-      await configureCallAudioMode(speakerOn);
+      await configureCallAudioMode(speakerOn, false);
       webViewRef.current?.injectJavaScript(`if (typeof handleSetSpeaker === "function") handleSetSpeaker(${speakerOn}); true;`);
     },
 
@@ -800,7 +816,14 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
         if (onIceCandidate && data.candidate) {
           onIceCandidate(data.candidate);
         }
+      } else if (data.type === 'AUDIO_ACTIVE') {
+        if (Platform.OS === 'android' && CallAudioRouter?.reapplySpeaker) {
+          CallAudioRouter.reapplySpeaker().catch(() => {});
+        }
       } else if (data.type === 'CONNECTED') {
+        if (Platform.OS === 'android' && CallAudioRouter?.reapplySpeaker) {
+          CallAudioRouter.reapplySpeaker().catch(() => {});
+        }
         onCallConnected();
       } else if (data.type === 'STATE') {
         onConnectionStateChange(data.state);
@@ -862,14 +885,16 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 0,
     right: 0,
-    width: 2,
-    height: 2,
-    opacity: 0.01,
+    width: 1,
+    height: 1,
+    opacity: 1,
+    backgroundColor: 'transparent',
     zIndex: -1,
     overflow: 'hidden',
   },
   hiddenWebView: {
-    width: 2,
-    height: 2,
+    width: 1,
+    height: 1,
+    backgroundColor: 'transparent',
   }
 });

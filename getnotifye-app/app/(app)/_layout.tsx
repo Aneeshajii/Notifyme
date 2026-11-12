@@ -327,7 +327,7 @@ export default function AppLayout() {
     let soundObj: any = null;
     let isCancelled = false;
 
-    if (incomingCall && !callAccepted) {
+    if (incomingCall && !callAccepted && (callState === 'idle' || callState === 'ringing')) {
       try {
         Vibration.vibrate([500, 1000, 500, 1000], true);
       } catch {}
@@ -335,6 +335,7 @@ export default function AppLayout() {
       (async () => {
         try {
           const { createAudioPlayer, AudioModule } = await import('expo-audio');
+          if (isCancelled) return;
           if (AudioModule?.setAudioModeAsync) {
             await AudioModule.setAudioModeAsync({
               playsInSilentMode: true,
@@ -342,15 +343,16 @@ export default function AppLayout() {
               allowsRecording: false,
             }).catch(() => {});
           }
+          if (isCancelled) return;
           const player = createAudioPlayer('https://www.soundjay.com/phone/sounds/phone-calling-1.mp3');
+          if (isCancelled) {
+            try { player.remove(); } catch {}
+            return;
+          }
           player.loop = true;
           player.play();
-          if (!isCancelled) {
-            soundObj = player;
-            ringtonePlayerRef.current = player;
-          } else {
-            player.remove();
-          }
+          soundObj = player;
+          ringtonePlayerRef.current = player;
         } catch (e) {
           console.log('Audio ringtone playback skipped:', e);
         }
@@ -362,16 +364,17 @@ export default function AppLayout() {
       try {
         Vibration.cancel();
       } catch {}
-      if (soundObj) {
+      const activePlayer = soundObj || ringtonePlayerRef.current;
+      if (activePlayer) {
         try {
-          if (typeof soundObj.pause === 'function') soundObj.pause();
-          if (typeof soundObj.remove === 'function') soundObj.remove();
-          else if (typeof soundObj.stopAsync === 'function') soundObj.stopAsync().catch(() => {}).then(() => soundObj.unloadAsync().catch(() => {}));
+          if (typeof activePlayer.pause === 'function') activePlayer.pause();
+          if (typeof activePlayer.remove === 'function') activePlayer.remove();
+          else if (typeof activePlayer.stopAsync === 'function') activePlayer.stopAsync().catch(() => {}).then(() => activePlayer.unloadAsync().catch(() => {}));
         } catch {}
       }
       ringtonePlayerRef.current = null;
     };
-  }, [incomingCall, callAccepted]);
+  }, [incomingCall, callAccepted, callState]);
 
   useEffect(() => {
     fetchAnnouncements();

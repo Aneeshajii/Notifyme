@@ -113,7 +113,8 @@
         {
           "microphonePermission": "GetNotifye needs microphone access for voice notes and voice calls."
         }
-      ]
+      ],
+      "./plugins/withCallAudioRouter.js"
     ],
     "scheme": "getnotifye",
     "experiments": {

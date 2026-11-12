@@ -77,7 +77,7 @@ const tuneOpusRemoteSdp = (sdp?: string): string | undefined => {
     map['usedtx'] = '0';
     map['stereo'] = '0';
     map['sprop-stereo'] = '0';
-    map['maxaveragebitrate'] = '40000';
+    map['maxaveragebitrate'] = '28000';
     map['cbr'] = '0';
     return Object.entries(map).map(([k, v]) => `${k}=${v}`).join(';');
   };
@@ -99,31 +99,12 @@ const tuneOpusRemoteSdp = (sdp?: string): string | undefined => {
 
 const optimizeWebAudioPeer = async (pc: RTCPeerConnection) => {
   try {
-    if (typeof pc.getTransceivers === 'function' && typeof RTCRtpReceiver !== 'undefined' && typeof (RTCRtpReceiver as any).getCapabilities === 'function') {
-      const caps = (RTCRtpReceiver as any).getCapabilities('audio');
-      if (caps?.codecs?.length) {
-        const opus = caps.codecs.filter((c: any) => String(c.mimeType).toLowerCase() === 'audio/opus');
-        const rest = caps.codecs.filter((c: any) => String(c.mimeType).toLowerCase() !== 'audio/opus');
-        pc.getTransceivers().forEach((tr: any) => {
-          if (typeof tr.setCodecPreferences === 'function' && (tr.sender?.track?.kind === 'audio' || tr.receiver?.track?.kind === 'audio')) {
-            try { tr.setCodecPreferences([...opus, ...rest]); } catch {}
-          }
-        });
-      }
-    }
-    pc.getReceivers().forEach((receiver: any) => {
-      try {
-        if (receiver.track?.kind === 'audio' && 'jitterBufferTarget' in receiver) {
-          receiver.jitterBufferTarget = 40;
-        }
-      } catch {}
-    });
     for (const sender of pc.getSenders()) {
       if (sender.track?.kind === 'audio' && typeof sender.getParameters === 'function') {
         try {
           const params = sender.getParameters();
           if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
-          params.encodings[0].maxBitrate = 48000;
+          params.encodings[0].maxBitrate = 32000;
           (params.encodings[0] as any).priority = 'high';
           (params.encodings[0] as any).networkPriority = 'high';
           await sender.setParameters(params);
