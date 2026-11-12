@@ -12,7 +12,9 @@ import {
   Sparkles,
   Download,
   Calendar,
-  Package
+  Package,
+  Eye,
+  X
 } from 'lucide-react';
 
 export interface UserType {
@@ -64,11 +66,14 @@ export interface DerivedUserSubscriptionInfo {
   hasTakenSubscription: boolean;
   planName: string;
   planPrice: number;
+  currentSubscriptionPrice: number;
   status: 'Active' | 'Expired' | 'Pending' | 'Not Subscribed';
   expiresAt: Date | null;
   startedAt: Date;
   totalPaid: number;
   latestPayment: any;
+  latestCompletedPayment: any;
+  allPayments: any[];
   completedPaymentsCount: number;
   subscriptionType: 'New' | 'Renewed' | 'Granted' | 'None';
   isRenewal: boolean;
@@ -108,21 +113,16 @@ export function deriveUserSubscriptionInfo(
   const isPremium = !!user.isPremium;
   const plan = user.subscription || subscriptions.find(s => s.id === user.subscriptionId);
 
-  const completedPayments = Array.isArray(user.payments)
-    ? [...user.payments]
-        .filter((p: any) => p.status === 'completed')
-        .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  const allPayments = Array.isArray(user.payments)
+    ? [...user.payments].sort(
+        (a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
     : [];
-  const pendingPayments = Array.isArray(user.payments)
-    ? user.payments.filter((p: any) => p.status === 'pending')
-    : [];
+  const completedPayments = allPayments.filter((p: any) => p.status === 'completed');
+  const pendingPayments = allPayments.filter((p: any) => p.status === 'pending');
   const totalPaid = completedPayments.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
   const latestCompletedPayment = completedPayments[0] || null;
-  const latestPayment =
-    latestCompletedPayment ||
-    (Array.isArray(user.payments) && user.payments.length > 0
-      ? [...user.payments].sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0]
-      : null);
+  const latestPayment = latestCompletedPayment || allPayments[0] || null;
 
   const latestPaidPlan =
     latestCompletedPayment?.subscriptionPlan ||
@@ -131,6 +131,16 @@ export function deriveUserSubscriptionInfo(
 
   const effectivePlan = plan || latestPaidPlan;
   const planName = effectivePlan?.name || user.premiumGrantType || (isPremium ? 'Premium' : 'Not Subscribed');
+  const currentSubscriptionPrice = latestCompletedPayment
+    ? (effectivePlan?.id &&
+        latestCompletedPayment.subscriptionPlanId &&
+        effectivePlan.id !== latestCompletedPayment.subscriptionPlanId &&
+        typeof effectivePlan.price === 'number')
+        ? Number(effectivePlan.price)
+        : Number(latestCompletedPayment.amount) || Number(effectivePlan?.price) || 0
+    : isPremium && typeof effectivePlan?.price === 'number'
+      ? Number(effectivePlan.price)
+      : 0;
 
   let status: 'Active' | 'Expired' | 'Pending' | 'Not Subscribed' = 'Not Subscribed';
   const now = new Date();
@@ -211,11 +221,14 @@ export function deriveUserSubscriptionInfo(
     hasTakenSubscription,
     planName,
     planPrice: effectivePlan?.price ?? (isPremium && totalPaid > 0 ? totalPaid : 0),
+    currentSubscriptionPrice,
     status,
     expiresAt: user.premiumExpiresAt ? new Date(user.premiumExpiresAt) : null,
     startedAt: new Date(startedAtSource),
     totalPaid,
     latestPayment,
+    latestCompletedPayment,
+    allPayments,
     completedPaymentsCount: completedPayments.length,
     subscriptionType,
     isRenewal,
@@ -241,6 +254,7 @@ export default function SubscriptionListTab({
   const [selectedPlan, setSelectedPlan] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [sortBy, setSortBy] = useState<'subscribed_desc' | 'joined_desc' | 'joined_asc' | 'name_asc' | 'name_desc' | 'email_asc' | 'plan_asc' | 'expiry_desc' | 'amount_desc'>('subscribed_desc');
+  const [historyModalUser, setHistoryModalUser] = useState<UserType | null>(null);
 
   const getUserSubscriptionInfo = (user: UserType) => deriveUserSubscriptionInfo(user, subscriptions);
 
@@ -378,7 +392,7 @@ export default function SubscriptionListTab({
           return timeB - timeA;
         }
         case 'amount_desc':
-          return infoB.totalPaid - infoA.totalPaid;
+          return infoB.currentSubscriptionPrice - infoA.currentSubscriptionPrice;
         default:
           return 0;
       }
@@ -396,7 +410,8 @@ export default function SubscriptionListTab({
       'Physical QR Status',
       'Status',
       'Expiry Date',
-      'Total Paid (INR)',
+      'Subscription Price (INR)',
+      'Lifetime Total Paid (INR)',
       'Latest Payment Method',
       'Payment Status',
       'Joined Date',
@@ -424,6 +439,7 @@ export default function SubscriptionListTab({
         `"${stickerLabel}"`,
         `"${info.status}"`,
         `"${info.expiresAt ? info.expiresAt.toISOString().split('T')[0] : 'N/A'}"`,
+        info.currentSubscriptionPrice,
         info.totalPaid,
         `"${info.latestPayment?.method || 'N/A'}"`,
         `"${info.latestPayment?.status || 'N/A'}"`,
@@ -764,7 +780,7 @@ export default function SubscriptionListTab({
             <option value="email_asc">Email (A-Z)</option>
             <option value="plan_asc">Plan Name</option>
             <option value="expiry_desc">Expiry Date</option>
-            <option value="amount_desc">Total Paid (High to Low)</option>
+            <option value="amount_desc">Subscription Price (High to Low)</option>
           </select>
         </div>
       </div>
@@ -780,7 +796,7 @@ export default function SubscriptionListTab({
                 <th style={{ padding: '16px 20px', color: '#64748b', fontSize: '13px', fontWeight: '600' }}>Status</th>
                 <th style={{ padding: '16px 20px', color: '#64748b', fontSize: '13px', fontWeight: '600' }}>Start / Joined</th>
                 <th style={{ padding: '16px 20px', color: '#64748b', fontSize: '13px', fontWeight: '600' }}>Expires At</th>
-                <th style={{ padding: '16px 20px', color: '#64748b', fontSize: '13px', fontWeight: '600' }}>Payment History</th>
+                <th style={{ padding: '16px 20px', color: '#64748b', fontSize: '13px', fontWeight: '600' }}>Subscription Price</th>
                 <th style={{ padding: '16px 20px', color: '#64748b', fontSize: '13px', fontWeight: '600', textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
@@ -1059,11 +1075,11 @@ export default function SubscriptionListTab({
                         )}
                       </td>
 
-                      {/* Payment History */}
+                      {/* Subscription Price */}
                       <td style={{ padding: '16px 20px', fontSize: '13px' }}>
-                        {info.totalPaid > 0 ? (
+                        {info.currentSubscriptionPrice > 0 ? (
                           <div>
-                            <span style={{ fontWeight: 'bold', color: '#0f172a' }}>₹{info.totalPaid.toFixed(2)}</span>
+                            <span style={{ fontWeight: 'bold', color: '#0f172a' }}>₹{info.currentSubscriptionPrice.toFixed(2)}</span>
                             {info.latestPayment?.method && (
                               <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
                                 via {info.latestPayment.method}
@@ -1103,6 +1119,27 @@ export default function SubscriptionListTab({
                               Send Sticker
                             </button>
                           )}
+                          <button
+                            type="button"
+                            onClick={() => setHistoryModalUser(user)}
+                            style={{
+                              padding: '6px 12px',
+                              background: '#eef2ff',
+                              border: '1px solid #c7d2fe',
+                              color: '#4338ca',
+                              borderRadius: '6px',
+                              cursor: 'pointer',
+                              fontSize: '12px',
+                              fontWeight: '600',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px'
+                            }}
+                            title="View full payment history"
+                          >
+                            <Eye size={13} />
+                            View{info.allPayments.length > 0 ? ` (${info.allPayments.length})` : ''}
+                          </button>
                           {onSelectUser && (
                             <button
                               type="button"
@@ -1131,6 +1168,211 @@ export default function SubscriptionListTab({
           </table>
         </div>
       </div>
+
+      {/* Full Payment History Modal */}
+      {historyModalUser && (() => {
+        const modalInfo = getUserSubscriptionInfo(historyModalUser);
+        const modalPayments = modalInfo.allPayments;
+        const modalUserName = historyModalUser.name
+          ? `${historyModalUser.name} ${historyModalUser.lastName || ''}`.trim()
+          : 'Unnamed User';
+
+        return (
+          <div
+            onClick={() => setHistoryModalUser(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.55)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px',
+              zIndex: 1000
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                background: 'white',
+                borderRadius: '16px',
+                width: '100%',
+                maxWidth: '820px',
+                maxHeight: '85vh',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+                boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)'
+              }}
+            >
+              {/* Modal Header */}
+              <div style={{ padding: '20px 24px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px' }}>
+                <div>
+                  <h3 style={{ margin: 0, color: '#0f172a', fontSize: '18px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <CreditCard size={18} color="#4f46e5" />
+                    Full Payment History — {modalUserName}
+                  </h3>
+                  <div style={{ fontSize: '13px', color: '#64748b', marginTop: '4px' }}>
+                    {historyModalUser.email} • Current Plan: <strong>{modalInfo.planName}</strong>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHistoryModalUser(null)}
+                  style={{
+                    background: '#f1f5f9',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '8px',
+                    width: '34px',
+                    height: '34px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    cursor: 'pointer',
+                    color: '#475569'
+                  }}
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {/* Summary Strip */}
+              <div style={{ padding: '14px 24px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', flexWrap: 'wrap', gap: '20px', fontSize: '13px' }}>
+                <div>
+                  <span style={{ color: '#64748b' }}>Current Subscription Price: </span>
+                  <strong style={{ color: '#0f172a' }}>₹{modalInfo.currentSubscriptionPrice.toFixed(2)}</strong>
+                </div>
+                <div>
+                  <span style={{ color: '#64748b' }}>Completed Payments: </span>
+                  <strong style={{ color: '#059669' }}>{modalInfo.completedPaymentsCount}</strong>
+                </div>
+                <div>
+                  <span style={{ color: '#64748b' }}>Lifetime Total Paid: </span>
+                  <strong style={{ color: '#4338ca' }}>₹{modalInfo.totalPaid.toFixed(2)}</strong>
+                </div>
+              </div>
+
+              {/* Modal Body */}
+              <div style={{ padding: '20px 24px', overflowY: 'auto', flex: 1 }}>
+                {modalPayments.length === 0 ? (
+                  <div style={{ padding: '32px', textAlign: 'center', color: '#64748b', fontSize: '14px' }}>
+                    No payment records found for this user.
+                  </div>
+                ) : (
+                  <div style={{ overflowX: 'auto' }}>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+                      <thead>
+                        <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                          <th style={{ padding: '10px 12px', color: '#64748b', fontWeight: '600' }}>Date & Time</th>
+                          <th style={{ padding: '10px 12px', color: '#64748b', fontWeight: '600' }}>Plan</th>
+                          <th style={{ padding: '10px 12px', color: '#64748b', fontWeight: '600' }}>Amount</th>
+                          <th style={{ padding: '10px 12px', color: '#64748b', fontWeight: '600' }}>Method</th>
+                          <th style={{ padding: '10px 12px', color: '#64748b', fontWeight: '600' }}>Status</th>
+                          <th style={{ padding: '10px 12px', color: '#64748b', fontWeight: '600' }}>Payment / Order ID</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {modalPayments.map((pay: any) => {
+                          const matchedPlan =
+                            pay.subscriptionPlan ||
+                            subscriptions.find((s) => s.id === pay.subscriptionPlanId);
+                          const statusColors =
+                            pay.status === 'completed'
+                              ? { bg: '#ecfdf5', text: '#059669' }
+                              : pay.status === 'pending'
+                                ? { bg: '#fefce8', text: '#a16207' }
+                                : { bg: '#fef2f2', text: '#dc2626' };
+
+                          return (
+                            <tr key={pay.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                              <td style={{ padding: '10px 12px', color: '#334155', whiteSpace: 'nowrap' }}>
+                                {new Date(pay.createdAt).toLocaleString(undefined, {
+                                  year: 'numeric',
+                                  month: 'short',
+                                  day: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit'
+                                })}
+                              </td>
+                              <td style={{ padding: '10px 12px', fontWeight: '600', color: '#0f172a' }}>
+                                {matchedPlan?.name || 'Subscription'}
+                              </td>
+                              <td style={{ padding: '10px 12px', fontWeight: '700', color: '#0f172a' }}>
+                                ₹{(Number(pay.amount) || 0).toFixed(2)}
+                              </td>
+                              <td style={{ padding: '10px 12px', color: '#475569' }}>
+                                {pay.method || 'N/A'}
+                              </td>
+                              <td style={{ padding: '10px 12px' }}>
+                                <span style={{
+                                  background: statusColors.bg,
+                                  color: statusColors.text,
+                                  padding: '3px 8px',
+                                  borderRadius: '100px',
+                                  fontSize: '11px',
+                                  fontWeight: '700',
+                                  textTransform: 'capitalize'
+                                }}>
+                                  {pay.status || 'unknown'}
+                                </span>
+                              </td>
+                              <td style={{ padding: '10px 12px', color: '#64748b', fontFamily: 'monospace', fontSize: '12px' }}>
+                                {pay.razorpayPaymentId || pay.razorpayOrderId || pay.id}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+
+              {/* Modal Footer */}
+              <div style={{ padding: '14px 24px', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'flex-end', gap: '10px', background: '#f8fafc' }}>
+                {onSelectUser && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetUser = historyModalUser;
+                      setHistoryModalUser(null);
+                      onSelectUser(targetUser);
+                    }}
+                    style={{
+                      padding: '8px 16px',
+                      background: '#4f46e5',
+                      color: 'white',
+                      border: 'none',
+                      borderRadius: '8px',
+                      fontSize: '13px',
+                      fontWeight: '600',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Open Full Manage View
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setHistoryModalUser(null)}
+                  style={{
+                    padding: '8px 16px',
+                    background: 'white',
+                    color: '#334155',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '8px',
+                    fontSize: '13px',
+                    fontWeight: '600',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </>
   );
 }

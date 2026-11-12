@@ -1237,22 +1237,117 @@ const handleLogout = async () => {
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
                                         <h3 style={{ margin: 0, color: '#0f172a' }}>Active Device Sessions</h3>
                                     </div>
-                                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                                        {selectedUserSessions.map(s => (
-                                            <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px', border: '1px solid #e2e8f0', borderRadius: '12px', background: '#f8fafc' }}>
-                                                <div>
-                                                    <h4 style={{ margin: '0 0 4px', color: '#0f172a' }}>{s.deviceInfo}</h4>
-                                                    <p style={{ margin: 0, fontSize: '12px', color: '#64748b' }}>IP: {s.ipAddress} â€¢ Expires: {new Date(s.expiresAt).toLocaleDateString()}</p>
-                                                </div>
-                                                <button onClick={() => {
-                                                    handleRevokeSession(s.id);
-                                                    setSelectedUserSessions(prev => prev.filter(session => session.id !== s.id));
-                                                }} style={{ padding: '8px 16px', background: 'white', color: '#ef4444', border: '1px solid #ef4444', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer' }}>Revoke</button>
-                                            </div>
-                                        ))}
-                                        {selectedUserSessions.length === 0 && <div style={{ color: '#94a3b8' }}>No active sessions found.</div>}
-                                    </div>
-                                </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                                      {selectedUserSessions.map(s => (
+                                          <div key={s.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '16px', border: '1px solid #e2e8f0', borderRadius: '12px', background: '#f8fafc' }}>
+                                              <div>
+                                                  <h4 style={{ margin: '0 0 4px', color: '#0f172a' }}>{s.deviceInfo}</h4>
+                                                  <p style={{ margin: 0, fontSize: '12px', color: '#64748b' }}>IP: {s.ipAddress} • Expires: {new Date(s.expiresAt).toLocaleDateString()}</p>
+                                              </div>
+                                              <button onClick={() => {
+                                                  handleRevokeSession(s.id);
+                                                  setSelectedUserSessions(prev => prev.filter(session => session.id !== s.id));
+                                              }} style={{ padding: '8px 16px', background: 'white', color: '#ef4444', border: '1px solid #ef4444', borderRadius: '6px', fontSize: '12px', fontWeight: 'bold', cursor: 'pointer' }}>Revoke</button>
+                                          </div>
+                                      ))}
+                                      {selectedUserSessions.length === 0 && <div style={{ color: '#94a3b8' }}>No active sessions found.</div>}
+                                  </div>
+                              </div>
+
+                              {/* Full Payment History Card */}
+                              {(() => {
+                                  const sortedPayments = Array.isArray(selectedUser.payments)
+                                      ? [...selectedUser.payments].sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+                                      : [];
+                                  const completedPayments = sortedPayments.filter((p: any) => p.status === 'completed');
+                                  const lifetimeTotal = completedPayments.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+
+                                  return (
+                                      <div style={{ background: 'white', padding: '24px', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', marginBottom: '24px' }}>
+                                          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
+                                              <h3 style={{ margin: 0, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                  <CreditCard size={20} color="#4f46e5"/> Full Payment History
+                                              </h3>
+                                              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                                  <span style={{ fontSize: '12px', background: '#f1f5f9', padding: '4px 10px', borderRadius: '100px', color: '#475569', fontWeight: '600' }}>
+                                                      {sortedPayments.length} {sortedPayments.length === 1 ? 'Transaction' : 'Transactions'}
+                                                  </span>
+                                                  <span style={{ fontSize: '12px', background: '#ecfdf5', padding: '4px 10px', borderRadius: '100px', color: '#047857', fontWeight: '700' }}>
+                                                      Total Paid: ₹{lifetimeTotal.toFixed(2)} ({completedPayments.length} completed)
+                                                  </span>
+                                              </div>
+                                          </div>
+
+                                          {sortedPayments.length === 0 ? (
+                                              <div style={{ color: '#94a3b8', fontSize: '14px' }}>No payment transactions found for this user.</div>
+                                          ) : (
+                                              <div style={{ overflowX: 'auto', maxHeight: '360px', overflowY: 'auto' }}>
+                                                  <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+                                                      <thead>
+                                                          <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                                              <th style={{ padding: '10px 12px', color: '#64748b', fontWeight: '600' }}>Date & Time</th>
+                                                              <th style={{ padding: '10px 12px', color: '#64748b', fontWeight: '600' }}>Plan</th>
+                                                              <th style={{ padding: '10px 12px', color: '#64748b', fontWeight: '600' }}>Amount</th>
+                                                              <th style={{ padding: '10px 12px', color: '#64748b', fontWeight: '600' }}>Method</th>
+                                                              <th style={{ padding: '10px 12px', color: '#64748b', fontWeight: '600' }}>Status</th>
+                                                              <th style={{ padding: '10px 12px', color: '#64748b', fontWeight: '600' }}>Payment / Order ID</th>
+                                                          </tr>
+                                                      </thead>
+                                                      <tbody>
+                                                          {sortedPayments.map((pay: any) => {
+                                                              const matchedPlan = pay.subscriptionPlan || subscriptions.find((s: any) => s.id === pay.subscriptionPlanId);
+                                                              const statusColors =
+                                                                  pay.status === 'completed'
+                                                                      ? { bg: '#ecfdf5', text: '#059669' }
+                                                                      : pay.status === 'pending'
+                                                                        ? { bg: '#fefce8', text: '#a16207' }
+                                                                        : { bg: '#fef2f2', text: '#dc2626' };
+                                                              return (
+                                                                  <tr key={pay.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                                                      <td style={{ padding: '10px 12px', color: '#334155', whiteSpace: 'nowrap' }}>
+                                                                          {new Date(pay.createdAt).toLocaleString(undefined, {
+                                                                              year: 'numeric',
+                                                                              month: 'short',
+                                                                              day: 'numeric',
+                                                                              hour: '2-digit',
+                                                                              minute: '2-digit'
+                                                                          })}
+                                                                      </td>
+                                                                      <td style={{ padding: '10px 12px', fontWeight: '600', color: '#0f172a' }}>
+                                                                          {matchedPlan?.name || 'Subscription'}
+                                                                      </td>
+                                                                      <td style={{ padding: '10px 12px', fontWeight: '700', color: '#0f172a' }}>
+                                                                          ₹{(Number(pay.amount) || 0).toFixed(2)}
+                                                                      </td>
+                                                                      <td style={{ padding: '10px 12px', color: '#475569' }}>
+                                                                          {pay.method || 'N/A'}
+                                                                      </td>
+                                                                      <td style={{ padding: '10px 12px' }}>
+                                                                          <span style={{
+                                                                              background: statusColors.bg,
+                                                                              color: statusColors.text,
+                                                                              padding: '3px 8px',
+                                                                              borderRadius: '100px',
+                                                                              fontSize: '11px',
+                                                                              fontWeight: '700',
+                                                                              textTransform: 'capitalize'
+                                                                          }}>
+                                                                              {pay.status || 'unknown'}
+                                                                          </span>
+                                                                      </td>
+                                                                      <td style={{ padding: '10px 12px', color: '#64748b', fontFamily: 'monospace', fontSize: '12px' }}>
+                                                                          {pay.razorpayPaymentId || pay.razorpayOrderId || pay.id}
+                                                                      </td>
+                                                                  </tr>
+                                                              );
+                                                          })}
+                                                      </tbody>
+                                                  </table>
+                                              </div>
+                                          )}
+                                      </div>
+                                  );
+                              })()}
 
                                 <div style={{ background: 'white', padding: '24px', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)' }}>
                                       <h3 style={{ margin: '0 0 20px', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}><ShieldAlert size={20} color="#4f46e5"/> Audit Logs</h3>
@@ -1385,7 +1480,7 @@ const handleLogout = async () => {
                   users={users} 
                   subscriptions={subscriptions} 
                   onSelectUser={(u) => {
-                    setSelectedUser(u);
+                    handleUserClick(u);
                     setActiveTab('users');
                   }}
                   onOpenPhysicalOrders={(term) => {
