@@ -61,6 +61,9 @@ const tuneOpusRemoteSdp = (sdp?: string): string | undefined => {
     map['sprop-stereo'] = '0';
     map['maxaveragebitrate'] = '28000';
     map['cbr'] = '0';
+    map['ptime'] = '20';
+    map['maxptime'] = '20';
+    map['minptime'] = '10';
     return Object.entries(map).map(([k, v]) => `${k}=${v}`).join(';');
   };
   const updated = lines.map((line) => {
@@ -81,6 +84,13 @@ const tuneOpusRemoteSdp = (sdp?: string): string | undefined => {
 
 const optimizeAudioPeer = async (pc: RTCPeerConnection) => {
   try {
+    pc.getReceivers().forEach((receiver: any) => {
+      try {
+        if (receiver.track?.kind === 'audio' && 'jitterBufferTarget' in receiver) {
+          receiver.jitterBufferTarget = 0;
+        }
+      } catch {}
+    });
     for (const sender of pc.getSenders()) {
       if (sender.track?.kind === 'audio' && typeof sender.getParameters === 'function') {
         try {
@@ -663,7 +673,8 @@ function ScannerProfile() {
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true
+        autoGainControl: true,
+        latency: 0
       }
     }).then((currentStream) => {
       setStream(currentStream);
@@ -903,6 +914,7 @@ function ScannerProfile() {
           try {
             ownerAudio.current.pause();
             ownerAudio.current.removeAttribute('src');
+            ownerAudio.current.load();
           } catch (e) {}
           ownerAudio.current.srcObject = remoteStream;
           ownerAudio.current.muted = false;

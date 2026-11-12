@@ -109,7 +109,8 @@ const WEBRTC_HTML = `<!DOCTYPE html>
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true
+        autoGainControl: true,
+        latency: 0
       },
       video: false
     };
@@ -155,6 +156,9 @@ const WEBRTC_HTML = `<!DOCTYPE html>
         map['sprop-stereo'] = '0';
         map['maxaveragebitrate'] = '28000';
         map['cbr'] = '0';
+        map['ptime'] = '20';
+        map['maxptime'] = '20';
+        map['minptime'] = '10';
         return Object.keys(map).map(function(k) { return k + '=' + map[k]; }).join(';');
       }
       var prefix = 'a=fmtp:' + pt + ' ';
@@ -179,6 +183,13 @@ const WEBRTC_HTML = `<!DOCTYPE html>
 
     function applySenderAndJitterTuning(pc) {
       try {
+        if (pc.getReceivers) {
+          pc.getReceivers().forEach(function(receiver) {
+            if (receiver.track && receiver.track.kind === 'audio' && 'jitterBufferTarget' in receiver) {
+              try { receiver.jitterBufferTarget = 0; } catch(e) {}
+            }
+          });
+        }
         if (pc.getSenders) {
           pc.getSenders().forEach(function(sender) {
             if (sender.track && sender.track.kind === 'audio' && sender.getParameters && sender.setParameters) {
@@ -311,12 +322,16 @@ const WEBRTC_HTML = `<!DOCTYPE html>
             track.enabled = true;
             track.onunmute = ensureRemoteAudioPlaying;
           }
+          if (event.receiver && 'jitterBufferTarget' in event.receiver) {
+            try { event.receiver.jitterBufferTarget = 0; } catch(e) {}
+          }
           var mediaStream = (event.streams && event.streams[0]) ? event.streams[0] : new MediaStream([event.track]);
           var remoteAudio = document.getElementById('remoteAudio');
           if (remoteAudio) {
             try {
               remoteAudio.pause();
               remoteAudio.removeAttribute('src');
+              remoteAudio.load();
             } catch(e) {}
             remoteAudio.srcObject = mediaStream;
             remoteAudio.muted = false;

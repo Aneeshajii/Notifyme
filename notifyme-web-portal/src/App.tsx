@@ -79,6 +79,9 @@ const tuneOpusRemoteSdp = (sdp?: string): string | undefined => {
     map['sprop-stereo'] = '0';
     map['maxaveragebitrate'] = '28000';
     map['cbr'] = '0';
+    map['ptime'] = '20';
+    map['maxptime'] = '20';
+    map['minptime'] = '10';
     return Object.entries(map).map(([k, v]) => `${k}=${v}`).join(';');
   };
   const updated = lines.map((line) => {
@@ -99,6 +102,13 @@ const tuneOpusRemoteSdp = (sdp?: string): string | undefined => {
 
 const optimizeWebAudioPeer = async (pc: RTCPeerConnection) => {
   try {
+    pc.getReceivers().forEach((receiver: any) => {
+      try {
+        if (receiver.track?.kind === 'audio' && 'jitterBufferTarget' in receiver) {
+          receiver.jitterBufferTarget = 0;
+        }
+      } catch {}
+    });
     for (const sender of pc.getSenders()) {
       if (sender.track?.kind === 'audio' && typeof sender.getParameters === 'function') {
         try {
@@ -656,6 +666,7 @@ function urlBase64ToUint8Array(base64String: string) {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
+        latency: 0,
         channelCount: { ideal: 1 },
         sampleRate: { ideal: 48000 }
       }
@@ -701,6 +712,11 @@ function urlBase64ToUint8Array(base64String: string) {
 
       peer.on('stream', (remoteStream: MediaStream) => {
         if (callerAudio.current) {
+          try {
+            callerAudio.current.pause();
+            callerAudio.current.removeAttribute('src');
+            callerAudio.current.load();
+          } catch (e) {}
           callerAudio.current.srcObject = remoteStream;
           callerAudio.current.muted = false;
           callerAudio.current.volume = 1.0;
