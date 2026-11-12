@@ -12,10 +12,10 @@ import {
   Sparkles,
   Download,
   Calendar,
-  ChevronDown
+  Package
 } from 'lucide-react';
 
-interface UserType {
+export interface UserType {
   id: string;
   name: string;
   lastName?: string;
@@ -33,17 +33,20 @@ interface UserType {
   subscriptionId?: string;
   premiumGrantType?: string;
   premiumExpiresAt?: string;
+  physicalStickerAddressCompleted?: boolean;
   role?: string;
   payments?: any[];
+  physicalStickerOrders?: any[];
 }
 
-interface SubscriptionPlan {
+export interface SubscriptionPlan {
   id: string;
   name: string;
   price: number;
   maxQrCodes: number;
   durationMonths?: number;
   billingPeriod?: string;
+  hasPhysicalSticker?: boolean;
   isActive: boolean;
 }
 
@@ -51,74 +54,195 @@ interface SubscriptionListTabProps {
   users: UserType[];
   subscriptions: SubscriptionPlan[];
   onSelectUser?: (user: UserType) => void;
+  onOpenPhysicalOrders?: (searchTerm?: string) => void;
   onRefresh?: () => void;
   loading?: boolean;
+}
+
+export interface DerivedUserSubscriptionInfo {
+  isPremium: boolean;
+  hasTakenSubscription: boolean;
+  planName: string;
+  planPrice: number;
+  status: 'Active' | 'Expired' | 'Pending' | 'Not Subscribed';
+  expiresAt: Date | null;
+  startedAt: Date;
+  totalPaid: number;
+  latestPayment: any;
+  completedPaymentsCount: number;
+  subscriptionType: 'New' | 'Renewed' | 'Granted' | 'None';
+  isRenewal: boolean;
+  isCurrentPlanPhysical: boolean;
+  isPhysicalRenewal: boolean;
+  hasSentStickerOrder: boolean;
+  hasUnsentStickerOrder: boolean;
+  hasAddressOnFile: boolean;
+  needsPhysicalStickerToSend: boolean;
+}
+
+const resolvePlanPhysicalFlag = (
+  planId: string | undefined | null,
+  planObj: any,
+  subscriptions: SubscriptionPlan[]
+): boolean => {
+  if (planObj && typeof planObj.hasPhysicalSticker === 'boolean') {
+    return planObj.hasPhysicalSticker;
+  }
+  if (planId) {
+    const matched = subscriptions.find((s) => s.id === planId);
+    if (matched && typeof matched.hasPhysicalSticker === 'boolean') {
+      return matched.hasPhysicalSticker;
+    }
+  }
+  return false;
+};
+
+/**
+ * Derives subscription status, new-vs-renewed state, and first-time physical sticker dispatch
+ * eligibility from a user's subscription record, payment history, and sticker orders.
+ */
+export function deriveUserSubscriptionInfo(
+  user: UserType,
+  subscriptions: SubscriptionPlan[]
+): DerivedUserSubscriptionInfo {
+  const isPremium = !!user.isPremium;
+  const plan = user.subscription || subscriptions.find(s => s.id === user.subscriptionId);
+
+  const completedPayments = Array.isArray(user.payments)
+    ? [...user.payments]
+        .filter((p: any) => p.status === 'completed')
+        .sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    : [];
+  const pendingPayments = Array.isArray(user.payments)
+    ? user.payments.filter((p: any) => p.status === 'pending')
+    : [];
+  const totalPaid = completedPayments.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+  const latestCompletedPayment = completedPayments[0] || null;
+  const latestPayment =
+    latestCompletedPayment ||
+    (Array.isArray(user.payments) && user.payments.length > 0
+      ? [...user.payments].sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0]
+      : null);
+
+  const latestPaidPlan =
+    latestCompletedPayment?.subscriptionPlan ||
+    subscriptions.find(s => s.id === latestCompletedPayment?.subscriptionPlanId) ||
+    null;
+
+  const effectivePlan = plan || latestPaidPlan;
+  const planName = effectivePlan?.name || user.premiumGrantType || (isPremium ? 'Premium' : 'Not Subscribed');
+
+  let status: 'Active' | 'Expired' | 'Pending' | 'Not Subscribed' = 'Not Subscribed';
+  const now = new Date();
+
+  if (isPremium) {
+    if (user.premiumExpiresAt && new Date(user.premiumExpiresAt) < now) {
+      status = 'Expired';
+    } else {
+      status = 'Active';
+    }
+  } else {
+    if (user.premiumExpiresAt && new Date(user.premiumExpiresAt) < now) {
+      status = 'Expired';
+    } else if (completedPayments.length > 0) {
+      // auth.js clears isPremium/premiumExpiresAt upon expiration, so prior completed payments remain Expired
+      status = 'Expired';
+    } else if (pendingPayments.length > 0) {
+      status = 'Pending';
+    } else {
+      status = 'Not Subscribed';
+    }
+  }
+
+  const startedAtSource = latestCompletedPayment?.createdAt || latestPayment?.createdAt || (isPremium ? (user.updatedAt || user.createdAt) : user.createdAt);
+
+  const physicalOrders = Array.isArray(user.physicalStickerOrders)
+    ? [...user.physicalStickerOrders].sort(
+        (a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+    : [];
+
+  const physicalCompletedPayments = completedPayments.filter((p: any) =>
+    resolvePlanPhysicalFlag(p.subscriptionPlanId, p.subscriptionPlan, subscriptions)
+  );
+
+  const isCurrentPlanPhysical = resolvePlanPhysicalFlag(
+    effectivePlan?.id || user.subscriptionId,
+    effectivePlan,
+    subscriptions
+  );
+
+  const hasSentStickerOrder = physicalOrders.some(
+    (o: any) => Boolean(o.isSent) || o.status === 'dispatched'
+  );
+  const hasUnsentStickerOrder = physicalOrders.some(
+    (o: any) => !o.isSent && o.status !== 'dispatched'
+  );
+  const hasAddressOnFile = Boolean(
+    user.physicalStickerAddressCompleted ||
+      (user.address && user.pincode && user.city) ||
+      physicalOrders.length > 0
+  );
+
+  let subscriptionType: 'New' | 'Renewed' | 'Granted' | 'None' = 'None';
+  if (completedPayments.length > 1) {
+    subscriptionType = 'Renewed';
+  } else if (completedPayments.length === 1) {
+    subscriptionType = 'New';
+  } else if (isPremium) {
+    subscriptionType = 'Granted';
+  }
+  const isRenewal = subscriptionType === 'Renewed';
+  const hasTakenSubscription =
+    status === 'Active' || status === 'Expired' || completedPayments.length > 0 || isPremium;
+
+  // Exclude physical renewals and previously dispatched stickers from "Need to Send Physical QR"
+  const isPhysicalRenewal =
+    isCurrentPlanPhysical && (physicalCompletedPayments.length > 1 || hasSentStickerOrder);
+
+  const needsPhysicalStickerToSend =
+    status === 'Active' &&
+    isCurrentPlanPhysical &&
+    physicalCompletedPayments.length <= 1 &&
+    !hasSentStickerOrder;
+
+  return {
+    isPremium,
+    hasTakenSubscription,
+    planName,
+    planPrice: effectivePlan?.price ?? (isPremium && totalPaid > 0 ? totalPaid : 0),
+    status,
+    expiresAt: user.premiumExpiresAt ? new Date(user.premiumExpiresAt) : null,
+    startedAt: new Date(startedAtSource),
+    totalPaid,
+    latestPayment,
+    completedPaymentsCount: completedPayments.length,
+    subscriptionType,
+    isRenewal,
+    isCurrentPlanPhysical,
+    isPhysicalRenewal,
+    hasSentStickerOrder,
+    hasUnsentStickerOrder,
+    hasAddressOnFile,
+    needsPhysicalStickerToSend,
+  };
 }
 
 export default function SubscriptionListTab({
   users,
   subscriptions,
   onSelectUser,
+  onOpenPhysicalOrders,
   onRefresh,
   loading = false,
 }: SubscriptionListTabProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [quickFilter, setQuickFilter] = useState<'all' | 'subscribed' | 'physical_to_send'>('all');
   const [selectedPlan, setSelectedPlan] = useState('ALL');
   const [selectedStatus, setSelectedStatus] = useState('ALL');
   const [sortBy, setSortBy] = useState<'subscribed_desc' | 'joined_desc' | 'joined_asc' | 'name_asc' | 'name_desc' | 'email_asc' | 'plan_asc' | 'expiry_desc' | 'amount_desc'>('subscribed_desc');
 
-  // Compute helper to derive accurate subscription status for any user
-  const getUserSubscriptionInfo = (user: UserType) => {
-    const isPremium = !!user.isPremium;
-    const plan = user.subscription || subscriptions.find(s => s.id === user.subscriptionId);
-    const planName = plan?.name || user.premiumGrantType || (isPremium ? 'Premium' : 'Not Subscribed');
-
-    const completedPayments = Array.isArray(user.payments) 
-      ? user.payments.filter((p: any) => p.status === 'completed')
-      : [];
-    const pendingPayments = Array.isArray(user.payments)
-      ? user.payments.filter((p: any) => p.status === 'pending')
-      : [];
-    const totalPaid = completedPayments.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
-    const latestCompletedPayment = completedPayments.length > 0
-      ? [...completedPayments].sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0]
-      : null;
-    const latestPayment = Array.isArray(user.payments) && user.payments.length > 0 
-      ? [...user.payments].sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0]
-      : null;
-
-    let status: 'Active' | 'Expired' | 'Pending' | 'Not Subscribed' = 'Not Subscribed';
-    const now = new Date();
-
-    if (isPremium) {
-      if (user.premiumExpiresAt && new Date(user.premiumExpiresAt) < now) {
-        status = 'Expired';
-      } else {
-        status = 'Active';
-      }
-    } else {
-      if (user.premiumExpiresAt && new Date(user.premiumExpiresAt) < now) {
-        status = 'Expired';
-      } else if (pendingPayments.length > 0) {
-        status = 'Pending';
-      } else {
-        status = 'Not Subscribed';
-      }
-    }
-
-    const startedAtSource = latestCompletedPayment?.createdAt || latestPayment?.createdAt || (isPremium ? (user.updatedAt || user.createdAt) : user.createdAt);
-
-    return {
-      isPremium,
-      planName,
-      planPrice: plan?.price ?? (isPremium && totalPaid > 0 ? totalPaid : 0),
-      status,
-      expiresAt: user.premiumExpiresAt ? new Date(user.premiumExpiresAt) : null,
-      startedAt: new Date(startedAtSource),
-      totalPaid,
-      latestPayment,
-    };
-  };
+  const getUserSubscriptionInfo = (user: UserType) => deriveUserSubscriptionInfo(user, subscriptions);
 
   // Dynamic filter lists
   const availablePlanNames = useMemo(() => {
@@ -126,27 +250,43 @@ export default function SubscriptionListTab({
     subscriptions.forEach(s => {
       if (s.name) set.add(s.name);
     });
-    // Also include any custom grant types present on users
+    // Also include any custom grant types or historical paid plans present on users
     users.forEach(u => {
       if (u.premiumGrantType && !['Friend', 'Family'].includes(u.premiumGrantType)) {
         set.add(u.premiumGrantType);
+      }
+      if (Array.isArray(u.payments)) {
+        u.payments.forEach((p: any) => {
+          if (p.status === 'completed' && p.subscriptionPlan?.name) {
+            set.add(p.subscriptionPlan.name);
+          }
+        });
       }
     });
     return Array.from(set).sort();
   }, [subscriptions, users]);
 
-  // Overall counts for summary cards
+  // Overall counts for summary cards and quick sorting pills
   const stats = useMemo(() => {
     let active = 0;
     let expired = 0;
     let notSubscribed = 0;
     let totalRevenueSum = 0;
+    let subscribedTotal = 0;
+    let newCount = 0;
+    let renewedCount = 0;
+    let needPhysicalStickerCount = 0;
 
     users.forEach(u => {
-      const info = getUserSubscriptionInfo(u);
+      const info = deriveUserSubscriptionInfo(u, subscriptions);
       if (info.status === 'Active') active++;
       else if (info.status === 'Expired') expired++;
       else notSubscribed++;
+
+      if (info.hasTakenSubscription) subscribedTotal++;
+      if (info.subscriptionType === 'New') newCount++;
+      if (info.subscriptionType === 'Renewed') renewedCount++;
+      if (info.needsPhysicalStickerToSend) needPhysicalStickerCount++;
 
       totalRevenueSum += info.totalPaid;
     });
@@ -157,13 +297,25 @@ export default function SubscriptionListTab({
       expired,
       notSubscribed,
       totalRevenueSum,
+      subscribedTotal,
+      newCount,
+      renewedCount,
+      needPhysicalStickerCount,
     };
   }, [users, subscriptions]);
 
   // Filtered & Sorted user list
   const filteredUsers = useMemo(() => {
     return users.filter(user => {
-      const info = getUserSubscriptionInfo(user);
+      const info = deriveUserSubscriptionInfo(user, subscriptions);
+
+      // Quick filter buttons
+      if (quickFilter === 'subscribed' && !info.hasTakenSubscription) {
+        return false;
+      }
+      if (quickFilter === 'physical_to_send' && !info.needsPhysicalStickerToSend) {
+        return false;
+      }
 
       // Search match
       const query = searchQuery.toLowerCase().trim();
@@ -198,8 +350,8 @@ export default function SubscriptionListTab({
 
       return true;
     }).sort((a, b) => {
-      const infoA = getUserSubscriptionInfo(a);
-      const infoB = getUserSubscriptionInfo(b);
+      const infoA = deriveUserSubscriptionInfo(a, subscriptions);
+      const infoB = deriveUserSubscriptionInfo(b, subscriptions);
 
       switch (sortBy) {
         case 'subscribed_desc': {
@@ -220,28 +372,56 @@ export default function SubscriptionListTab({
           return (a.email || '').localeCompare(b.email || '');
         case 'plan_asc':
           return infoA.planName.localeCompare(infoB.planName);
-        case 'expiry_desc':
+        case 'expiry_desc': {
           const timeA = infoA.expiresAt ? infoA.expiresAt.getTime() : 0;
           const timeB = infoB.expiresAt ? infoB.expiresAt.getTime() : 0;
           return timeB - timeA;
+        }
         case 'amount_desc':
           return infoB.totalPaid - infoA.totalPaid;
         default:
           return 0;
       }
     });
-  }, [users, subscriptions, searchQuery, selectedPlan, selectedStatus, sortBy]);
+  }, [users, subscriptions, quickFilter, searchQuery, selectedPlan, selectedStatus, sortBy]);
 
   // Export CSV
   const handleExportCSV = () => {
-    const headers = ['User ID', 'Name', 'Email', 'Plan', 'Status', 'Expiry Date', 'Total Paid (INR)', 'Latest Payment Method', 'Payment Status', 'Joined Date'];
+    const headers = [
+      'User ID',
+      'Name',
+      'Email',
+      'Plan',
+      'Subscription Type',
+      'Physical QR Status',
+      'Status',
+      'Expiry Date',
+      'Total Paid (INR)',
+      'Latest Payment Method',
+      'Payment Status',
+      'Joined Date',
+    ];
     const rows = filteredUsers.map(user => {
       const info = getUserSubscriptionInfo(user);
+      const stickerLabel = !info.isCurrentPlanPhysical
+        ? 'Digital / N/A'
+        : info.needsPhysicalStickerToSend
+          ? info.hasAddressOnFile
+            ? 'Need to Send Physical QR'
+            : 'Need to Send (Address Pending)'
+          : info.isPhysicalRenewal
+            ? 'Renewal (No Sticker Needed)'
+            : info.hasSentStickerOrder
+              ? 'Sticker Sent'
+              : 'N/A';
+
       return [
         `"${user.id}"`,
         `"${user.name || ''} ${user.lastName || ''}".trim()`,
         `"${user.email || ''}"`,
         `"${info.planName}"`,
+        `"${info.subscriptionType}"`,
+        `"${stickerLabel}"`,
         `"${info.status}"`,
         `"${info.expiresAt ? info.expiresAt.toISOString().split('T')[0] : 'N/A'}"`,
         info.totalPaid,
@@ -333,7 +513,7 @@ export default function SubscriptionListTab({
           </div>
           <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#059669' }}>{stats.active}</div>
           <span style={{ fontSize: '12px', color: '#059669', fontWeight: '500' }}>
-            {stats.total > 0 ? `${Math.round((stats.active / stats.total) * 100)}% conversion rate` : '0%'}
+            {stats.total > 0 ? `${Math.round((stats.active / stats.total) * 100)}% conversion` : '0%'} • {stats.newCount} new • {stats.renewedCount} renewed
           </span>
         </div>
 
@@ -354,6 +534,100 @@ export default function SubscriptionListTab({
           <div style={{ fontSize: '28px', fontWeight: 'bold', color: '#475569' }}>{stats.notSubscribed}</div>
           <span style={{ fontSize: '12px', color: '#64748b' }}>Free tier users</span>
         </div>
+      </div>
+
+      {/* Quick Sorting / View Buttons */}
+      <div style={{
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'center',
+        gap: '10px',
+        marginBottom: '16px'
+      }}>
+        <button
+          type="button"
+          onClick={() => {
+            setQuickFilter('all');
+            setSelectedPlan('ALL');
+            setSelectedStatus('ALL');
+            setSortBy('subscribed_desc');
+          }}
+          style={{
+            padding: '10px 16px',
+            borderRadius: '10px',
+            border: quickFilter === 'all' ? '1.5px solid #4f46e5' : '1px solid #cbd5e1',
+            background: quickFilter === 'all' ? '#eef2ff' : 'white',
+            color: quickFilter === 'all' ? '#4338ca' : '#475569',
+            fontWeight: '600',
+            fontSize: '13px',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px'
+          }}
+        >
+          <Users size={15} />
+          All Users ({stats.total})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setQuickFilter('subscribed');
+            setSelectedPlan('ALL');
+            setSelectedStatus('ALL');
+            setSortBy('subscribed_desc');
+          }}
+          style={{
+            padding: '10px 16px',
+            borderRadius: '10px',
+            border: quickFilter === 'subscribed' ? '1.5px solid #059669' : '1px solid #cbd5e1',
+            background: quickFilter === 'subscribed' ? '#ecfdf5' : 'white',
+            color: quickFilter === 'subscribed' ? '#047857' : '#475569',
+            fontWeight: '600',
+            fontSize: '13px',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px'
+          }}
+        >
+          <CheckCircle2 size={15} />
+          Subscribed: New & Renewed ({stats.subscribedTotal})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setQuickFilter('physical_to_send');
+            setSelectedPlan('ALL');
+            setSelectedStatus('ALL');
+            setSortBy('subscribed_desc');
+          }}
+          style={{
+            padding: '10px 16px',
+            borderRadius: '10px',
+            border: quickFilter === 'physical_to_send' ? '1.5px solid #d97706' : '1px solid #f59e0b',
+            background: quickFilter === 'physical_to_send' ? '#fef3c7' : '#fffbeb',
+            color: '#b45309',
+            fontWeight: '700',
+            fontSize: '13px',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px'
+          }}
+          title="Only newly subscribed Physical QR Sticker users awaiting first-time dispatch (renewals excluded)"
+        >
+          <Package size={15} />
+          Need to Send Physical QR ({stats.needPhysicalStickerCount})
+        </button>
+
+        {quickFilter === 'physical_to_send' && (
+          <span style={{ fontSize: '12px', color: '#92400e', fontWeight: '500' }}>
+            Showing only first-time Physical QR subscriptions awaiting dispatch (renewals excluded)
+          </span>
+        )}
       </div>
 
       {/* Control Bar: Search, Filters & Sorting */}
@@ -574,22 +848,110 @@ export default function SubscriptionListTab({
 
                       {/* Current Plan */}
                       <td style={{ padding: '16px 20px' }}>
-                        {info.isPremium ? (
-                          <span style={{
-                            background: '#fef3c7',
-                            color: '#b45309',
-                            border: '1px solid #fde68a',
-                            padding: '4px 10px',
-                            borderRadius: '100px',
-                            fontSize: '12px',
-                            fontWeight: 'bold',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px'
-                          }}>
-                            <Sparkles size={13} />
-                            {info.planName}
-                          </span>
+                        {info.hasTakenSubscription ? (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', alignItems: 'flex-start' }}>
+                            <span style={{
+                              background: info.status === 'Expired' ? '#fff7ed' : '#fef3c7',
+                              color: info.status === 'Expired' ? '#c2410c' : '#b45309',
+                              border: info.status === 'Expired' ? '1px solid #fed7aa' : '1px solid #fde68a',
+                              padding: '4px 10px',
+                              borderRadius: '100px',
+                              fontSize: '12px',
+                              fontWeight: 'bold',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '4px'
+                            }}>
+                              <Sparkles size={13} />
+                              {info.planName}
+                            </span>
+
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px' }}>
+                              {info.subscriptionType === 'Renewed' && (
+                                <span style={{
+                                  background: '#eef2ff',
+                                  color: '#4338ca',
+                                  border: '1px solid #c7d2fe',
+                                  padding: '2px 8px',
+                                  borderRadius: '100px',
+                                  fontSize: '11px',
+                                  fontWeight: '600'
+                                }}>
+                                  Renewed ({info.completedPaymentsCount}x)
+                                </span>
+                              )}
+                              {info.subscriptionType === 'New' && (
+                                <span style={{
+                                  background: '#ecfdf5',
+                                  color: '#047857',
+                                  border: '1px solid #a7f3d0',
+                                  padding: '2px 8px',
+                                  borderRadius: '100px',
+                                  fontSize: '11px',
+                                  fontWeight: '600'
+                                }}>
+                                  New
+                                </span>
+                              )}
+                              {info.subscriptionType === 'Granted' && (
+                                <span style={{
+                                  background: '#f1f5f9',
+                                  color: '#475569',
+                                  border: '1px solid #cbd5e1',
+                                  padding: '2px 8px',
+                                  borderRadius: '100px',
+                                  fontSize: '11px',
+                                  fontWeight: '600'
+                                }}>
+                                  Granted
+                                </span>
+                              )}
+
+                              {info.isCurrentPlanPhysical && (
+                                info.needsPhysicalStickerToSend ? (
+                                  <span style={{
+                                    background: '#fffbeb',
+                                    color: '#b45309',
+                                    border: '1px solid #fde68a',
+                                    padding: '2px 8px',
+                                    borderRadius: '100px',
+                                    fontSize: '11px',
+                                    fontWeight: '600',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '3px'
+                                  }}>
+                                    <Package size={11} />
+                                    {info.hasAddressOnFile ? 'Physical QR · To Send' : 'Address Pending'}
+                                  </span>
+                                ) : info.isPhysicalRenewal ? (
+                                  <span style={{
+                                    background: '#f0fdfa',
+                                    color: '#0f766e',
+                                    border: '1px solid #99f6e4',
+                                    padding: '2px 8px',
+                                    borderRadius: '100px',
+                                    fontSize: '11px',
+                                    fontWeight: '600'
+                                  }}>
+                                    Renewal · No Sticker Needed
+                                  </span>
+                                ) : info.hasSentStickerOrder ? (
+                                  <span style={{
+                                    background: '#f1f5f9',
+                                    color: '#475569',
+                                    border: '1px solid #cbd5e1',
+                                    padding: '2px 8px',
+                                    borderRadius: '100px',
+                                    fontSize: '11px',
+                                    fontWeight: '600'
+                                  }}>
+                                    Sticker Sent
+                                  </span>
+                                ) : null
+                              )}
+                            </div>
+                          </div>
                         ) : (
                           <span style={{
                             background: '#f1f5f9',
@@ -717,23 +1079,49 @@ export default function SubscriptionListTab({
 
                       {/* Actions */}
                       <td style={{ padding: '16px 20px', textAlign: 'right' }}>
-                        {onSelectUser && (
-                          <button
-                            onClick={() => onSelectUser(user)}
-                            style={{
-                              padding: '6px 12px',
-                              background: '#f1f5f9',
-                              border: '1px solid #cbd5e1',
-                              color: '#334155',
-                              borderRadius: '6px',
-                              cursor: 'pointer',
-                              fontSize: '12px',
-                              fontWeight: '600'
-                            }}
-                          >
-                            Manage
-                          </button>
-                        )}
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'flex-end' }}>
+                          {info.needsPhysicalStickerToSend && onOpenPhysicalOrders && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenPhysicalOrders(user.email || user.name || '')}
+                              style={{
+                                padding: '6px 12px',
+                                background: '#d97706',
+                                border: '1px solid #b45309',
+                                color: 'white',
+                                borderRadius: '6px',
+                                cursor: 'pointer',
+                                fontSize: '12px',
+                                fontWeight: '600',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px'
+                              }}
+                              title="Open Physical QR Sticker Orders to dispatch sticker"
+                            >
+                              <Package size={13} />
+                              Send Sticker
+                            </button>
+                          )}
+                          {onSelectUser && (
+                            <button
+                              type="button"
+                              onClick={() => onSelectUser(user)}
+                              style={{
+                                padding: '6px 12px',
+                                background: '#f1f5f9',
+                                border: '1px solid #cbd5e1',
+                                color: '#334155',
+                                borderRadius: '6px',
+                                cursor: 'pointer',
+                                fontSize: '12px',
+                                fontWeight: '600'
+                              }}
+                            >
+                              Manage
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

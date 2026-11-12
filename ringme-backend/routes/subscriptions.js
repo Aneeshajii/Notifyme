@@ -5,7 +5,7 @@ const { verifyToken, requireRole, requireVerifiedEmail } = require('../middlewar
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
-const { isPhysicalStickerPlan } = require('../utils/physicalStickerHelper');
+const { isPhysicalStickerPlan, hasPriorPhysicalStickerFulfillment } = require('../utils/physicalStickerHelper');
 
 const DEFAULT_KEY_ID = 'rzp_live_TqH9sW94JjVoux';
 const DEFAULT_KEY_SECRET = 'bnaQKx8K7a0O6PYbZoZ3vpQN';
@@ -151,7 +151,16 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
         const isMasterOrAdmin = existingUser?.role === 'MASTER_ADMIN' || existingUser?.role === 'ADMIN';
 
         const isPhysical = isPhysicalStickerPlan(plan);
-        const requiresAddress = isPhysical;
+        let requiresAddress = false;
+        if (isPhysical) {
+            const priorState = await hasPriorPhysicalStickerFulfillment(prisma, req.user.id, payment.id);
+            const hasAddrOnFile = Boolean(
+                existingUser?.physicalStickerAddressCompleted ||
+                (existingUser?.address && existingUser?.pincode && existingUser?.city) ||
+                priorState.hasExistingOrder
+            );
+            requiresAddress = !priorState.isRenewal && !hasAddrOnFile;
+        }
 
         const updatedUser = await prisma.user.update({
             where: { id: req.user.id },
@@ -162,7 +171,7 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
                 premiumGrantType: plan ? plan.name : 'Subscription',
                 role: isMasterOrAdmin ? existingUser.role : 'PREMIUM_USER',
                 pendingSubscriptionId: null,
-                ...(isPhysical ? { physicalStickerAddressCompleted: false } : {})
+                ...(isPhysical && requiresAddress ? { physicalStickerAddressCompleted: false } : {})
             },
             include: { subscription: true }
         });
@@ -206,7 +215,20 @@ router.post('/in-app-purchase', verifyToken, async (req, res) => {
             return res.status(404).json({ error: 'Subscription plan not found.' });
         }
 
+        const existingUser = await prisma.user.findUnique({ where: { id: req.user.id } });
         const expiresAt = calculatePlanExpiry(plan);
+
+        const isPhysical = isPhysicalStickerPlan(plan);
+        let requiresAddress = false;
+        if (isPhysical) {
+            const priorState = await hasPriorPhysicalStickerFulfillment(prisma, req.user.id);
+            const hasAddrOnFile = Boolean(
+                existingUser?.physicalStickerAddressCompleted ||
+                (existingUser?.address && existingUser?.pincode && existingUser?.city) ||
+                priorState.hasExistingOrder
+            );
+            requiresAddress = !priorState.isRenewal && !hasAddrOnFile;
+        }
 
         const updatedUser = await prisma.user.update({
             where: { id: req.user.id },
@@ -214,8 +236,10 @@ router.post('/in-app-purchase', verifyToken, async (req, res) => {
                 isPremium: true,
                 premiumExpiresAt: expiresAt,
                 subscriptionId: plan.id,
-                premiumGrantType: `IAP_${storePlatform || 'MOBILE'}`
-            }
+                premiumGrantType: `IAP_${storePlatform || 'MOBILE'}`,
+                ...(isPhysical && requiresAddress ? { physicalStickerAddressCompleted: false } : {})
+            },
+            include: { subscription: true }
         });
 
         await prisma.payment.create({
@@ -239,7 +263,12 @@ router.post('/in-app-purchase', verifyToken, async (req, res) => {
             }
         });
 
-        res.json({ message: 'In-app subscription activated successfully!', user: updatedUser });
+        res.json({
+            message: 'In-app subscription activated successfully!',
+            user: updatedUser,
+            isPhysicalPlan: isPhysical,
+            requiresAddress
+        });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -756,14 +785,19 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
             orderBy: { createdAt: 'desc' }
         });
 
+        const priorState = payment
+            ? await hasPriorPhysicalStickerFulfillment(prisma, req.user.id, payment.id)
+            : await hasPriorPhysicalStickerFulfillment(prisma, req.user.id);
+
         const shouldUpdateExisting = Boolean(
             order &&
             !order.isSent &&
             (!payment || !order.paymentId || order.paymentId === payment.id)
         );
+        const skipDuplicateRenewalOrder = Boolean(order && priorState.isRenewal);
 
-        if (shouldUpdateExisting) {
-            // Update existing order with the verified address
+        if (shouldUpdateExisting || skipDuplicateRenewalOrder) {
+            // Update existing order address without creating a duplicate sticker dispatch on renewal
             order = await prisma.physicalStickerOrder.update({
                 where: { id: order.id },
                 data: {
@@ -780,8 +814,10 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
                     tagId: primaryTag ? primaryTag.tagId : order.tagId,
                     tagName: primaryTag ? primaryTag.name : order.tagName,
                     subscriptionPlanId: updatedUser.subscriptionId || order.subscriptionPlanId,
-                    paymentId: payment ? payment.id : order.paymentId,
-                    deliveryStatus: order.deliveryStatus === 'Address Pending' ? 'Order Processing' : (order.deliveryStatus || 'Order Processing')
+                    ...(skipDuplicateRenewalOrder ? {} : {
+                        paymentId: payment ? payment.id : order.paymentId,
+                        deliveryStatus: order.deliveryStatus === 'Address Pending' ? 'Order Processing' : (order.deliveryStatus || 'Order Processing')
+                    })
                 }
             });
         } else {

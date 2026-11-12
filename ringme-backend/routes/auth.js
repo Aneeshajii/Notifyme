@@ -1145,7 +1145,22 @@ router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (r
     const userQueryArgs = {
       include: {
         subscription: true,
-        payments: true
+        payments: {
+          include: {
+            subscriptionPlan: {
+              select: {
+                id: true,
+                name: true,
+                hasPhysicalSticker: true,
+                price: true
+              }
+            }
+          },
+          orderBy: { createdAt: 'desc' }
+        },
+        physicalStickerOrders: {
+          orderBy: { createdAt: 'desc' }
+        }
       },
       orderBy: { createdAt: 'desc' }
     };

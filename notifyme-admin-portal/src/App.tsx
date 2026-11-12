@@ -109,6 +109,7 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [downloadingTag, setDownloadingTag] = useState<TagType | null>(null);
+  const [physicalOrdersInitialSearch, setPhysicalOrdersInitialSearch] = useState('');
 
   // User Management filtering and sorting state
   const [userSearchQuery, setUserSearchQuery] = useState('');
@@ -674,7 +675,7 @@ const handleLogout = async () => {
           <button className={`nav-item ${activeTab === 'subscription-list' ? 'active' : ''}`} onClick={() => { setActiveTab('subscription-list'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'subscription-list' ? '#4f46e5' : '#94a3b8' }}>
             <CreditCard size={20} /> Subscription List
           </button>
-          <button className={`nav-item ${activeTab === 'physical-orders' ? 'active' : ''}`} onClick={() => { setActiveTab('physical-orders'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'physical-orders' ? '#4f46e5' : '#94a3b8' }}>
+          <button className={`nav-item ${activeTab === 'physical-orders' ? 'active' : ''}`} onClick={() => { setPhysicalOrdersInitialSearch(''); setActiveTab('physical-orders'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'physical-orders' ? '#4f46e5' : '#94a3b8' }}>
             <Package size={20} /> Physical QR Sticker Orders
           </button>
           <button className={`nav-item ${activeTab === 'analytics' ? 'active' : ''}`} onClick={() => { setActiveTab('analytics'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'analytics' ? '#4f46e5' : '#94a3b8' }}>
@@ -1387,11 +1388,15 @@ const handleLogout = async () => {
                     setSelectedUser(u);
                     setActiveTab('users');
                   }}
+                  onOpenPhysicalOrders={(term) => {
+                    setPhysicalOrdersInitialSearch(term || '');
+                    setActiveTab('physical-orders');
+                  }}
                   onRefresh={fetchData}
                   loading={loading}
                 />
               )}
-              {activeTab === 'physical-orders' && <PhysicalOrdersTab />}
+              {activeTab === 'physical-orders' && <PhysicalOrdersTab initialSearch={physicalOrdersInitialSearch} />}
               {activeTab === 'communications' && <CommunicationsTab />}
               {activeTab === 'announcements' && <AnnouncementsTab />}
               {activeTab === 'settings' && <GlobalSettings />}

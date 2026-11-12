@@ -4,7 +4,7 @@ const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const prisma = require('../prismaClient');
 const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
-const { isPhysicalStickerPlan } = require('../utils/physicalStickerHelper');
+const { isPhysicalStickerPlan, hasPriorPhysicalStickerFulfillment } = require('../utils/physicalStickerHelper');
 
 const DEFAULT_KEY_ID = 'rzp_live_TqH9sW94JjVoux';
 const DEFAULT_KEY_SECRET = 'bnaQKx8K7a0O6PYbZoZ3vpQN';
@@ -352,7 +352,16 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, re
 
           if (plan) {
             isPhysical = isPhysicalStickerPlan(plan);
-            requiresAddress = isPhysical;
+            if (isPhysical) {
+              const priorState = await hasPriorPhysicalStickerFulfillment(prisma, payment.userId, payment.id);
+              const hasAddrOnFile = Boolean(
+                existingUser?.physicalStickerAddressCompleted ||
+                (existingUser?.address && existingUser?.pincode && existingUser?.city) ||
+                priorState.hasExistingOrder
+              );
+              // Do not re-request address or treat physical renewals as needing a new sticker
+              requiresAddress = !priorState.isRenewal && !hasAddrOnFile;
+            }
           }
 
           await prisma.user.update({
@@ -363,7 +372,7 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, re
               subscriptionId: payment.subscriptionPlanId,
               premiumGrantType: isSubscription ? `Autopay:${effectiveSubId}` : (plan ? plan.name : 'Subscription'),
               role: isMasterOrAdmin ? existingUser.role : 'PREMIUM_USER',
-              ...(isPhysical ? { physicalStickerAddressCompleted: false } : {}),
+              ...(isPhysical && requiresAddress ? { physicalStickerAddressCompleted: false } : {}),
             },
           });
 

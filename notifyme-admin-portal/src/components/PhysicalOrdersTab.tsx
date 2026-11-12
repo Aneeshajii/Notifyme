@@ -94,10 +94,14 @@ export interface PhysicalOrder {
   updatedAt: string;
 }
 
-export default function PhysicalOrdersTab() {
+interface PhysicalOrdersTabProps {
+  initialSearch?: string;
+}
+
+export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabProps) {
   const [orders, setOrders] = useState<PhysicalOrder[]>([]);
   const [loading, setLoading] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialSearch || '');
   const [deliveryStatusFilter, setDeliveryStatusFilter] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<'oldest' | 'newest'>('oldest');
   const [selectedOrder, setSelectedOrder] = useState<PhysicalOrder | null>(null);
@@ -140,12 +144,13 @@ export default function PhysicalOrdersTab() {
     return '';
   };
 
-  const fetchOrders = async () => {
+  const fetchOrders = async (overrideSearch?: string) => {
     setLoading(true);
     try {
+      const effectiveSearch = overrideSearch !== undefined ? overrideSearch : searchQuery;
       const res = await axios.get(`${API_BASE}/admin/physical-sticker-orders`, {
         params: {
-          search: searchQuery || undefined,
+          search: effectiveSearch || undefined,
           deliveryStatus: deliveryStatusFilter !== 'all' ? deliveryStatusFilter : undefined
         }
       });
@@ -158,6 +163,17 @@ export default function PhysicalOrdersTab() {
       setLoading(false);
     }
   };
+
+  const syncedInitialSearchRef = React.useRef<string | undefined>(initialSearch);
+
+  useEffect(() => {
+    if (syncedInitialSearchRef.current !== initialSearch) {
+      syncedInitialSearchRef.current = initialSearch;
+      const nextSearch = initialSearch || '';
+      setSearchQuery(nextSearch);
+      fetchOrders(nextSearch);
+    }
+  }, [initialSearch]);
 
   useEffect(() => {
     fetchOrders();
