@@ -377,6 +377,22 @@ router.post('/end', async (req, res) => {
                     duration
                 });
             }
+            if (session.status !== 'connected' && session.ownerId) {
+                try {
+                    const { sendUserPushNotification } = require('../utils/pushHelper');
+                    sendUserPushNotification(session.ownerId, {
+                        title: 'Call Cancelled',
+                        body: `Caller cancelled call on "${session.tagName || 'Tag'}"`,
+                        data: {
+                            type: 'CALL_ENDED',
+                            callId: session.callId,
+                            status: 'ended'
+                        }
+                    });
+                } catch (e) {
+                    console.warn('[VoIP REST] Push notify call-ended error:', e.message);
+                }
+            }
             if (activeCalls) activeCalls.delete(session.callerSocketId);
         }
 

@@ -429,6 +429,50 @@ function App() {
   const webStatsIntervalRef = useRef<any>(null);
   const activeCallRef = useRef<any>(null);
   activeCallRef.current = incomingCall;
+  const streamRef = useRef<MediaStream | null>(null);
+  streamRef.current = stream;
+  const callStartTimeRef = useRef<number | null>(null);
+  callStartTimeRef.current = callStartTime;
+
+  const terminateWebCall = useCallback((shouldNotify: boolean) => {
+    if (webStatsIntervalRef.current) {
+      clearInterval(webStatsIntervalRef.current);
+      webStatsIntervalRef.current = null;
+    }
+    const currentIncoming = activeCallRef.current;
+    if (shouldNotify && currentIncoming) {
+      socket.emit('end-call', { to: currentIncoming.callerId, callerId: currentIncoming.callerId, callId: currentIncoming.callId });
+      axios.post(`${API_BASE}/calls/end`, { callerId: currentIncoming.callerId, callId: currentIncoming.callId }).catch(() => {});
+      if (callStartTimeRef.current) {
+        const duration = Math.floor((Date.now() - callStartTimeRef.current) / 1000);
+        logCall(currentIncoming.tagId, 'completed', duration, currentIncoming.scannerId || currentIncoming.callerId);
+      }
+    }
+    pendingWebCandidatesRef.current = [];
+    appliedWebCandidatesRef.current.clear();
+    setCallAccepted(false);
+    setIsWebAudioConnected(false);
+    setWebCallDuration(0);
+    setIncomingCall(null);
+    setIsMuted(false);
+    setIsCameraOn(false);
+    setCallStartTime(null);
+    if (callerAudio.current) {
+      try {
+        callerAudio.current.pause();
+        callerAudio.current.removeAttribute('src');
+        callerAudio.current.srcObject = null;
+      } catch (e) {}
+    }
+    if (connectionRef.current) {
+      try { connectionRef.current.destroy(); } catch (e) {}
+      connectionRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach(track => track.stop());
+      setStream(null);
+    }
+  }, []);
 
   const applyWebCandidate = (cand: any) => {
     if (!cand) return;
@@ -564,6 +608,29 @@ function urlBase64ToUint8Array(base64String: string) {
       }
     }).catch(() => {});
 
+    const handleIncomingCallAlert = (data: any) => {
+      setIncomingCall((prev: any) => ({
+        ...prev,
+        ...data,
+      }));
+    };
+
+    const handleRemoteCallEnded = (data?: any) => {
+      const activeCall = activeCallRef.current;
+      if (data?.callId && activeCall?.callId && data.callId !== activeCall.callId) return;
+      terminateWebCall(false);
+    };
+
+    const handleRemoteCallRejected = (data?: any) => {
+      const activeCall = activeCallRef.current;
+      if (data?.callId && activeCall?.callId && data.callId !== activeCall.callId) return;
+      terminateWebCall(false);
+    };
+
+    socket.on('incoming-call-alert', handleIncomingCallAlert);
+    socket.on('call-ended', handleRemoteCallEnded);
+    socket.on('call-rejected', handleRemoteCallRejected);
+
     socket.on('incoming-call', (data) => {
       pendingWebCandidatesRef.current = Array.isArray(data.callerCandidates) ? [...data.callerCandidates] : [];
       appliedWebCandidatesRef.current.clear();
@@ -627,6 +694,9 @@ function urlBase64ToUint8Array(base64String: string) {
     navigator.serviceWorker?.addEventListener('message', handleSwMessage);
 
     return () => {
+      socket.off('incoming-call-alert', handleIncomingCallAlert);
+      socket.off('call-ended', handleRemoteCallEnded);
+      socket.off('call-rejected', handleRemoteCallRejected);
       socket.off('incoming-call');
       socket.off('ice-candidate');
       socket.off('call-renegotiate', handleRenegotiate);
@@ -776,49 +846,17 @@ function urlBase64ToUint8Array(base64String: string) {
   };
 
   const rejectCall = () => {
-    if (incomingCall) {
-        socket.emit('reject-call', { callerId: incomingCall.callerId, callId: incomingCall.callId });
-        axios.post(`${API_BASE}/calls/reject`, { callerId: incomingCall.callerId, callId: incomingCall.callId }).catch(() => {});
-        logCall(incomingCall.tagId, 'rejected', 0, incomingCall.scannerId || incomingCall.callerId);
+    const currentIncoming = activeCallRef.current || incomingCall;
+    if (currentIncoming) {
+      socket.emit('reject-call', { callerId: currentIncoming.callerId, callId: currentIncoming.callId });
+      axios.post(`${API_BASE}/calls/reject`, { callerId: currentIncoming.callerId, callId: currentIncoming.callId }).catch(() => {});
+      logCall(currentIncoming.tagId, 'rejected', 0, currentIncoming.scannerId || currentIncoming.callerId);
     }
-    pendingWebCandidatesRef.current = [];
-    appliedWebCandidatesRef.current.clear();
-    setIsWebAudioConnected(false);
-    setWebCallDuration(0);
-    setIncomingCall(null);
+    terminateWebCall(false);
   };
 
   const endCall = () => {
-    if (webStatsIntervalRef.current) {
-      clearInterval(webStatsIntervalRef.current);
-      webStatsIntervalRef.current = null;
-    }
-    if (incomingCall) {
-        socket.emit('end-call', { to: incomingCall.callerId, callerId: incomingCall.callerId, callId: incomingCall.callId });
-        axios.post(`${API_BASE}/calls/end`, { callerId: incomingCall.callerId, callId: incomingCall.callId }).catch(() => {});
-        if (callStartTime) {
-            const duration = Math.floor((Date.now() - callStartTime) / 1000);
-            logCall(incomingCall.tagId, 'completed', duration, incomingCall.scannerId || incomingCall.callerId);
-        }
-    }
-    pendingWebCandidatesRef.current = [];
-    appliedWebCandidatesRef.current.clear();
-    setCallAccepted(false);
-    setIsWebAudioConnected(false);
-    setWebCallDuration(0);
-    setIncomingCall(null);
-    setIsMuted(false);
-    setIsCameraOn(false);
-    setCallStartTime(null);
-    if (callerAudio.current) callerAudio.current.srcObject = null;
-    if (connectionRef.current) {
-      connectionRef.current.destroy();
-      connectionRef.current = null;
-    }
-    if (stream) {
-      stream.getTracks().forEach(track => track.stop());
-      setStream(null);
-    }
+    terminateWebCall(true);
   };
 
   // Session persistence on load

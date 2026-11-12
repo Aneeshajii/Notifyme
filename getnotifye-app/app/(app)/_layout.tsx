@@ -155,6 +155,15 @@ export default function AppLayout() {
     } else if (callState === 'idle' || callState === 'ended' || callState === 'failed') {
       callStartedRef.current = false;
       callOfferFetchingRef.current = null;
+      audioEngineRef.current?.endCall();
+      try { Vibration.cancel(); } catch {}
+      if (ringtonePlayerRef.current) {
+        try {
+          if (typeof ringtonePlayerRef.current.pause === 'function') ringtonePlayerRef.current.pause();
+          if (typeof ringtonePlayerRef.current.remove === 'function') ringtonePlayerRef.current.remove();
+        } catch {}
+        ringtonePlayerRef.current = null;
+      }
     }
   }, [incomingCall?.signal, incomingCall?.callId, callState]);
 

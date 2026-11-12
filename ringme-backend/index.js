@@ -674,8 +674,7 @@ app.set('recordCallEvent', recordCallEvent);
   });
 
   // End call
-  socket.on('end-call', async (data) => {
-    console.log(`[VoIP Server] end-call received from socket ${socket.id}:`, data);
+  const handleTerminateCall = async (data, explicitStatus) => {
     const session = findCallSession({ callId: data?.callId, socketId: data?.callerId || data?.to, userId: socket.userId });
     const callId = session?.callId || data?.callId;
     const endedPayload = { callId };
@@ -690,9 +689,9 @@ app.set('recordCallEvent', recordCallEvent);
         session.disconnectTimer = null;
       }
       session.logged = true;
-      let status = 'missed';
+      let status = explicitStatus || 'missed';
       let duration = 0;
-      if (session.status === 'connected' && session.startedAt) {
+      if (!explicitStatus && session.status === 'connected' && session.startedAt) {
         status = 'completed';
         duration = Math.max(1, Math.floor((Date.now() - session.startedAt) / 1000));
       }
@@ -720,8 +719,8 @@ app.set('recordCallEvent', recordCallEvent);
           try {
             const { sendUserPushNotification } = require('./utils/pushHelper');
             sendUserPushNotification(session.ownerId, {
-              title: 'Call Cancelled',
-              body: `Caller cancelled call on "${session.tagName || 'Tag'}"`,
+              title: explicitStatus === 'cancelled' ? 'Call Cancelled' : 'Call Ended',
+              body: `Caller ${explicitStatus === 'cancelled' ? 'cancelled' : 'ended'} call on "${session.tagName || 'Tag'}"`,
               data: {
                 type: 'CALL_ENDED',
                 callId: session.callId,
@@ -738,6 +737,16 @@ app.set('recordCallEvent', recordCallEvent);
       const toStr = data.to.toString();
       io.to(toStr).to(`user-room-${toStr}`).emit('call-ended', endedPayload);
     }
+  };
+
+  socket.on('end-call', async (data) => {
+    console.log(`[VoIP Server] end-call received from socket ${socket.id}:`, data);
+    await handleTerminateCall(data, null);
+  });
+
+  socket.on('cancel-call', async (data) => {
+    console.log(`[VoIP Server] cancel-call received from socket ${socket.id}:`, data);
+    await handleTerminateCall(data, 'cancelled');
   });
 
   socket.on('typing', (data) => {
