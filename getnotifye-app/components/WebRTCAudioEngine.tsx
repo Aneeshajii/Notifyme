@@ -519,18 +519,25 @@ const WEBRTC_HTML = `<!DOCTYPE html>
     window.unlockAudio = unlockAudio;
 
     function handleSetMute(muted) {
-      console.log('[Engine] handleSetMute:', muted);
-      if (window.localStream) {
-        window.localStream.getAudioTracks().forEach(function(t) {
-          t.enabled = !muted;
-        });
-      }
-      if (window.pc && window.pc.getSenders) {
-        window.pc.getSenders().forEach(function(s) {
-          if (s.track && s.track.kind === 'audio') {
-            s.track.enabled = !muted;
+      try {
+        console.log('[Engine] handleSetMute:', muted);
+        if (window.localStream) {
+          var tracks = window.localStream.getAudioTracks();
+          for (var i = 0; i < tracks.length; i++) {
+            tracks[i].enabled = !muted;
           }
-        });
+        }
+        if (window.pc && typeof window.pc.getSenders === 'function') {
+          var senders = window.pc.getSenders();
+          for (var j = 0; j < senders.length; j++) {
+            var s = senders[j];
+            if (s && s.track && s.track.kind === 'audio') {
+              s.track.enabled = !muted;
+            }
+          }
+        }
+      } catch(e) {
+        console.warn('[Engine] handleSetMute error:', e);
       }
     }
     window.handleSetMute = handleSetMute;
@@ -635,9 +642,8 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
         } else {
           await CallAudioRouter.setSpeaker(speakerOn);
         }
-        return;
       } catch (e) {
-        console.log('[WebRTC Engine RN] CallAudioRouter failed, falling back:', e);
+        console.log('[WebRTC Engine RN] CallAudioRouter failed:', e);
       }
     }
 
@@ -784,7 +790,7 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
     },
 
     setMuted: (muted: boolean) => {
-      webViewRef.current?.injectJavaScript(`handleSetMute(${muted}); true;`);
+      webViewRef.current?.injectJavaScript(`if (typeof handleSetMute === "function") { handleSetMute(${muted}); } true;`);
     },
 
     setSpeaker: async (speakerOn: boolean) => {

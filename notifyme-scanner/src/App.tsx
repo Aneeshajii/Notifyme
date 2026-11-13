@@ -240,10 +240,12 @@ function ScannerProfile() {
       try { remoteAudioSourceRef.current.disconnect(); } catch (e) {}
       remoteAudioSourceRef.current = null;
     }
+    setIsSpeakerOn(false);
     if (ownerAudio.current) {
       try {
         ownerAudio.current.pause();
         ownerAudio.current.srcObject = null;
+        ownerAudio.current.volume = 0.35;
       } catch (e) {}
     }
     if (connectionRef.current) {
@@ -317,15 +319,47 @@ function ScannerProfile() {
     setIsMuted(next);
   };
 
+  const applyAudioSink = async (isSpeaker: boolean) => {
+    if (!ownerAudio.current) return;
+    if (typeof (ownerAudio.current as any).setSinkId === 'function') {
+      try {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const audioOutputs = devices.filter(d => d.kind === 'audiooutput');
+        if (audioOutputs.length > 0) {
+          if (isSpeaker) {
+            const speaker = audioOutputs.find(d => 
+              d.label.toLowerCase().includes('speaker') || 
+              d.deviceId.toLowerCase().includes('speaker')
+            );
+            if (speaker) {
+              await (ownerAudio.current as any).setSinkId(speaker.deviceId);
+            }
+          } else {
+            const earpiece = audioOutputs.find(d => 
+              d.label.toLowerCase().includes('earpiece') || 
+              d.label.toLowerCase().includes('receiver') || 
+              d.label.toLowerCase().includes('telephony')
+            );
+            if (earpiece) {
+              await (ownerAudio.current as any).setSinkId(earpiece.deviceId);
+            } else {
+              await (ownerAudio.current as any).setSinkId('default');
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('[VoIP Scanner] Audio sink routing error:', e);
+      }
+    }
+  };
+
   const toggleSpeaker = () => {
     setIsSpeakerOn(prev => {
       const next = !prev;
-      if (gainNodeRef.current && window.audioCtx) {
-        gainNodeRef.current.gain.setValueAtTime(next ? 3.0 : 1.0, window.audioCtx.currentTime);
-      }
       if (ownerAudio.current) {
-        ownerAudio.current.volume = next ? 1.0 : 0.8;
+        ownerAudio.current.volume = next ? 1.0 : 0.35;
       }
+      applyAudioSink(next);
       return next;
     });
   };
@@ -918,7 +952,8 @@ function ScannerProfile() {
           } catch (e) {}
           ownerAudio.current.srcObject = remoteStream;
           ownerAudio.current.muted = false;
-          ownerAudio.current.volume = 1.0;
+          ownerAudio.current.volume = 0.35;
+          applyAudioSink(false);
           const playPromise = ownerAudio.current.play();
           if (playPromise !== undefined) {
             playPromise.then(() => {

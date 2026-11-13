@@ -86,9 +86,6 @@ class CallAudioRouterModule(
         if (am != null) {
           applyRoutingInternal(am, desiredSpeakerOn)
         }
-        if (inCallActive) {
-          scheduleShortReinforcement()
-        }
         promise.resolve(true)
       } catch (t: Throwable) {
         promise.resolve(false)
@@ -104,12 +101,9 @@ class CallAudioRouterModule(
     }
     mainHandler.post {
       try {
-        if (inCallActive) {
-          val am = getAudioManager()
-          if (am != null) {
-            applyRoutingInternal(am, desiredSpeakerOn)
-          }
-          scheduleReinforcement()
+        val am = getAudioManager()
+        if (am != null) {
+          applyRoutingInternal(am, desiredSpeakerOn)
         }
         promise.resolve(true)
       } catch (t: Throwable) {
@@ -163,25 +157,7 @@ class CallAudioRouterModule(
   }
 
   private fun scheduleReinforcement() {
-    mainHandler.removeCallbacksAndMessages(reinforceToken)
-    val delays = longArrayOf(150L, 450L, 1000L)
-    for (delayMs in delays) {
-      mainHandler.postAtTime(
-        {
-          if (inCallActive) {
-            val am = getAudioManager()
-            if (am != null) {
-              applyRoutingInternal(am, desiredSpeakerOn)
-            }
-          }
-        },
-        reinforceToken,
-        SystemClock.uptimeMillis() + delayMs
-      )
-    }
-  }
-
-  private fun scheduleShortReinforcement() {
+    // Only verify once gently after initial call audio startup
     mainHandler.removeCallbacksAndMessages(reinforceToken)
     mainHandler.postAtTime(
       {
@@ -193,8 +169,12 @@ class CallAudioRouterModule(
         }
       },
       reinforceToken,
-      SystemClock.uptimeMillis() + 180L
+      SystemClock.uptimeMillis() + 400L
     )
+  }
+
+  private fun scheduleShortReinforcement() {
+    // No-op to prevent buffer glitching on active stream
   }
 
   @Suppress("DEPRECATION")
@@ -228,35 +208,11 @@ class CallAudioRouterModule(
   }
 
   private fun registerCommListener(am: AudioManager) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-    if (commListenerObj != null) return
-    commListenerObj = Api31Helper.registerListener(am, mainExecutor) { device ->
-      if (!inCallActive || device == null) return@registerListener
-      val wrongRouteForEarpiece = !desiredSpeakerOn && device.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-      val wrongRouteForSpeaker = desiredSpeakerOn && device.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
-      if (wrongRouteForEarpiece || wrongRouteForSpeaker) {
-        val targetSpeaker = desiredSpeakerOn
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastEnforceMs >= 80L) {
-          lastEnforceMs = now
-          mainHandler.post {
-            if (inCallActive && desiredSpeakerOn == targetSpeaker) {
-              val manager = getAudioManager()
-              if (manager != null) {
-                applyRoutingInternal(manager, targetSpeaker)
-              }
-            }
-          }
-        }
-      }
-    }
+    // Route changes are cleanly handled without aggressive polling loops
   }
 
   private fun unregisterCommListener(am: AudioManager) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-    val listener = commListenerObj ?: return
-    Api31Helper.unregisterListener(am, listener)
-    commListenerObj = null
+    // No-op
   }
 
   @Suppress("DEPRECATION")
@@ -356,22 +312,13 @@ class CallAudioRouterModule(
   private object Api31Helper {
     fun setCommunicationRoute(am: AudioManager, speakerOn: Boolean) {
       try {
-        val devices = am.availableCommunicationDevices
-        val chosen: AudioDeviceInfo? = if (speakerOn) {
-          devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+        if (speakerOn) {
+          val devices = am.availableCommunicationDevices
+          val speaker = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+          if (speaker != null) {
+            am.setCommunicationDevice(speaker)
+          }
         } else {
-          devices.firstOrNull {
-            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-              it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-              it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
-              it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-              it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
-          } ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
-        }
-
-        if (chosen != null) {
-          am.setCommunicationDevice(chosen)
-        } else if (!speakerOn) {
           am.clearCommunicationDevice()
         }
       } catch (_: Throwable) {}
