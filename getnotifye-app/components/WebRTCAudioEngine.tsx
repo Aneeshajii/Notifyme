@@ -110,7 +110,7 @@ const WEBRTC_HTML = `<!DOCTYPE html>
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
-        latency: 0
+        channelCount: 1
       },
       video: false
     };
@@ -154,10 +154,10 @@ const WEBRTC_HTML = `<!DOCTYPE html>
         map['usedtx'] = '0';
         map['stereo'] = '0';
         map['sprop-stereo'] = '0';
-        map['maxaveragebitrate'] = '28000';
+        map['maxaveragebitrate'] = '48000';
         map['cbr'] = '0';
         map['ptime'] = '20';
-        map['maxptime'] = '20';
+        map['maxptime'] = '40';
         map['minptime'] = '10';
         return Object.keys(map).map(function(k) { return k + '=' + map[k]; }).join(';');
       }
@@ -183,20 +183,13 @@ const WEBRTC_HTML = `<!DOCTYPE html>
 
     function applySenderAndJitterTuning(pc) {
       try {
-        if (pc.getReceivers) {
-          pc.getReceivers().forEach(function(receiver) {
-            if (receiver.track && receiver.track.kind === 'audio' && 'jitterBufferTarget' in receiver) {
-              try { receiver.jitterBufferTarget = 0; } catch(e) {}
-            }
-          });
-        }
         if (pc.getSenders) {
           pc.getSenders().forEach(function(sender) {
             if (sender.track && sender.track.kind === 'audio' && sender.getParameters && sender.setParameters) {
               try {
                 var params = sender.getParameters();
                 if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
-                params.encodings[0].maxBitrate = 32000;
+                params.encodings[0].maxBitrate = 48000;
                 params.encodings[0].priority = 'high';
                 params.encodings[0].networkPriority = 'high';
                 sender.setParameters(params).catch(function() {});
@@ -321,9 +314,6 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           if (track) {
             track.enabled = true;
             track.onunmute = ensureRemoteAudioPlaying;
-          }
-          if (event.receiver && 'jitterBufferTarget' in event.receiver) {
-            try { event.receiver.jitterBufferTarget = 0; } catch(e) {}
           }
           var mediaStream = (event.streams && event.streams[0]) ? event.streams[0] : new MediaStream([event.track]);
           var remoteAudio = document.getElementById('remoteAudio');

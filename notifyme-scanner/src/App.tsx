@@ -59,10 +59,10 @@ const tuneOpusRemoteSdp = (sdp?: string): string | undefined => {
     map['usedtx'] = '0';
     map['stereo'] = '0';
     map['sprop-stereo'] = '0';
-    map['maxaveragebitrate'] = '28000';
+    map['maxaveragebitrate'] = '48000';
     map['cbr'] = '0';
     map['ptime'] = '20';
-    map['maxptime'] = '20';
+    map['maxptime'] = '40';
     map['minptime'] = '10';
     return Object.entries(map).map(([k, v]) => `${k}=${v}`).join(';');
   };
@@ -84,19 +84,14 @@ const tuneOpusRemoteSdp = (sdp?: string): string | undefined => {
 
 const optimizeAudioPeer = async (pc: RTCPeerConnection) => {
   try {
-    pc.getReceivers().forEach((receiver: any) => {
-      try {
-        if (receiver.track?.kind === 'audio' && 'jitterBufferTarget' in receiver) {
-          receiver.jitterBufferTarget = 0;
-        }
-      } catch {}
-    });
+    // Note: Do NOT set jitterBufferTarget = 0. Zero buffer target forces NetEQ to discard packets
+    // with minor network jitter, directly causing voice cutting and broken syllables.
     for (const sender of pc.getSenders()) {
       if (sender.track?.kind === 'audio' && typeof sender.getParameters === 'function') {
         try {
           const params = sender.getParameters();
           if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
-          params.encodings[0].maxBitrate = 32000;
+          params.encodings[0].maxBitrate = 48000;
           (params.encodings[0] as any).priority = 'high';
           (params.encodings[0] as any).networkPriority = 'high';
           await sender.setParameters(params);
@@ -191,6 +186,8 @@ function ScannerProfile() {
   const [callDuration, setCallDuration] = useState<number>(0);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [isSpeakerOn, setIsSpeakerOn] = useState<boolean>(false);
+  const isSpeakerOnRef = useRef<boolean>(false);
+  isSpeakerOnRef.current = isSpeakerOn;
   const [stream, setStream] = useState<MediaStream | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const ownerAudio = useRef<HTMLAudioElement | null>(null);
@@ -241,11 +238,12 @@ function ScannerProfile() {
       remoteAudioSourceRef.current = null;
     }
     setIsSpeakerOn(false);
+    isSpeakerOnRef.current = false;
     if (ownerAudio.current) {
       try {
         ownerAudio.current.pause();
         ownerAudio.current.srcObject = null;
-        ownerAudio.current.volume = 0.35;
+        ownerAudio.current.volume = 0.22;
       } catch (e) {}
     }
     if (connectionRef.current) {
@@ -356,8 +354,9 @@ function ScannerProfile() {
   const toggleSpeaker = () => {
     setIsSpeakerOn(prev => {
       const next = !prev;
+      isSpeakerOnRef.current = next;
       if (ownerAudio.current) {
-        ownerAudio.current.volume = next ? 1.0 : 0.35;
+        ownerAudio.current.volume = next ? 1.0 : 0.22;
       }
       applyAudioSink(next);
       return next;
@@ -708,7 +707,7 @@ function ScannerProfile() {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
-        latency: 0
+        channelCount: 1
       }
     }).then((currentStream) => {
       setStream(currentStream);
@@ -749,7 +748,7 @@ function ScannerProfile() {
       const ensureOwnerAudioPlaying = () => {
         if (ownerAudio.current && ownerAudio.current.srcObject) {
           ownerAudio.current.muted = false;
-          ownerAudio.current.volume = 1.0;
+          ownerAudio.current.volume = isSpeakerOnRef.current ? 1.0 : 0.22;
           if (ownerAudio.current.paused) {
             ownerAudio.current.play().catch(() => {});
           }
@@ -952,8 +951,8 @@ function ScannerProfile() {
           } catch (e) {}
           ownerAudio.current.srcObject = remoteStream;
           ownerAudio.current.muted = false;
-          ownerAudio.current.volume = 0.35;
-          applyAudioSink(false);
+          ownerAudio.current.volume = isSpeakerOnRef.current ? 1.0 : 0.22;
+          applyAudioSink(isSpeakerOnRef.current);
           const playPromise = ownerAudio.current.play();
           if (playPromise !== undefined) {
             playPromise.then(() => {
