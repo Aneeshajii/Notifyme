@@ -109,6 +109,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (curToken) {
         s.emit('register-push-token', { userId, pushToken: curToken });
       }
+      const active = incomingCallRef.current;
+      if (active?.callId) {
+        console.log('[Socket] Rejoining active call on connect:', active.callId);
+        s.emit('rejoin-call', { callId: active.callId, role: 'recipient' });
+      }
     });
     s.on('reconnect', () => {
       console.log('Socket reconnected, joining room:', userId);
@@ -116,6 +121,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const curToken = getCurrentPushToken();
       if (curToken) {
         s.emit('register-push-token', { userId, pushToken: curToken });
+      }
+      const active = incomingCallRef.current;
+      if (active?.callId) {
+        console.log('[Socket] Rejoining active call on reconnect:', active.callId);
+        s.emit('rejoin-call', { callId: active.callId, role: 'recipient' });
       }
     });
     s.on(`user-${userId}-new-message`, (msg: any) => {

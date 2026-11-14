@@ -113,6 +113,26 @@ class CallAudioRouterModule(
   }
 
   @ReactMethod
+  fun wakeScreen(promise: Promise) {
+    mainHandler.post {
+      try {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        if (pm != null) {
+          @Suppress("DEPRECATION")
+          val wake = pm.newWakeLock(
+            PowerManager.ACQUIRE_CAUSES_WAKEUP or PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ON_AFTER_RELEASE,
+            "GetNotifye:CallWakeScreen"
+          )
+          wake.acquire(10000) // 10 seconds to allow user to see and interact with incoming call
+        }
+        promise.resolve(true)
+      } catch (t: Throwable) {
+        promise.resolve(false)
+      }
+    }
+  }
+
+  @ReactMethod
   fun stopCallAudio(promise: Promise) {
     inCallActive = false
     desiredSpeakerOn = false
@@ -389,6 +409,12 @@ const REQUIRED_PERMISSIONS = [
   'android.permission.WAKE_LOCK',
   'android.permission.ACCESS_WIFI_STATE',
   'android.permission.MODIFY_AUDIO_SETTINGS',
+  'android.permission.USE_FULL_SCREEN_INTENT',
+  'android.permission.FOREGROUND_SERVICE',
+  'android.permission.FOREGROUND_SERVICE_PHONE_CALL',
+  'android.permission.VIBRATE',
+  'android.permission.POST_NOTIFICATIONS',
+  'android.permission.RECEIVE_BOOT_COMPLETED',
 ];
 
 function withCallAudioRouter(config) {
@@ -407,6 +433,18 @@ function withCallAudioRouter(config) {
         });
       }
     }
+
+    // Configure MainActivity to display when locked and turn the screen on for VoIP incoming calls
+    const app = manifest.application?.[0];
+    if (app && Array.isArray(app.activity)) {
+      const mainActivity = app.activity.find((a) => a.$?.['android:name'] === '.MainActivity');
+      if (mainActivity && mainActivity.$) {
+        mainActivity.$['android:showWhenLocked'] = 'true';
+        mainActivity.$['android:turnScreenOn'] = 'true';
+        mainActivity.$['android:showForAllUsers'] = 'true';
+      }
+    }
+
     return mod;
   });
 
@@ -432,6 +470,15 @@ function withCallAudioRouter(config) {
         CALL_AUDIO_PACKAGE_KT,
         'utf8'
       );
+
+      // Copy ringtone.wav into res/raw/ringtone.wav for native Android notification sound
+      const rawResDir = path.join(mod.modRequest.platformProjectRoot, 'app', 'src', 'main', 'res', 'raw');
+      fs.mkdirSync(rawResDir, { recursive: true });
+      const assetRingtone = path.resolve(__dirname, '../assets/ringtone.wav');
+      if (fs.existsSync(assetRingtone)) {
+        fs.copyFileSync(assetRingtone, path.join(rawResDir, 'ringtone.wav'));
+      }
+
       return mod;
     },
   ]);

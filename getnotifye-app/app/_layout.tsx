@@ -8,7 +8,7 @@ import { ActivityIndicator, View, Text, DeviceEventEmitter, TouchableOpacity, Te
 import api from '../services/api';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
-import { setupNotificationChannels, setupNotificationCategories, registerForPushNotificationsAsync } from '../services/notifications';
+import { setupNotificationChannels, setupNotificationCategories, registerForPushNotificationsAsync, wakeDeviceScreen } from '../services/notifications';
 
 LogBox.ignoreLogs([
   'PushNotificationIOS has been extracted',
@@ -64,6 +64,7 @@ function RootLayoutNav() {
   } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+  const pendingCallActionRef = React.useRef<{ payload: any; action: 'ANSWER' | 'RING' } | null>(null);
 
   useEffect(() => {
     setupNotificationChannels().catch(() => {});
@@ -91,6 +92,7 @@ function RootLayoutNav() {
         Notifications.dismissNotificationAsync(notifId).catch(() => {});
 
         if (data.type === 'CALL') {
+          wakeDeviceScreen();
           if (actionId === 'DECLINE') {
             // Decline action clicked from notification button
             api.post('/calls/reject', { callId: data.callId, callerId: data.callerId }).catch(() => {});
@@ -114,20 +116,31 @@ function RootLayoutNav() {
             scannerId: data.scannerId,
           };
 
-          setIncomingCall(callPayload);
-          router.replace('/(app)/dashboard');
-
-          if (actionId === 'ANSWER') {
-            setCallAccepted(true);
-            setCallState('connecting');
-            api.post('/calls/answer', { callId: data.callId, callerId: data.callerId }).catch(() => {});
-            if (socket) {
-              socket.emit('call-answered', { callerId: data.callerId, callId: data.callId });
-            }
+          if (isLoading) {
+            pendingCallActionRef.current = {
+              payload: callPayload,
+              action: actionId === 'ANSWER' ? 'ANSWER' : 'RING'
+            };
           } else {
-            // Opened by tapping banner -> show in-app call screen ringing
-            setCallAccepted(false);
-            setCallState('ringing');
+            setIncomingCall(callPayload);
+            router.replace('/(app)/dashboard');
+
+            if (actionId === 'ANSWER') {
+              setCallAccepted(true);
+              setCallState('connecting');
+              api.post('/calls/answer', { callId: data.callId, callerId: data.callerId }).catch(() => {});
+              if (socket) {
+                socket.emit('call-answered', { callerId: data.callerId, callId: data.callId });
+                socket.emit('rejoin-call', { callId: data.callId, role: 'recipient' });
+              }
+            } else {
+              // Opened by tapping banner -> show in-app call screen ringing
+              setCallAccepted(false);
+              setCallState('ringing');
+              if (socket) {
+                socket.emit('rejoin-call', { callId: data.callId, role: 'recipient' });
+              }
+            }
           }
         } else if (data.type === 'MESSAGE') {
           // User tapped message notification -> route to inbox
@@ -172,6 +185,7 @@ function RootLayoutNav() {
     const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
       const data = (notification.request.content.data || {}) as Record<string, any>;
       if (data.type === 'CALL') {
+        wakeDeviceScreen();
         if (callState === 'idle') {
           setIncomingCall({
             callId: data.callId,
@@ -213,6 +227,31 @@ function RootLayoutNav() {
     if (!isAuthenticated && !inAuthGroup) {
       router.replace('/(auth)/login');
     } else if (isAuthenticated) {
+      // If user launched or answered call while app was closed / cold booting, process it immediately
+      if (pendingCallActionRef.current) {
+        const { payload, action } = pendingCallActionRef.current;
+        pendingCallActionRef.current = null;
+        setIncomingCall(payload);
+        router.replace('/(app)/dashboard');
+
+        if (action === 'ANSWER') {
+          setCallAccepted(true);
+          setCallState('connecting');
+          api.post('/calls/answer', { callId: payload.callId, callerId: payload.callerId }).catch(() => {});
+          if (socket) {
+            socket.emit('call-answered', { callerId: payload.callerId, callId: payload.callId });
+            socket.emit('rejoin-call', { callId: payload.callId, role: 'recipient' });
+          }
+        } else {
+          setCallAccepted(false);
+          setCallState('ringing');
+          if (socket) {
+            socket.emit('rejoin-call', { callId: payload.callId, role: 'recipient' });
+          }
+        }
+        return;
+      }
+
       const needsOnboarding = user && (!user.tags || user.tags.length === 0);
       if (needsOnboarding && secondSegment !== 'onboarding') {
         router.replace('/(auth)/onboarding');
@@ -220,7 +259,7 @@ function RootLayoutNav() {
         router.replace('/(app)/dashboard');
       }
     }
-  }, [isAuthenticated, isLoading, user, segments]);
+  }, [isAuthenticated, isLoading, user, segments, socket]);
 
   if (isBlocked) {
     if (showSupportForm) {

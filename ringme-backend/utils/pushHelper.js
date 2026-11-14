@@ -1,5 +1,8 @@
 const axios = require('axios');
 const webpush = require('web-push');
+const http2 = require('http2');
+const jwt = require('jsonwebtoken');
+const fs = require('fs');
 const prisma = require('../prismaClient');
 
 // Configure web-push with VAPID keys if present
@@ -11,8 +14,111 @@ if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
     );
 }
 
+// Cached APNs token for PushKit VoIP delivery
+let cachedApnsJwt = null;
+let apnsJwtExpiresAt = 0;
+
+function getApnsToken() {
+    const keyId = process.env.APNS_KEY_ID;
+    const teamId = process.env.APNS_TEAM_ID;
+    let key = process.env.APNS_KEY;
+    if (!keyId || !teamId || !key) return null;
+
+    const now = Math.floor(Date.now() / 1000);
+    if (cachedApnsJwt && now < apnsJwtExpiresAt - 60) {
+        return cachedApnsJwt;
+    }
+
+    try {
+        if (!key.includes('BEGIN PRIVATE KEY')) {
+            if (fs.existsSync(key)) {
+                key = fs.readFileSync(key, 'utf8');
+            }
+        }
+        const token = jwt.sign({}, key, {
+            algorithm: 'ES256',
+            issuer: teamId,
+            header: {
+                alg: 'ES256',
+                kid: keyId
+            },
+            expiresIn: '50m'
+        });
+        cachedApnsJwt = token;
+        apnsJwtExpiresAt = now + 50 * 60;
+        return token;
+    } catch (e) {
+        console.warn('[APNs VoIP] Error generating APNs JWT:', e.message);
+        return null;
+    }
+}
+
 /**
- * Sends push notifications to all registered devices for a user (both Expo Mobile & Web Push)
+ * Sends an Apple PushKit VoIP notification over HTTP/2 to an iOS device
+ */
+async function sendAppleVoIPPush(voipToken, payload) {
+    const token = getApnsToken();
+    if (!token) {
+        console.log('[APNs VoIP] APNS credentials not configured. Please set APNS_KEY_ID, APNS_TEAM_ID, APNS_KEY in .env for direct PushKit VoIP.');
+        return false;
+    }
+
+    const isProduction = process.env.NODE_ENV === 'production' || process.env.APNS_ENV === 'production';
+    const host = isProduction ? 'https://api.push.apple.com' : 'https://api.sandbox.push.apple.com';
+    const bundleId = process.env.APNS_BUNDLE_ID || 'com.getnotifye.app';
+
+    return new Promise((resolve) => {
+        try {
+            const client = http2.connect(host);
+            client.on('error', (err) => {
+                console.warn('[APNs VoIP] HTTP/2 client error:', err.message);
+                resolve(false);
+            });
+
+            const req = client.request({
+                ':method': 'POST',
+                ':path': `/3/device/${voipToken}`,
+                'authorization': `bearer ${token}`,
+                'apns-topic': `${bundleId}.voip`,
+                'apns-push-type': 'voip',
+                'apns-priority': '10',
+                'apns-expiration': '0'
+            });
+
+            req.setEncoding('utf8');
+            let data = '';
+            req.on('data', (chunk) => { data += chunk; });
+            req.on('end', async () => {
+                const status = req.headers[':status'];
+                client.close();
+                if (status === 200) {
+                    console.log(`[APNs VoIP] VoIP push delivered successfully to token ${voipToken.substring(0, 10)}...`);
+                    resolve(true);
+                } else {
+                    console.warn(`[APNs VoIP] APNs responded with status ${status}:`, data);
+                    if (status === 410 || status === 400) {
+                        await prisma.pushSubscription.deleteMany({ where: { endpoint: voipToken } }).catch(() => {});
+                    }
+                    resolve(false);
+                }
+            });
+            req.on('error', (err) => {
+                client.close();
+                console.warn('[APNs VoIP] Request error:', err.message);
+                resolve(false);
+            });
+
+            req.write(JSON.stringify(payload));
+            req.end();
+        } catch (e) {
+            console.error('[APNs VoIP] Dispatch exception:', e.message);
+            resolve(false);
+        }
+    });
+}
+
+/**
+ * Sends push notifications to all registered devices for a user (Expo Mobile, iOS PushKit VoIP, & Web Push)
  */
 async function sendUserPushNotification(userId, { title, body, data = {}, channelId = 'default', priority = 'high', categoryId, ttl }) {
     try {
@@ -26,24 +132,47 @@ async function sendUserPushNotification(userId, { title, body, data = {}, channe
         }
 
         const expoTokens = [];
+        const voipTokens = [];
         const webSubs = [];
 
         for (const sub of subscriptions) {
-            if (sub.auth === 'expo' || sub.endpoint.includes('PushToken') || !sub.p256dh) {
+            if (sub.auth === 'voip') {
+                voipTokens.push(sub.endpoint);
+            } else if (sub.auth === 'expo' || sub.endpoint.includes('PushToken') || !sub.p256dh) {
                 expoTokens.push(sub);
             } else if (sub.p256dh && sub.auth) {
                 webSubs.push(sub);
             }
         }
 
-        // 1. Send to Expo Mobile Devices (High Priority with Sound & Heads-Up Alert)
+        // 1. Send Apple PushKit VoIP notifications to iOS devices if this is a call event
+        if (voipTokens.length > 0 && (data?.type === 'CALL' || data?.type === 'CALL_ENDED' || data?.type === 'CALL_CANCELLED')) {
+            const voipPayload = {
+                callId: data.callId,
+                callerId: data.callerId,
+                callerName: data.tagName || title || 'Incoming Vehicle Call',
+                tagId: data.tagId,
+                tagName: data.tagName,
+                scannerId: data.scannerId,
+                type: data.type,
+                handle: data.tagName || 'GetNotifye Call'
+            };
+            for (const voipToken of voipTokens) {
+                sendAppleVoIPPush(voipToken, voipPayload).catch(err => {
+                    console.warn('[Push Service] Error sending VoIP push:', err.message);
+                });
+            }
+        }
+
+        // 2. Send to Expo Mobile Devices (High Priority with Sound & Heads-Up Alert)
         if (expoTokens.length > 0) {
+            const isCall = channelId === 'calls' || data?.type === 'CALL';
             const expoMessages = expoTokens.map(sub => {
                 const msg = {
                     to: sub.endpoint,
                     title,
                     body,
-                    sound: 'default',
+                    sound: isCall ? 'ringtone.wav' : 'default',
                     priority: priority === 'high' ? 'high' : 'normal',
                     channelId: channelId,
                     _displayInForeground: true,
@@ -53,11 +182,11 @@ async function sendUserPushNotification(userId, { title, body, data = {}, channe
                         body
                     }
                 };
-                const assignedCategory = categoryId || (channelId === 'calls' ? 'call_actions' : undefined);
+                const assignedCategory = categoryId || (isCall ? 'call_actions' : undefined);
                 if (assignedCategory) {
                     msg.categoryId = assignedCategory;
                 }
-                const assignedTtl = ttl || (channelId === 'calls' ? 45 : undefined);
+                const assignedTtl = ttl || (isCall ? 45 : undefined);
                 if (assignedTtl) {
                     msg.ttl = assignedTtl;
                 }
@@ -93,7 +222,7 @@ async function sendUserPushNotification(userId, { title, body, data = {}, channe
             }
         }
 
-        // 2. Send to Web Push Browsers
+        // 3. Send to Web Push Browsers
         if (webSubs.length > 0 && process.env.VAPID_PUBLIC_KEY) {
             const payload = JSON.stringify({
                 title,
@@ -119,4 +248,4 @@ async function sendUserPushNotification(userId, { title, body, data = {}, channe
     }
 }
 
-module.exports = { sendUserPushNotification };
+module.exports = { sendUserPushNotification, sendAppleVoIPPush };

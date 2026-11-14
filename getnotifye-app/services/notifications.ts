@@ -1,7 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
 import Constants from 'expo-constants';
-import { Platform } from 'react-native';
+import { Platform, NativeModules } from 'react-native';
 import api from './api';
 
 export const CALL_CATEGORY_ID = 'call_actions';
@@ -9,6 +9,7 @@ export const CALL_CATEGORY_ID = 'call_actions';
 let isAppInCall = false;
 let currentActiveConversationId: string | null = null;
 let currentPushToken: string | null = null;
+let currentVoIPToken: string | null = null;
 
 export function setAppCallActiveState(inCall: boolean) {
   isAppInCall = inCall;
@@ -20,6 +21,16 @@ export function setActiveConversationId(convId: string | null) {
 
 export function getCurrentPushToken(): string | null {
   return currentPushToken;
+}
+
+export function getCurrentVoIPToken(): string | null {
+  return currentVoIPToken;
+}
+
+export function wakeDeviceScreen() {
+  if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.wakeScreen) {
+    NativeModules.CallAudioRouter.wakeScreen().catch(() => {});
+  }
 }
 
 // Configure notification behavior when app is in foreground
@@ -43,6 +54,7 @@ Notifications.setNotificationHandler({
 
     // 2. Incoming call handling
     if (data.type === 'CALL') {
+      wakeDeviceScreen();
       if (isAppInCall) {
         return {
           shouldShowAlert: false,
@@ -114,9 +126,9 @@ export async function setupNotificationChannels(): Promise<void> {
       await Notifications.setNotificationChannelAsync('calls', {
         name: 'Incoming Vehicle Calls',
         importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 500, 250, 500, 250, 500],
+        vibrationPattern: [0, 1000, 800, 1000, 800, 1000, 800, 1000, 800],
         lightColor: '#ef4444',
-        sound: 'default',
+        sound: 'ringtone.wav',
         enableVibrate: true,
         showBadge: true,
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
@@ -187,7 +199,11 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
 
     // 4. Save device push token on backend database
     if (token) {
-      const res = await api.post('/push/register-device', { pushToken: token });
+      const res = await api.post('/push/register-device', { 
+        pushToken: token,
+        platform: Platform.OS,
+        voipToken: currentVoIPToken
+      });
       console.log('[Push] Device push token registered on backend:', res.data?.message || 'OK');
     }
   } catch (error: any) {

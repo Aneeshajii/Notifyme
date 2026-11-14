@@ -353,7 +353,8 @@ export default function AppLayout() {
             }).catch(() => {});
           }
           if (isCancelled) return;
-          const player = createAudioPlayer('https://www.soundjay.com/phone/sounds/phone-calling-1.mp3');
+          const localRingtone = require('../../assets/ringtone.wav');
+          const player = createAudioPlayer(localRingtone);
           if (isCancelled) {
             try { player.remove(); } catch {}
             return;

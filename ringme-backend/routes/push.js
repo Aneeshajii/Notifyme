@@ -25,37 +25,62 @@ router.get('/vapid-public-key', (req, res) => {
 });
 
 // POST /api/push/subscribe or /api/push/register-device
-// Save a push subscription (Web Push or Expo Mobile Push) for the logged-in user
+// Save a push subscription (Web Push, Expo Mobile Push, or iOS VoIP PushKit) for the logged-in user
 router.post(['/subscribe', '/register-device'], verifyToken, async (req, res) => {
     try {
-        const { subscription, pushToken } = req.body;
+        const { subscription, pushToken, voipToken, platform } = req.body;
         const endpoint = pushToken || subscription?.endpoint;
         
-        if (!endpoint) {
-            return res.status(400).json({ error: 'Invalid subscription object or pushToken.' });
+        const results = [];
+
+        // 1. Register standard push token / web push subscription
+        if (endpoint) {
+            const isExpo = Boolean(pushToken || subscription?.auth === 'expo' || endpoint.startsWith('ExponentPushToken'));
+            const p256dh = isExpo ? (platform || 'expo') : (subscription?.keys?.p256dh || '');
+            const auth = isExpo ? 'expo' : (subscription?.keys?.auth || '');
+
+            const savedSubscription = await prisma.pushSubscription.upsert({
+                where: { endpoint },
+                update: {
+                    userId: req.user.id,
+                    p256dh,
+                    auth
+                },
+                create: {
+                    userId: req.user.id,
+                    endpoint,
+                    p256dh,
+                    auth
+                }
+            });
+            results.push(savedSubscription);
         }
 
-        const isExpo = Boolean(pushToken || subscription?.auth === 'expo' || endpoint.startsWith('ExponentPushToken'));
-        const p256dh = isExpo ? 'expo' : (subscription?.keys?.p256dh || '');
-        const auth = isExpo ? 'expo' : (subscription?.keys?.auth || '');
+        // 2. Register iOS VoIP PushKit token (if provided)
+        if (voipToken) {
+            const savedVoipSub = await prisma.pushSubscription.upsert({
+                where: { endpoint: voipToken },
+                update: {
+                    userId: req.user.id,
+                    p256dh: 'ios',
+                    auth: 'voip'
+                },
+                create: {
+                    userId: req.user.id,
+                    endpoint: voipToken,
+                    p256dh: 'ios',
+                    auth: 'voip'
+                }
+            });
+            results.push(savedVoipSub);
+            console.log(`[Push Service] Registered iOS VoIP PushKit token for user ${req.user.id}: ${voipToken.substring(0, 10)}...`);
+        }
 
-        // Upsert subscription based on endpoint to avoid duplicates
-        const savedSubscription = await prisma.pushSubscription.upsert({
-            where: { endpoint },
-            update: {
-                userId: req.user.id,
-                p256dh,
-                auth
-            },
-            create: {
-                userId: req.user.id,
-                endpoint,
-                p256dh,
-                auth
-            }
-        });
+        if (results.length === 0) {
+            return res.status(400).json({ error: 'Neither pushToken, subscription, nor voipToken was provided.' });
+        }
 
-        res.status(201).json({ message: 'Push subscription saved.', subscription: savedSubscription });
+        res.status(201).json({ message: 'Push subscription(s) saved.', subscriptions: results });
     } catch (error) {
         console.error("Push Subscription Error:", error);
         res.status(500).json({ error: 'Failed to save push subscription.' });
