@@ -58,55 +58,84 @@ const upload = multer({
     }
 });
 
+// Gracefully pauses excess tags beyond the allowed plan limit instead of permanently deleting them.
+// Also auto-reactivates tags if a user renews or upgrades their subscription plan.
 async function cleanupExcessTags(userId) {
     const user = await prisma.user.findUnique({
         where: { id: userId },
-        include: { subscription: true, tags: { orderBy: { createdAt: 'asc' }, where: { status: { not: 'deleted' } } } }
+        include: { 
+            subscription: true, 
+            tags: { 
+                orderBy: { createdAt: 'asc' }, 
+                where: { status: { not: 'deleted' } } 
+            } 
+        }
     });
     if (!user) return;
     
-    const maxQrCodes = user.subscription ? user.subscription.maxQrCodes : 1;
+    // Check if the user is in an active subscription or within a 7-day grace period for auto-pay renewals
+    const now = new Date();
+    const isUnexpired = Boolean(user.isPremium && (!user.premiumExpiresAt || new Date(user.premiumExpiresAt) >= now));
+    const GRACE_PERIOD_MS = 7 * 24 * 60 * 60 * 1000; // 7 days grace period
+    const isInGracePeriod = Boolean(user.premiumExpiresAt && (now.getTime() - new Date(user.premiumExpiresAt).getTime() < GRACE_PERIOD_MS));
+
+    // If user is actively premium or still in their grace period, use their paid plan's maxQrCodes
+    let effectiveMax = 1;
+    if (isUnexpired || isInGracePeriod) {
+        effectiveMax = user.subscription?.maxQrCodes || (user.isPremium ? 999 : 1);
+    } else {
+        // Expired past grace period: fallback to basic limit (1) or whatever their plan allows
+        effectiveMax = user.subscription?.price === 0 ? (user.subscription.maxQrCodes || 1) : 1;
+    }
     
-    if (user.tags.length > maxQrCodes) {
-        const tagsToDelete = user.tags.slice(maxQrCodes);
-        const tagIdsToDelete = tagsToDelete.map(t => t.id);
-        for (const tagId of tagIdsToDelete) {
-            await prisma.message.deleteMany({ where: { tagId } });
-            await prisma.scanHistory.deleteMany({ where: { tagId } });
-            await prisma.conversation.deleteMany({ where: { tagId } });
-            await prisma.callLog.deleteMany({ where: { tagId } });
-            await prisma.tag.delete({ where: { id: tagId } });
+    // 1. Auto-unpause allowed tags if user renewed / upgraded / within limit
+    const allowedTags = user.tags.slice(0, effectiveMax);
+    for (const tag of allowedTags) {
+        if (tag.status === 'paused' && tag.adminReason && tag.adminReason.includes('Plan tag limit exceeded')) {
+            await prisma.tag.update({
+                where: { id: tag.id },
+                data: {
+                    status: 'active',
+                    isActive: true,
+                    adminReason: null
+                }
+            }).catch(() => {});
+        }
+    }
+
+    // 2. Safely pause excess tags (NEVER DELETE) if tags exceed the effective limit
+    if (user.tags.length > effectiveMax) {
+        const excessTags = user.tags.slice(effectiveMax);
+        for (const tag of excessTags) {
+            if (tag.status !== 'paused') {
+                await prisma.tag.update({
+                    where: { id: tag.id },
+                    data: {
+                        status: 'paused',
+                        isActive: false,
+                        adminReason: 'Plan tag limit exceeded. Reactivate by renewing or upgrading your subscription.'
+                    }
+                }).catch(() => {});
+            }
         }
     }
 }
 
 // Helper to create tokens
-// Automatically fallback expired or un-renewed paid subscriptions to the default Basic plan
+// Safely updates expired user state WITHOUT wiping historical subscription ID or expiry timestamp
 async function normalizeExpiredUser(user) {
     if (!user) return user;
     const now = new Date();
     const isExpired = Boolean(user.isPremium && user.premiumExpiresAt && new Date(user.premiumExpiresAt) < now);
-    const hasOrphanedPaidPlan = Boolean(!user.isPremium && user.subscription && (user.subscription.price > 0 || user.subscription.name?.toLowerCase() !== 'basic'));
 
-    if (isExpired || hasOrphanedPaidPlan) {
-        let basicPlan = await prisma.subscriptionPlan.findFirst({
-            where: {
-                OR: [
-                    { name: 'Basic' },
-                    { price: 0 }
-                ],
-                isActive: true
-            }
-        }).catch(() => null);
-
+    if (isExpired) {
         const isStaff = user.role === 'MASTER_ADMIN' || user.role === 'ADMIN' || user.role === 'MODERATOR';
         const updated = await prisma.user.update({
             where: { id: user.id },
             data: {
                 isPremium: false,
-                premiumGrantType: null,
-                premiumExpiresAt: null,
-                subscriptionId: basicPlan ? basicPlan.id : null,
+                // KEEP premiumExpiresAt so admin & user can see when it expired!
+                // KEEP subscriptionId so admin & user know which paid plan they held!
                 role: isStaff ? user.role : 'FREE_USER'
             },
             include: { subscription: true, tags: true }
@@ -1157,14 +1186,18 @@ router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (r
 
     let users = await prisma.user.findMany(userQueryArgs);
     
-    // Check for expired free premiums and auto-revoke
+    // Check for expired subscriptions and gracefully update without destroying expiry date
     const now = new Date();
     let madeChanges = false;
     for (const u of users) {
         if (u.isPremium && u.premiumExpiresAt && new Date(u.premiumExpiresAt) < now) {
             await prisma.user.update({
                 where: { id: u.id },
-                data: { isPremium: false, premiumGrantType: null, premiumExpiresAt: null }
+                data: { 
+                    isPremium: false,
+                    // Preserve premiumExpiresAt and subscriptionId for audit & billing history
+                    role: (u.role === 'MASTER_ADMIN' || u.role === 'ADMIN' || u.role === 'MODERATOR') ? u.role : 'FREE_USER'
+                }
             });
             await cleanupExcessTags(u.id);
             madeChanges = true;
@@ -1176,7 +1209,7 @@ router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (r
     }
     
     const allPlans = await prisma.subscriptionPlan.findMany({
-      select: { id: true, name: true, hasPhysicalSticker: true, price: true }
+      select: { id: true, name: true, hasPhysicalSticker: true, price: true, durationMonths: true, billingPeriod: true, maxQrCodes: true }
     });
     const planById = new Map(allPlans.map((pl) => [pl.id, pl]));
     const enrichedUsers = users.map((u) => ({
@@ -1615,35 +1648,59 @@ router.delete('/me', verifyToken, async (req, res) => {
 });
 
 // POST /api/auth/users/:id/grant-premium
+// Fully supports custom plans, custom start/expiry dates, extending active subscriptions, and detailed audit history
 router.post('/users/:id/grant-premium', verifyToken, requireRole('MASTER_ADMIN'), async (req, res) => {
     try {
-      const { subscriptionId, premiumExpiresAt } = req.body;
+      const { subscriptionId, premiumExpiresAt, grantType, extendExisting, durationMonths } = req.body;
       
+      const existingUser = await prisma.user.findUnique({
+          where: { id: req.params.id },
+          include: { subscription: true }
+      });
+      if (!existingUser) return res.status(404).json({ error: "User not found." });
+
       let plan = null;
       if (subscriptionId) {
           plan = await prisma.subscriptionPlan.findUnique({ where: { id: subscriptionId } });
           if (!plan) return res.status(404).json({ error: "Subscription plan not found." });
       }
 
+      const now = new Date();
       let expiresDate = null;
-      if (premiumExpiresAt) {
-        expiresDate = new Date(premiumExpiresAt);
+
+      if (extendExisting && existingUser.premiumExpiresAt && new Date(existingUser.premiumExpiresAt) > now) {
+          // Extend from existing expiration date
+          const baseDate = new Date(existingUser.premiumExpiresAt);
+          const monthsToAdd = durationMonths || plan?.durationMonths || 1;
+          baseDate.setMonth(baseDate.getMonth() + monthsToAdd);
+          expiresDate = baseDate;
+      } else if (premiumExpiresAt) {
+          expiresDate = new Date(premiumExpiresAt);
       } else if (plan) {
-        expiresDate = calculatePlanExpiry(plan);
+          expiresDate = calculatePlanExpiry(plan);
+      } else {
+          // Default 1 month if nothing provided
+          const defaultExp = new Date(now);
+          defaultExp.setMonth(defaultExp.getMonth() + 1);
+          expiresDate = defaultExp;
       }
 
-      const isPremium = !!plan; // Any assigned subscription makes them premium
+      const isPremium = !!plan || existingUser.isPremium || true;
+      const effectiveGrantType = grantType || (plan ? plan.name : 'Admin Comp');
       
       const updatedUser = await prisma.user.update({
         where: { id: req.params.id },
         data: { 
             isPremium: isPremium, 
-            subscriptionId: plan ? plan.id : null,
-            premiumGrantType: plan ? plan.name : null, 
+            subscriptionId: plan ? plan.id : existingUser.subscriptionId,
+            premiumGrantType: effectiveGrantType, 
             premiumExpiresAt: expiresDate 
         },
-        include: { subscription: true }
+        include: { subscription: true, tags: true }
       });
+
+      // Automatically unpause any tags if the new/extended plan allows more tags
+      await cleanupExcessTags(req.params.id).catch(() => {});
       
       // Notify the user client via socket
       const io = req.app.get('io');
@@ -1654,12 +1711,20 @@ router.post('/users/:id/grant-premium', verifyToken, requireRole('MASTER_ADMIN')
               adminId: req.user.id,
               action: 'GRANT_PREMIUM',
               entityId: req.params.id,
-              details: JSON.stringify({ subscriptionId, premiumExpiresAt: expiresDate }),
+              details: JSON.stringify({ 
+                  planName: plan?.name || existingUser.subscription?.name || 'Custom Plan',
+                  subscriptionId: plan?.id || existingUser.subscriptionId, 
+                  oldExpiry: existingUser.premiumExpiresAt,
+                  newExpiry: expiresDate,
+                  grantType: effectiveGrantType,
+                  extended: Boolean(extendExisting),
+                  adminEmail: req.user.email
+              }),
               ipAddress: req.ip || req.socket.remoteAddress
           }
       });
       
-      res.json({ message: `User granted premium (${plan ? plan.name : 'Unknown'})`, user: updatedUser });
+      res.json({ message: `Subscription successfully assigned to ${updatedUser.name || updatedUser.email}`, user: updatedUser });
     } catch (error) {
       res.status(500).json({ error: error.message });
     }

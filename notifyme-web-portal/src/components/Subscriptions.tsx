@@ -87,9 +87,22 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
   );
   const basicPlan = plans.find(p => p.name.toLowerCase() === 'basic' || p.price === 0);
   const basicPlanId = basicPlan?.id;
-  const currentPlanId = isPaidActive ? profileData?.subscriptionId : null;
 
-  const effectiveCurrentPlanId = currentPlanId || basicPlanId;
+  // Detect if user has an expired paid plan
+  const hasExpiredPaidPlan = Boolean(
+    !isPaidActive &&
+    profileData?.premiumExpiresAt &&
+    new Date(profileData.premiumExpiresAt) < new Date() &&
+    (profileData?.subscriptionId || profileData?.subscription) &&
+    (profileData?.subscription?.price > 0 || plans.find(p => p.id === profileData?.subscriptionId)?.price > 0)
+  );
+
+  const matchedPaidPlan = (profileData?.subscriptionId || profileData?.subscription?.id)
+    ? (plans.find(p => p.id === (profileData?.subscriptionId || profileData?.subscription?.id)) || profileData?.subscription)
+    : null;
+
+  const currentPlanId = isPaidActive ? profileData?.subscriptionId : (hasExpiredPaidPlan ? profileData?.subscriptionId : null);
+  const effectiveCurrentPlanId = isPaidActive ? currentPlanId : basicPlanId;
 
   useEffect(() => {
       const fetchPlans = async () => {
@@ -333,7 +346,9 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
         }
     };
 
-  const currentPlan = isPaidActive ? (plans.find(p => p.id === currentPlanId) || basicPlan || { name: 'Basic', price: 0 }) : (basicPlan || { name: 'Basic', price: 0 });
+  const currentPlan = isPaidActive 
+    ? (plans.find(p => p.id === currentPlanId) || basicPlan || { name: 'Basic', price: 0 }) 
+    : (hasExpiredPaidPlan && matchedPaidPlan ? matchedPaidPlan : (basicPlan || { name: 'Basic', price: 0 }));
 
   const handleReturnToApp = () => {
       // Basic deep linking back to the app (will fail gracefully if not installed on standard OS, though on some it might show an error)
@@ -366,15 +381,19 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
                 </div>
                 <div>
                     <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: '600' }}>Status</div>
-                    <div style={{ fontSize: '16px', fontWeight: '700', color: isPaidActive ? '#10b981' : '#0ea5e9', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ fontSize: '16px', fontWeight: '700', color: isPaidActive ? '#10b981' : (hasExpiredPaidPlan ? '#ef4444' : '#0ea5e9'), display: 'flex', alignItems: 'center', gap: '6px' }}>
                         <CheckCircle size={16} />
-                        {isPaidActive ? 'Active' : 'Basic (Free Plan)'}
+                        {isPaidActive ? 'Active' : (hasExpiredPaidPlan ? 'Expired' : 'Basic (Free Plan)')}
                     </div>
                 </div>
                 <div>
                     <div style={{ fontSize: '13px', color: '#64748b', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.5px', fontWeight: '600' }}>Renewal / Expiry</div>
                     <div style={{ fontSize: '16px', fontWeight: '700', color: '#0f172a' }}>
-                        {isPaidActive && profileData?.premiumExpiresAt ? new Date(profileData.premiumExpiresAt).toLocaleDateString() : 'Lifetime Free'}
+                        {isPaidActive && profileData?.premiumExpiresAt 
+                            ? new Date(profileData.premiumExpiresAt).toLocaleDateString() 
+                            : (hasExpiredPaidPlan && profileData?.premiumExpiresAt 
+                                ? `Expired on ${new Date(profileData.premiumExpiresAt).toLocaleDateString()}` 
+                                : 'Lifetime Free')}
                     </div>
                 </div>
                 <div>
@@ -410,7 +429,8 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
       <div className="subscriptions-grid">
           
           {plans.map((plan) => {
-              const isCurrent = effectiveCurrentPlanId === plan.id;
+              const isCurrent = isPaidActive && effectiveCurrentPlanId === plan.id;
+              const isExpiredTarget = hasExpiredPaidPlan && matchedPaidPlan?.id === plan.id;
               const targetPlanName = new URLSearchParams(window.location.search).get('plan');
               const isTarget = targetPlanName && plan.name.toLowerCase() === targetPlanName.toLowerCase();
               const isBasic = plan.price === 0 || plan.name.toLowerCase() === 'basic';
@@ -426,6 +446,8 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
                 buttonLabel = 'Processing...';
               } else if (isCurrent) {
                 buttonLabel = 'Current Plan';
+              } else if (isExpiredTarget) {
+                buttonLabel = `Renew ${plan.name}`;
               } else if (isBasic) {
                 buttonLabel = 'Basic Plan';
               } else if (isHigherPlan) {

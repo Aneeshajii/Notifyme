@@ -76,21 +76,29 @@ const CommunicationsTab: React.FC = () => {
 
     const fetchAllConversations = async () => {
         try {
-            // We'll fetch all users first, then map to get their conversations.
-            const usersRes = await axios.get(`${API_BASE}/auth/users`);
-            const allConvs: Conversation[] = [];
-            for (const user of usersRes.data) {
-                const convRes = await axios.get(`${API_BASE}/messages/conversations/user/${user.id}`);
-                const userConvs = convRes.data.map((conv: any) => ({
-                    ...conv,
-                    ownerName: `${user.name} ${user.lastName || ''}`.trim()
-                }));
-                allConvs.push(...userConvs);
-            }
-            setConversations(allConvs);
+            const token = localStorage.getItem('token');
+            const res = await axios.get(`${API_BASE}/messages/admin/all-conversations`, {
+                headers: token ? { Authorization: `Bearer ${token}` } : {}
+            });
+            setConversations(res.data);
             setLoading(false);
         } catch (err) {
-            console.error("Failed to fetch conversations", err);
+            console.error("Failed to fetch conversations via bulk endpoint, falling back", err);
+            try {
+                const usersRes = await axios.get(`${API_BASE}/auth/users`);
+                const allConvs: Conversation[] = [];
+                for (const user of (usersRes.data || []).slice(0, 50)) {
+                    const convRes = await axios.get(`${API_BASE}/messages/conversations/user/${user.id}`);
+                    const userConvs = convRes.data.map((conv: any) => ({
+                        ...conv,
+                        ownerName: `${user.name} ${user.lastName || ''}`.trim()
+                    }));
+                    allConvs.push(...userConvs);
+                }
+                setConversations(allConvs);
+            } catch (fallbackErr) {
+                console.error("Fallback conversation fetch error", fallbackErr);
+            }
             setLoading(false);
         }
     };

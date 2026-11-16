@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { Shield, ShieldAlert, Menu, X, Users, QrCode, Search, LogOut, Activity, DollarSign, Settings, ChevronLeft, MessageSquare, PieChart, Bell, LifeBuoy, AlertTriangle, Lock, FileText, Server, Download, PhoneCall, BarChart, CreditCard, Package } from 'lucide-react';
+import { Shield, ShieldAlert, Menu, X, Users, QrCode, Search, LogOut, Activity, DollarSign, Settings, ChevronLeft, MessageSquare, PieChart, Bell, LifeBuoy, AlertTriangle, Lock, FileText, Server, Download, PhoneCall, BarChart, CreditCard, Package, History, CheckCircle2, Clock, Calendar, RefreshCw } from 'lucide-react';
 import './index.css';
 
 import AnalyticsTab from './components/AnalyticsTab';
@@ -165,6 +165,7 @@ function App() {
   const [tagPlaceholderText, setTagPlaceholderText] = useState('');
   const [grantPremiumType, setGrantPremiumType] = useState<string>('');
   const [grantPremiumExpiry, setGrantPremiumExpiry] = useState<string>('');
+  const [showSubscriptionHistoryModal, setShowSubscriptionHistoryModal] = useState<boolean>(false);
   const [pendingTagAction, setPendingTagAction] = useState<{ [key: string]: 'pause' | 'delete' | null }>({});
   const [tagActionReason, setTagActionReason] = useState<{ [key: string]: string }>({});
 
@@ -802,7 +803,7 @@ const handleLogout = async () => {
                             style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: 'white', fontSize: '13px', color: '#0f172a', cursor: 'pointer', fontWeight: 500 }}
                           >
                             <option value="ALL">All Plans ({users.length})</option>
-                            <option value="BASIC">Basic / Not Subscribed ({users.filter(u => !u.isPremium && !u.subscriptionId).length})</option>
+                            <option value="BASIC">Basic / Free ({users.filter(u => (!u.subscriptionId || u.subscription?.price === 0 || u.subscription?.name?.toLowerCase() === 'basic') && !u.isPremium).length})</option>
                             {subscriptions.map(s => (
                               <option key={s.id} value={s.name}>{s.name}</option>
                             ))}
@@ -847,7 +848,8 @@ const handleLogout = async () => {
                                     if (userPlanFilter !== 'ALL') {
                                       const planName = user.subscription?.name || subscriptions.find(s => s.id === user.subscriptionId)?.name || (user.isPremium ? (user.premiumGrantType || 'Premium') : 'Basic');
                                       if (userPlanFilter === 'BASIC') {
-                                        if (user.isPremium || user.subscriptionId) return false;
+                                        const isBasicUser = (!user.subscriptionId || user.subscription?.price === 0 || user.subscription?.name?.toLowerCase() === 'basic') && !user.isPremium;
+                                        if (!isBasicUser) return false;
                                       } else if (planName.toLowerCase() !== userPlanFilter.toLowerCase()) {
                                         return false;
                                       }
@@ -890,13 +892,13 @@ const handleLogout = async () => {
                                                 {isPrem ? (
                                                     <div>
                                                         <span style={{ 
-                                                            background: '#fef3c7', 
-                                                            color: '#d97706', 
+                                                            background: isExpired ? '#fef2f2' : '#fef3c7', 
+                                                            color: isExpired ? '#ef4444' : '#d97706', 
                                                             padding: '4px 10px', 
                                                             borderRadius: '9999px', 
                                                             fontSize: '12px', 
                                                             fontWeight: 'bold',
-                                                            border: '1px solid #fde68a',
+                                                            border: isExpired ? '1px solid #fecaca' : '1px solid #fde68a',
                                                             display: 'inline-flex',
                                                             alignItems: 'center',
                                                             gap: '4px'
@@ -955,6 +957,31 @@ const handleLogout = async () => {
                                         <>
                                           <h2 style={{ margin: 0, color: '#0f172a' }}>{selectedUser.name} {selectedUser.lastName || ''}</h2>
                                           <p style={{ color: '#64748b', margin: '4px 0 12px' }}>{selectedUser.email}</p>
+
+                                          {/* Subscription & History Quick Button */}
+                                          <button 
+                                              type="button"
+                                              onClick={() => setShowSubscriptionHistoryModal(true)}
+                                              style={{
+                                                  display: 'flex',
+                                                  alignItems: 'center',
+                                                  justifyContent: 'center',
+                                                  gap: '8px',
+                                                  width: '100%',
+                                                  padding: '10px 14px',
+                                                  background: '#4f46e5',
+                                                  color: 'white',
+                                                  border: 'none',
+                                                  borderRadius: '8px',
+                                                  fontSize: '12px',
+                                                  fontWeight: 'bold',
+                                                  cursor: 'pointer',
+                                                  boxShadow: '0 2px 4px rgba(79, 70, 229, 0.25)',
+                                                  marginBottom: '16px'
+                                              }}
+                                          >
+                                              <History size={16} /> View Subscription & Renewal History
+                                          </button>
                                           
                                           {(() => {
                                               const isPrem = !!selectedUser.isPremium || !!selectedUser.subscriptionId;
@@ -1267,7 +1294,26 @@ const handleLogout = async () => {
                                           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
                                               <h3 style={{ margin: 0, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
                                                   <CreditCard size={20} color="#4f46e5"/> Full Payment History
-                                              </h3>
+                                                  </h3>
+                                                  <button
+                                                      type="button"
+                                                      onClick={() => setShowSubscriptionHistoryModal(true)}
+                                                      style={{
+                                                          display: 'inline-flex',
+                                                          alignItems: 'center',
+                                                          gap: '6px',
+                                                          padding: '5px 12px',
+                                                          background: '#eef2ff',
+                                                          color: '#4338ca',
+                                                          border: '1px solid #c7d2fe',
+                                                          borderRadius: '6px',
+                                                          fontSize: '12px',
+                                                          fontWeight: '600',
+                                                          cursor: 'pointer'
+                                                      }}
+                                                  >
+                                                      <History size={14} /> Full Subscription Lifecycle View
+                                                  </button>
                                               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                                                   <span style={{ fontSize: '12px', background: '#f1f5f9', padding: '4px 10px', borderRadius: '100px', color: '#475569', fontWeight: '600' }}>
                                                       {sortedPayments.length} {sortedPayments.length === 1 ? 'Transaction' : 'Transactions'}
@@ -1508,6 +1554,282 @@ const handleLogout = async () => {
             </>
           )}
         </div>
+
+                {/* Complete Subscription & Renewal History Modal */}
+                {showSubscriptionHistoryModal && selectedUser && (() => {
+                    const paymentsList = Array.isArray(selectedUser.payments)
+                        ? [...selectedUser.payments].sort((a: any, b: any) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+                        : [];
+                    const completedPayments = paymentsList.filter((p: any) => p.status === 'completed');
+                    const lifetimeTotal = completedPayments.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
+                    const currentPlan = selectedUser.subscription || subscriptions.find((s: any) => s.id === selectedUser.subscriptionId);
+                    const isPrem = Boolean(selectedUser.isPremium);
+                    const isExpired = Boolean(!isPrem && selectedUser.premiumExpiresAt && new Date(selectedUser.premiumExpiresAt) < new Date());
+                    const renewalCount = Math.max(0, completedPayments.length - 1);
+
+                    const exportHistoryCSV = () => {
+                        const rows = [
+                            ['#', 'Plan Name', 'Event Type', 'Date Taken / Started', 'Expiry Date', 'Amount (INR)', 'Payment Method', 'Status', 'Transaction / Order ID']
+                        ];
+                        paymentsList.forEach((pay: any, idx: number) => {
+                            const pName = pay.subscriptionPlan?.name || currentPlan?.name || 'Subscription Plan';
+                            const eventType = pay.method === 'Razorpay_Autopay' ? 'Autopay Renewal' : (idx === paymentsList.length - 1 ? 'New Subscription' : 'Renewal');
+                            rows.push([
+                                String(idx + 1),
+                                `"${pName}"`,
+                                `"${eventType}"`,
+                                `"${new Date(pay.createdAt).toLocaleString()}"`,
+                                `"${selectedUser.premiumExpiresAt ? new Date(selectedUser.premiumExpiresAt).toLocaleDateString() : 'N/A'}"`,
+                                String(pay.amount || 0),
+                                `"${pay.method || 'Razorpay'}"`,
+                                `"${pay.status || 'completed'}"`,
+                                `"${pay.razorpayPaymentId || pay.razorpayOrderId || pay.id}"`
+                            ]);
+                        });
+                        const csvStr = "data:text/csv;charset=utf-8," + rows.map(r => r.join(",")).join("\n");
+                        const link = document.createElement("a");
+                        link.setAttribute("href", encodeURI(csvStr));
+                        link.setAttribute("download", `${selectedUser.name}_${selectedUser.lastName || ''}_subscription_history.csv`);
+                        document.body.appendChild(link);
+                        link.click();
+                        document.body.removeChild(link);
+                    };
+
+                    return (
+                        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1200, backdropFilter: 'blur(4px)', padding: '20px' }}>
+                            <div style={{ background: 'white', borderRadius: '20px', width: '100%', maxWidth: '960px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)', overflow: 'hidden' }}>
+                                
+                                {/* Modal Header */}
+                                <div style={{ padding: '24px 28px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', background: '#f8fafc' }}>
+                                    <div style={{ display: 'flex', gap: '14px', alignItems: 'center' }}>
+                                        <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: '#e0e7ff', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#4f46e5' }}>
+                                            <History size={26} />
+                                        </div>
+                                        <div>
+                                            <h2 style={{ margin: 0, fontSize: '20px', color: '#0f172a', fontWeight: '800' }}>
+                                                Subscription & Renewal History
+                                            </h2>
+                                            <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#64748b' }}>
+                                                Account: <strong style={{ color: '#0f172a' }}>{selectedUser.name} {selectedUser.lastName || ''}</strong> • {selectedUser.email} • Phone: {selectedUser.phone || 'N/A'}
+                                            </p>
+                                        </div>
+                                    </div>
+                                    <button 
+                                        type="button" 
+                                        onClick={() => setShowSubscriptionHistoryModal(false)}
+                                        style={{ background: 'white', border: '1px solid #e2e8f0', borderRadius: '8px', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#64748b' }}
+                                    >
+                                        <X size={20} />
+                                    </button>
+                                </div>
+
+                                {/* Modal Body (Scrollable) */}
+                                <div style={{ padding: '24px 28px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '20px' }}>
+                                    
+                                    {/* 3 Summary KPI Cards */}
+                                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
+                                        
+                                        {/* Current Plan & Status */}
+                                        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '16px' }}>
+                                            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '6px' }}>Current Subscription Plan</div>
+                                            <div style={{ fontSize: '18px', fontWeight: '800', color: '#0f172a', marginBottom: '6px' }}>
+                                                {currentPlan?.name || (isPrem ? 'Premium Custom' : 'Basic Plan')}
+                                            </div>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                <span style={{ 
+                                                    padding: '3px 10px', 
+                                                    borderRadius: '100px', 
+                                                    fontSize: '11px', 
+                                                    fontWeight: '700',
+                                                    background: isPrem ? '#ecfdf5' : (isExpired ? '#fef2f2' : '#f1f5f9'),
+                                                    color: isPrem ? '#059669' : (isExpired ? '#dc2626' : '#64748b')
+                                                }}>
+                                                    {isPrem ? '● Active' : (isExpired ? '● Expired' : 'Free Tier')}
+                                                </span>
+                                                {selectedUser.premiumExpiresAt && (
+                                                    <span style={{ fontSize: '12px', color: '#64748b' }}>
+                                                        {isPrem ? `Expires ${new Date(selectedUser.premiumExpiresAt).toLocaleDateString()}` : `Ended ${new Date(selectedUser.premiumExpiresAt).toLocaleDateString()}`}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+
+                                        {/* Total Spend & Renewals */}
+                                        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '16px' }}>
+                                            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '6px' }}>Total Amount Paid (Lifetime)</div>
+                                            <div style={{ fontSize: '18px', fontWeight: '800', color: '#047857', marginBottom: '6px' }}>
+                                                ₹{lifetimeTotal.toFixed(2)}
+                                            </div>
+                                            <div style={{ fontSize: '12px', color: '#64748b' }}>
+                                                {completedPayments.length} Completed {completedPayments.length === 1 ? 'Transaction' : 'Transactions'} • <strong>{renewalCount} Renewals</strong>
+                                            </div>
+                                        </div>
+
+                                        {/* Renewal Mode */}
+                                        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '16px' }}>
+                                            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: '700', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '6px' }}>Renewal / Billing Method</div>
+                                            <div style={{ fontSize: '16px', fontWeight: '700', color: '#0f172a', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                                {selectedUser.premiumGrantType?.includes('Autopay') ? (
+                                                    <><span>🔄</span> <span>Razorpay Autopay</span></>
+                                                ) : completedPayments.length > 0 ? (
+                                                    <><span>💳</span> <span>Manual One-time</span></>
+                                                ) : isPrem ? (
+                                                    <><span>🛡️</span> <span>Admin Comped</span></>
+                                                ) : (
+                                                    <span>No Paid Mandate</span>
+                                                )}
+                                            </div>
+                                            <div style={{ fontSize: '12px', color: '#64748b' }}>
+                                                Customer Member since: {new Date(selectedUser.createdAt).toLocaleDateString()}
+                                            </div>
+                                        </div>
+
+                                    </div>
+
+                                    {/* Detailed History Ledger */}
+                                    <div>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                                            <h4 style={{ margin: 0, fontSize: '15px', color: '#0f172a', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                                <Calendar size={18} color="#4f46e5" /> Chronological Subscription Ledger ({paymentsList.length} Records)
+                                            </h4>
+                                            <button
+                                                type="button"
+                                                onClick={exportHistoryCSV}
+                                                style={{ padding: '6px 12px', background: 'white', border: '1px solid #cbd5e1', borderRadius: '6px', fontSize: '12px', fontWeight: '600', color: '#334155', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                                            >
+                                                <Download size={14} /> Export CSV
+                                            </button>
+                                        </div>
+
+                                        {paymentsList.length === 0 ? (
+                                            <div style={{ background: '#f8fafc', border: '1px dashed #cbd5e1', borderRadius: '12px', padding: '32px', textAlign: 'center', color: '#64748b' }}>
+                                                <Clock size={32} color="#94a3b8" style={{ marginBottom: '8px' }} />
+                                                <div style={{ fontWeight: '600', color: '#0f172a' }}>No paid transactions recorded yet.</div>
+                                                <div style={{ fontSize: '12px', marginTop: '4px' }}>
+                                                    {isPrem 
+                                                        ? `User currently has access via Admin Grant (${selectedUser.premiumGrantType || 'Comped'}).` 
+                                                        : 'User is on the default free Basic plan.'}
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div style={{ border: '1px solid #e2e8f0', borderRadius: '12px', overflow: 'hidden' }}>
+                                                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+                                                    <thead>
+                                                        <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                                            <th style={{ padding: '12px 14px', color: '#64748b', fontWeight: '600' }}>#</th>
+                                                            <th style={{ padding: '12px 14px', color: '#64748b', fontWeight: '600' }}>Plan Taken</th>
+                                                            <th style={{ padding: '12px 14px', color: '#64748b', fontWeight: '600' }}>Event / Type</th>
+                                                            <th style={{ padding: '12px 14px', color: '#64748b', fontWeight: '600' }}>Date Taken / Started</th>
+                                                            <th style={{ padding: '12px 14px', color: '#64748b', fontWeight: '600' }}>Amount</th>
+                                                            <th style={{ padding: '12px 14px', color: '#64748b', fontWeight: '600' }}>Method</th>
+                                                            <th style={{ padding: '12px 14px', color: '#64748b', fontWeight: '600' }}>Payment Status</th>
+                                                            <th style={{ padding: '12px 14px', color: '#64748b', fontWeight: '600' }}>Reference ID</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        {paymentsList.map((pay: any, idx: number) => {
+                                                            const pPlan = pay.subscriptionPlan || subscriptions.find((s: any) => s.id === pay.subscriptionPlanId);
+                                                            const isAutopay = pay.method === 'Razorpay_Autopay';
+                                                            const isInitial = idx === paymentsList.length - 1;
+                                                            const eventLabel = isAutopay ? 'Autopay Renewal' : (isInitial ? 'New Purchase' : 'Manual Renewal');
+                                                            const statusStyle = pay.status === 'completed'
+                                                                ? { bg: '#ecfdf5', text: '#059669' }
+                                                                : pay.status === 'pending'
+                                                                ? { bg: '#fefce8', text: '#a16207' }
+                                                                : { bg: '#fef2f2', text: '#dc2626' };
+
+                                                            return (
+                                                                <tr key={pay.id || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                                                                    <td style={{ padding: '12px 14px', color: '#94a3b8', fontWeight: 'bold' }}>{idx + 1}</td>
+                                                                    <td style={{ padding: '12px 14px', fontWeight: '700', color: '#0f172a' }}>
+                                                                        {pPlan?.name || currentPlan?.name || 'Subscription Plan'}
+                                                                    </td>
+                                                                    <td style={{ padding: '12px 14px' }}>
+                                                                        <span style={{ 
+                                                                            display: 'inline-flex',
+                                                                            alignItems: 'center',
+                                                                            gap: '4px',
+                                                                            padding: '2px 8px', 
+                                                                            borderRadius: '6px', 
+                                                                            fontSize: '11px', 
+                                                                            fontWeight: '700',
+                                                                            background: isAutopay ? '#eff6ff' : (isInitial ? '#f5f3ff' : '#f8fafc'),
+                                                                            color: isAutopay ? '#2563eb' : (isInitial ? '#7c3aed' : '#475569'),
+                                                                            border: '1px solid #e2e8f0'
+                                                                        }}>
+                                                                            {isAutopay && <RefreshCw size={11} />}
+                                                                            {eventLabel}
+                                                                        </span>
+                                                                    </td>
+                                                                    <td style={{ padding: '12px 14px', color: '#334155', whiteSpace: 'nowrap' }}>
+                                                                        {new Date(pay.createdAt).toLocaleString(undefined, {
+                                                                            year: 'numeric',
+                                                                            month: 'short',
+                                                                            day: 'numeric',
+                                                                            hour: '2-digit',
+                                                                            minute: '2-digit'
+                                                                        })}
+                                                                    </td>
+                                                                    <td style={{ padding: '12px 14px', fontWeight: '800', color: '#0f172a' }}>
+                                                                        ₹{(Number(pay.amount) || 0).toFixed(2)}
+                                                                    </td>
+                                                                    <td style={{ padding: '12px 14px', color: '#475569' }}>
+                                                                        {pay.method || 'Razorpay'}
+                                                                    </td>
+                                                                    <td style={{ padding: '12px 14px' }}>
+                                                                        <span style={{ 
+                                                                            padding: '2px 8px', 
+                                                                            borderRadius: '100px', 
+                                                                            fontSize: '11px', 
+                                                                            fontWeight: '700',
+                                                                            background: statusStyle.bg,
+                                                                            color: statusStyle.text,
+                                                                            textTransform: 'capitalize'
+                                                                        }}>
+                                                                            {pay.status || 'completed'}
+                                                                        </span>
+                                                                    </td>
+                                                                    <td style={{ padding: '12px 14px', fontFamily: 'monospace', fontSize: '11px', color: '#64748b' }}>
+                                                                        {pay.razorpayPaymentId || pay.razorpayOrderId || pay.id}
+                                                                    </td>
+                                                                </tr>
+                                                            );
+                                                        })}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                </div>
+
+                                {/* Modal Footer */}
+                                <div style={{ padding: '16px 28px', borderTop: '1px solid #e2e8f0', background: '#f8fafc', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                    <div style={{ fontSize: '12px', color: '#64748b' }}>
+                                        Authenticated records secured by Razorpay HMAC signatures & PostgreSQL ledger.
+                                    </div>
+                                    <div style={{ display: 'flex', gap: '10px' }}>
+                                        <button
+                                            type="button"
+                                            onClick={() => window.print()}
+                                            style={{ padding: '8px 16px', background: 'white', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '8px', fontSize: '13px', fontWeight: '600', cursor: 'pointer' }}
+                                        >
+                                            Print / PDF
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowSubscriptionHistoryModal(false)}
+                                            style={{ padding: '8px 20px', background: '#0f172a', color: 'white', border: 'none', borderRadius: '8px', fontSize: '13px', fontWeight: '600', cursor: 'pointer' }}
+                                        >
+                                            Done
+                                        </button>
+                                    </div>
+                                </div>
+
+                            </div>
+                        </div>
+                    );
+                })()}
 
                 {isSendingEmergency && selectedUser && (
             <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)' }}>

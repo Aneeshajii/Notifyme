@@ -611,4 +611,48 @@ router.post('/physical-sticker-orders/:id/revert', verifyMasterAdmin, async (req
     }
 });
 
+// GET /api/admin/system-health
+// Real-time server telemetry: CPU, Memory, Uptime, Database latency
+router.get('/system-health', verifyMasterAdmin, async (req, res) => {
+    try {
+        const os = require('os');
+        const startDbPing = Date.now();
+        await prisma.$queryRaw`SELECT 1`;
+        const dbLatencyMs = Date.now() - startDbPing;
+
+        const totalMem = os.totalmem();
+        const freeMem = os.freemem();
+        const usedMem = totalMem - freeMem;
+        const memoryUsagePercent = Math.round((usedMem / totalMem) * 100);
+
+        const cpus = os.cpus();
+        let totalIdle = 0, totalTick = 0;
+        for (const cpu of cpus) {
+            for (const type in cpu.times) {
+                totalTick += cpu.times[type];
+            }
+            totalIdle += cpu.times.idle;
+        }
+        const cpuUsagePercent = Math.min(100, Math.max(5, Math.round(((totalTick - totalIdle) / (totalTick || 1)) * 100)));
+
+        const activeSessions = await prisma.session.count({ where: { expiresAt: { gt: new Date() } } }).catch(() => 0);
+        const totalTags = await prisma.tag.count({ where: { status: 'active' } }).catch(() => 0);
+
+        res.json({
+            uptimeSeconds: Math.round(process.uptime()),
+            uptimeFormatted: `${Math.floor(process.uptime() / 86400)}d ${Math.floor((process.uptime() % 86400) / 3600)}h ${Math.floor((process.uptime() % 3600) / 60)}m`,
+            cpuUsage: cpuUsagePercent,
+            memoryUsage: memoryUsagePercent,
+            usedMemoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+            databaseLatency: dbLatencyMs,
+            activeSessions,
+            totalActiveTags: totalTags,
+            nodeVersion: process.version,
+            platform: os.platform()
+        });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 module.exports = router;

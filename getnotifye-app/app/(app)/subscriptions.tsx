@@ -119,10 +119,25 @@ export default function SubscriptionsScreen() {
   );
   const basicPlan = plans.find(p => p.name.toLowerCase() === 'basic' || p.price === 0);
   const basicPlanId = basicPlan?.id;
-  const currentPlanId = isPaidActive ? (user?.subscription?.planId || user?.subscriptionId) : null;
+  
+  // Detect if user has an expired paid plan
+  const hasExpiredPaidPlan = Boolean(
+    !isPaidActive &&
+    user?.premiumExpiresAt &&
+    new Date(user.premiumExpiresAt) < new Date() &&
+    (user?.subscriptionId || user?.subscription) &&
+    (user?.subscription?.price > 0 || plans.find(p => p.id === user?.subscriptionId)?.price > 0)
+  );
 
+  const matchedPaidPlan = (user?.subscriptionId || user?.subscription?.id) 
+    ? (plans.find(p => p.id === (user?.subscriptionId || user?.subscription?.id)) || user?.subscription)
+    : null;
+
+  const currentPlanId = isPaidActive ? (user?.subscription?.planId || user?.subscriptionId) : null;
   const effectiveCurrentPlanId = currentPlanId || basicPlanId;
-  const currentPlan = isPaidActive ? (plans.find(p => p.id === effectiveCurrentPlanId) || basicPlan) : basicPlan;
+  const currentPlan = isPaidActive 
+    ? (plans.find(p => p.id === effectiveCurrentPlanId) || basicPlan) 
+    : (hasExpiredPaidPlan && matchedPaidPlan ? matchedPaidPlan : basicPlan);
 
   if (loading) {
     return (
@@ -171,9 +186,13 @@ export default function SubscriptionsScreen() {
               <View style={styles.currentPlanCol}>
                 <Text style={styles.currentPlanLabel}>STATUS</Text>
                 <View style={styles.statusRow}>
-                  <Ionicons name="checkmark-circle" size={16} color={isPaidActive ? '#10b981' : '#0ea5e9'} />
-                  <Text style={[styles.statusText, { color: isPaidActive ? '#10b981' : '#0ea5e9' }]}>
-                    {isPaidActive ? 'Active' : 'Basic (Free Plan)'}
+                  <Ionicons 
+                    name={isPaidActive ? "checkmark-circle" : (hasExpiredPaidPlan ? "alert-circle" : "checkmark-circle")} 
+                    size={16} 
+                    color={isPaidActive ? '#10b981' : (hasExpiredPaidPlan ? '#ef4444' : '#0ea5e9')} 
+                  />
+                  <Text style={[styles.statusText, { color: isPaidActive ? '#10b981' : (hasExpiredPaidPlan ? '#ef4444' : '#0ea5e9') }]}>
+                    {isPaidActive ? 'Active' : (hasExpiredPaidPlan ? 'Expired' : 'Basic (Free Plan)')}
                   </Text>
                 </View>
               </View>
@@ -183,7 +202,11 @@ export default function SubscriptionsScreen() {
               <View style={styles.currentPlanCol}>
                 <Text style={styles.currentPlanLabel}>RENEWAL / EXPIRY</Text>
                 <Text style={styles.currentPlanValue}>
-                  {isPaidActive && user?.premiumExpiresAt ? new Date(user.premiumExpiresAt).toLocaleDateString() : 'Lifetime Free'}
+                  {isPaidActive && user?.premiumExpiresAt 
+                    ? new Date(user.premiumExpiresAt).toLocaleDateString() 
+                    : (hasExpiredPaidPlan && user?.premiumExpiresAt 
+                        ? `Expired on ${new Date(user.premiumExpiresAt).toLocaleDateString()}` 
+                        : 'Lifetime Free')}
                 </Text>
               </View>
               {Boolean(user?.isPremium) && (
@@ -206,7 +229,8 @@ export default function SubscriptionsScreen() {
 
         <View style={styles.plansContainer}>
           {plans.map((plan) => {
-            const isCurrent = effectiveCurrentPlanId === plan.id;
+            const isCurrent = isPaidActive && effectiveCurrentPlanId === plan.id;
+            const isExpiredTarget = hasExpiredPaidPlan && matchedPaidPlan?.id === plan.id;
             const isBasic = plan.price === 0 || plan.name.toLowerCase() === 'basic';
             const currentPrice = isPaidActive ? (currentPlan?.price ?? 0) : 0;
             const isBasicLocked = isPaidActive && isBasic;
@@ -284,6 +308,8 @@ export default function SubscriptionsScreen() {
                       ? 'Connecting Razorpay...'
                       : isCurrent
                       ? 'Current Plan'
+                      : isExpiredTarget
+                      ? `Renew ${plan.name} (₹${plan.price}${plan.billingPeriod === 'yearly' ? '/yr' : (plan.billingPeriod === 'weekly' ? '/wk' : '/mo')})`
                       : isBasic
                       ? 'Basic Plan'
                       : plan.billingPeriod === '3_days'

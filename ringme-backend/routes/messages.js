@@ -294,6 +294,38 @@ const sendMessageHandler = async (req, res) => {
 router.post('/send', messageRateLimiter, sendMessageHandler);
 router.post('/reply', messageRateLimiter, sendMessageHandler);
 
+// GET /api/messages/admin/all-conversations
+// Master Admin fast bulk endpoint to load all conversations in 1 single query (eliminating N+1 query loop)
+router.get('/admin/all-conversations', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
+    try {
+        const conversations = await prisma.conversation.findMany({
+            include: { 
+                tag: {
+                    include: {
+                        owner: {
+                            select: { id: true, name: true, lastName: true, email: true, phone: true }
+                        }
+                    }
+                },
+                messages: {
+                    orderBy: { createdAt: 'desc' },
+                    take: 1
+                }
+            },
+            orderBy: { startedAt: 'desc' }
+        });
+
+        const formatted = conversations.map(c => ({
+            ...c,
+            ownerName: c.tag?.owner ? `${c.tag.owner.name || ''} ${c.tag.owner.lastName || ''}`.trim() : 'Unknown Owner'
+        }));
+
+        res.json(formatted);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 // GET /api/messages/conversations/user/:userId
 router.get('/conversations/user/:userId', async (req, res) => {
     try {

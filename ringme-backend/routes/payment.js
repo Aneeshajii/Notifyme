@@ -376,6 +376,26 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], async (req, re
             },
           });
 
+          // Automatically unpause any tags that were previously paused due to plan limits
+          try {
+            const allowedLimit = plan?.maxQrCodes || 1;
+            const userTags = await prisma.tag.findMany({
+              where: { ownerId: payment.userId, status: { not: 'deleted' } },
+              orderBy: { createdAt: 'asc' },
+              take: allowedLimit
+            });
+            for (const tag of userTags) {
+              if (tag.status === 'paused' && tag.adminReason && tag.adminReason.includes('Plan tag limit exceeded')) {
+                await prisma.tag.update({
+                  where: { id: tag.id },
+                  data: { status: 'active', isActive: true, adminReason: null }
+                });
+              }
+            }
+          } catch (tagErr) {
+            console.warn('Auto-unpause tags after payment skipped:', tagErr.message);
+          }
+
           const io = req.app.get('io');
           if (io) io.to(`user-room-${payment.userId}`).emit('account-updated');
         }
@@ -473,6 +493,26 @@ router.post(['/payment/webhook', '/webhook/razorpay', '/subscriptions/webhook'],
               role: (targetUser.role === 'MASTER_ADMIN' || targetUser.role === 'ADMIN') ? targetUser.role : 'PREMIUM_USER',
             }
           });
+
+          // Automatically unpause any tags that were previously paused due to plan limits
+          try {
+            const allowedLimit = plan?.maxQrCodes || 1;
+            const userTags = await prisma.tag.findMany({
+              where: { ownerId: targetUser.id, status: { not: 'deleted' } },
+              orderBy: { createdAt: 'asc' },
+              take: allowedLimit
+            });
+            for (const tag of userTags) {
+              if (tag.status === 'paused' && tag.adminReason && tag.adminReason.includes('Plan tag limit exceeded')) {
+                await prisma.tag.update({
+                  where: { id: tag.id },
+                  data: { status: 'active', isActive: true, adminReason: null }
+                });
+              }
+            }
+          } catch (tagErr) {
+            console.warn('Auto-unpause tags after autopay skipped:', tagErr.message);
+          }
 
           // Record renewal payment in Payment table for bookkeeping
           await prisma.payment.create({
