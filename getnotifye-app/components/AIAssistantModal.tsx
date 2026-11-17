@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, memo } from 'react';
 import {
   View,
   Text,
@@ -41,7 +41,7 @@ interface AIAssistantModalProps {
   onClose: () => void;
 }
 
-export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ visible, onClose }) => {
+const AIAssistantModalComponent: React.FC<AIAssistantModalProps> = ({ visible, onClose }) => {
   const router = useRouter();
   const [messages, setMessages] = useState<Message[]>([
     {
@@ -345,24 +345,40 @@ export const AIAssistantModal: React.FC<AIAssistantModalProps> = ({ visible, onC
   );
 };
 
+export const AIAssistantModal = memo(AIAssistantModalComponent);
+
 /**
  * Floating AI Trigger Button that appears gracefully above the tab bar.
  */
-export const FloatingAITrigger: React.FC<{ onPress: () => void }> = ({ onPress }) => {
+const FloatingAITriggerComponent: React.FC<{ onPress: () => void; bottomOffset?: number }> = ({ onPress, bottomOffset }) => {
   return (
-    <ApplePressable onPress={onPress} activeScale={0.9} style={styles.floatingTrigger}>
+    <ApplePressable
+      onPress={onPress}
+      activeScale={0.9}
+      style={[
+        styles.floatingTrigger,
+        bottomOffset != null && { bottom: bottomOffset }
+      ]}
+    >
       <LinearGradient
         colors={['#6366f1', '#8b5cf6', '#d946ef']}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={styles.floatingTriggerGradient}
       >
-        <Ionicons name="sparkles" size={22} color="white" />
+        <View style={styles.assistantIconWrapper}>
+          <Ionicons name="chatbubble-ellipses" size={22} color="white" />
+          <View style={styles.assistantSparkleBadge}>
+            <Ionicons name="sparkles" size={10} color="#fbcfe8" />
+          </View>
+        </View>
       </LinearGradient>
       <View style={styles.floatingTriggerGlow} />
     </ApplePressable>
   );
 };
+
+export const FloatingAITrigger = memo(FloatingAITriggerComponent);
 
 const styles = StyleSheet.create({
   backdrop: {
@@ -633,6 +649,17 @@ const styles = StyleSheet.create({
     borderRadius: 26,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  assistantIconWrapper: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 28,
+    height: 28,
+  },
+  assistantSparkleBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -5,
   },
   floatingTriggerGlow: {
     position: 'absolute',

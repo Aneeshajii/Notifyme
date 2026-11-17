@@ -41,27 +41,30 @@ export default function LoginScreen() {
         path: 'auth'
       });
 
-      const authUrl = `${WEB_APP_URL}/auth-mobile.html?redirect=${encodeURIComponent(redirectUri)}`;
-      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUri);
+      const googleAuthUrl = `https://accounts.google.com/o/oauth2/v2/auth?` +
+        `client_id=908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com` +
+        `&redirect_uri=${encodeURIComponent(redirectUri)}` +
+        `&response_type=token%20id_token` +
+        `&scope=openid%20profile%20email` +
+        `&nonce=${Math.random().toString(36).substring(2)}` +
+        `&prompt=select_account`;
+
+      const result = await WebBrowser.openAuthSessionAsync(googleAuthUrl, redirectUri);
 
       if (result.type === 'success' && result.url) {
-        const extractParam = (url: string, param: string) => {
-          const match = url.match(new RegExp(`[?&]${param}=([^&]+)`));
-          return match ? decodeURIComponent(match[1]) : null;
-        };
+        const hash = result.url.split('#')[1] || '';
+        const query = result.url.split('?')[1] || '';
+        const params = new URLSearchParams(hash || query);
+        const token = params.get('id_token') || params.get('access_token') || params.get('token');
 
-        const token = extractParam(result.url, 'token');
-        const refreshToken = extractParam(result.url, 'refreshToken');
-        const userStr = extractParam(result.url, 'user');
-
-        if (token && userStr) {
-          const userData = JSON.parse(userStr);
-          await setAuthenticatedSession(userData, token, refreshToken || undefined);
+        if (token) {
+          await loginWithGoogle(token);
           return;
-        } else if (token) {
-          await handleGoogleLoginWithBackend(token);
-          return;
+        } else {
+          Alert.alert('Sign-In Error', 'No authorization token returned from Google.');
         }
+      } else if (result.type === 'cancel' || result.type === 'dismiss') {
+        // User voluntarily dismissed the Google picker
       }
     } catch (e: any) {
       console.error('Google Sign-In Error:', e);
@@ -199,9 +202,6 @@ export default function LoginScreen() {
 
 
           <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <Ionicons name="shield" size={32} color="#4f46e5" />
-            </View>
             <Text style={styles.cardTitle}>
               {isForgotPassword ? (isResetOtp ? 'New Password' : 'Reset Password') : isOtp ? 'Verify Email' : isRegister ? 'Create Account' : 'Login to continue'}
             </Text>
@@ -215,7 +215,7 @@ export default function LoginScreen() {
                   <TextInput
                     style={[styles.input, { letterSpacing: 4, textAlign: 'center', fontSize: 18, fontWeight: '700' }]}
                     placeholder="6-digit Code"
-                    placeholderTextColor="#cbd5e1"
+                    placeholderTextColor="#64748b"
                     value={resetOtp}
                     onChangeText={setResetOtp}
                     keyboardType="number-pad"
@@ -225,14 +225,14 @@ export default function LoginScreen() {
                   <TextInput
                     style={styles.input}
                     placeholder="New Password"
-                    placeholderTextColor="#cbd5e1"
+                    placeholderTextColor="#64748b"
                     value={newPassword}
                     onChangeText={setNewPassword}
                     secureTextEntry
                   />
 
                   <TouchableOpacity 
-                    style={[styles.primaryBtn, { backgroundColor: '#4f46e5' }]} 
+                    style={[styles.primaryBtn, { backgroundColor: '#6366f1' }]} 
                     onPress={handleResetPassword} 
                     disabled={isLoading}
                   >
@@ -245,11 +245,11 @@ export default function LoginScreen() {
 
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', width: '100%', marginTop: 14 }}>
                     <TouchableOpacity onPress={handleSendResetCode} disabled={isLoading}>
-                      <Text style={{ color: '#64748b', fontSize: 13 }}>Resend Code</Text>
+                      <Text style={{ color: '#94a3b8', fontSize: 13 }}>Resend Code</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity onPress={() => { setIsForgotPassword(false); setIsResetOtp(false); }}>
-                      <Text style={{ color: '#4f46e5', fontSize: 13, fontWeight: '700' }}>Back to Sign In</Text>
+                      <Text style={{ color: '#818cf8', fontSize: 13, fontWeight: '700' }}>Back to Sign In</Text>
                     </TouchableOpacity>
                   </View>
                 </>
@@ -258,7 +258,7 @@ export default function LoginScreen() {
                   <TextInput
                     style={styles.input}
                     placeholder="Email Address"
-                    placeholderTextColor="#cbd5e1"
+                    placeholderTextColor="#64748b"
                     value={email}
                     onChangeText={setEmail}
                     keyboardType="email-address"
@@ -266,7 +266,7 @@ export default function LoginScreen() {
                   />
 
                   <TouchableOpacity 
-                    style={[styles.primaryBtn, { backgroundColor: '#4f46e5' }]} 
+                    style={[styles.primaryBtn, { backgroundColor: '#6366f1' }]} 
                     onPress={handleSendResetCode} 
                     disabled={isLoading}
                   >
@@ -294,7 +294,7 @@ export default function LoginScreen() {
                     <TextInput
                       style={styles.input}
                       placeholder="First Name"
-                      placeholderTextColor="#cbd5e1"
+                      placeholderTextColor="#64748b"
                       value={name}
                       onChangeText={setName}
                       autoCapitalize="words"
@@ -302,7 +302,7 @@ export default function LoginScreen() {
                     <TextInput
                       style={styles.input}
                       placeholder="Last Name"
-                      placeholderTextColor="#cbd5e1"
+                      placeholderTextColor="#64748b"
                       value={lastName}
                       onChangeText={setLastName}
                       autoCapitalize="words"
@@ -313,7 +313,7 @@ export default function LoginScreen() {
                 <TextInput
                   style={styles.input}
                   placeholder="Email Address"
-                  placeholderTextColor="#cbd5e1"
+                  placeholderTextColor="#64748b"
                   value={email}
                   onChangeText={setEmail}
                   keyboardType="email-address"
@@ -323,7 +323,7 @@ export default function LoginScreen() {
                 <TextInput
                   style={styles.input}
                   placeholder="Password"
-                  placeholderTextColor="#cbd5e1"
+                  placeholderTextColor="#64748b"
                   value={password}
                   onChangeText={setPassword}
                   secureTextEntry
@@ -338,12 +338,12 @@ export default function LoginScreen() {
                       setIsRegister(false);
                     }}
                   >
-                    <Text style={{ color: '#4f46e5', fontSize: 13, fontWeight: '600' }}>Forgot Password?</Text>
+                    <Text style={{ color: '#818cf8', fontSize: 13, fontWeight: '600' }}>Forgot Password?</Text>
                   </TouchableOpacity>
                 )}
 
                 <TouchableOpacity 
-                  style={[styles.primaryBtn, { backgroundColor: isRegister ? '#4f46e5' : '#0f172a' }]} 
+                  style={[styles.primaryBtn, { backgroundColor: '#6366f1' }]} 
                   onPress={handleEmailAuth} 
                   disabled={isLoading}
                 >
@@ -363,7 +363,7 @@ export default function LoginScreen() {
                 {Platform.OS === 'ios' && (
                   <AppleAuthentication.AppleAuthenticationButton
                     buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
-                    buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.BLACK}
+                    buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.WHITE}
                     cornerRadius={12}
                     style={styles.appleBtn}
                     onPress={onAppleBtnPress}
@@ -375,7 +375,7 @@ export default function LoginScreen() {
                   onPress={onGoogleBtnPress}
                   disabled={isLoading}
                 >
-                  <Ionicons name="logo-google" size={20} color="#0f172a" />
+                  <Ionicons name="logo-google" size={20} color="#ffffff" />
                   <Text style={styles.googleBtnText}>Continue with Google</Text>
                 </TouchableOpacity>
 
@@ -398,10 +398,10 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
+  container: { flex: 1, backgroundColor: '#07090e' },
   inner: { flex: 1 },
   scroll: { flexGrow: 1, justifyContent: 'center', padding: 20 },
-  logoContainer: { alignItems: 'center', marginBottom: 28 },
+  logoContainer: { alignItems: 'center', marginBottom: 26 },
   logoBadge: {
     backgroundColor: '#000000',
     paddingHorizontal: 24,
@@ -409,46 +409,71 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.2,
+    shadowOpacity: 0.5,
     shadowRadius: 16,
     elevation: 8,
   },
   brandLogo: { width: 180, height: 50 },
   card: {
-    backgroundColor: 'white', borderRadius: 24, padding: 32,
-    shadowColor: '#000', shadowOffset: { width: 0, height: 25 },
-    shadowOpacity: 0.1, shadowRadius: 50, elevation: 12,
-    alignItems: 'center'
+    backgroundColor: '#111726',
+    borderRadius: 24,
+    padding: 26,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 25 },
+    shadowOpacity: 0.35,
+    shadowRadius: 50,
+    elevation: 12,
+    alignItems: 'center',
   },
-  cardHeader: { marginBottom: 16 },
-  cardTitle: { fontSize: 24, fontWeight: '700', color: '#0f172a', marginBottom: 8, textAlign: 'center' },
-  cardSubtitle: { fontSize: 14, color: '#64748b', marginBottom: 24, textAlign: 'center', paddingHorizontal: 10 },
+  cardTitle: { fontSize: 22, fontWeight: '700', color: '#ffffff', marginBottom: 8, textAlign: 'center' },
+  cardSubtitle: { fontSize: 13.5, color: '#94a3b8', marginBottom: 22, textAlign: 'center', paddingHorizontal: 6, lineHeight: 19 },
   input: {
-    width: '100%', borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 12,
-    padding: 12, fontSize: 16, color: '#0f172a', backgroundColor: 'white',
-    marginBottom: 12
+    width: '100%',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.12)',
+    borderRadius: 12,
+    padding: 13,
+    fontSize: 15,
+    color: '#ffffff',
+    backgroundColor: '#182133',
+    marginBottom: 12,
   },
   primaryBtn: {
-    width: '100%', borderRadius: 12, padding: 12,
-    alignItems: 'center', marginTop: 4
+    width: '100%',
+    borderRadius: 12,
+    padding: 13,
+    alignItems: 'center',
+    marginTop: 4,
   },
-  primaryBtnText: { color: 'white', fontSize: 16, fontWeight: '700' },
+  primaryBtnText: { color: '#ffffff', fontSize: 15, fontWeight: '700' },
   divider: { flexDirection: 'row', alignItems: 'center', marginVertical: 16 },
-  dividerLine: { flex: 1, height: 1, backgroundColor: '#e2e8f0' },
-  dividerText: { marginHorizontal: 12, color: '#cbd5e1', fontSize: 14 },
+  dividerLine: { flex: 1, height: 1, backgroundColor: 'rgba(255, 255, 255, 0.1)' },
+  dividerText: { marginHorizontal: 12, color: '#64748b', fontSize: 13, fontWeight: '600' },
   appleBtn: {
     width: '100%',
     height: 48,
     marginBottom: 12,
   },
   googleBtn: {
-    width: '100%', flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 12, padding: 12, marginBottom: 16
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+    backgroundColor: '#182133',
+    borderRadius: 12,
+    padding: 13,
+    marginBottom: 16,
   },
-  googleBtnText: { color: '#0f172a', fontSize: 16, fontWeight: '600', marginLeft: 8 },
+  googleBtnText: { color: '#ffffff', fontSize: 15, fontWeight: '600', marginLeft: 10 },
   switchBtn: { alignItems: 'center', paddingVertical: 8 },
-  switchText: { fontSize: 14, color: '#64748b' },
-  switchLink: { color: '#4f46e5', fontWeight: '700' },
+  switchText: { fontSize: 14, color: '#94a3b8' },
+  switchLink: { color: '#818cf8', fontWeight: '700' },
 });

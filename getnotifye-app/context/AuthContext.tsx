@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { DeviceEventEmitter, AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { io, Socket } from 'socket.io-client';
@@ -193,13 +193,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSocketState(s);
   };
 
-  const acceptCall = () => {
+  const acceptCall = useCallback(() => {
     setCallAccepted(true);
     setCallState('connecting');
-  };
+  }, []);
 
-  const rejectCall = () => {
-    const active = incomingCallRef.current || incomingCall;
+  const rejectCall = useCallback(() => {
+    const active = incomingCallRef.current;
     if (active && socketRef.current) {
       socketRef.current.emit('reject-call', {
         callerId: active.callerId,
@@ -219,10 +219,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setCallAccepted(false);
       setCallState('idle');
     }, 1000);
-  };
+  }, []);
 
-  const endCall = () => {
-    const active = incomingCallRef.current || incomingCall;
+  const endCall = useCallback(() => {
+    const active = incomingCallRef.current;
     if (active && socketRef.current) {
       socketRef.current.emit('end-call', {
         to: active.callerId,
@@ -243,9 +243,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setCallAccepted(false);
       setCallState('idle');
     }, 1200);
-  };
+  }, []);
 
-  const fetchTagsAndMessages = async (userId: string) => {
+  const fetchTagsAndMessages = useCallback(async (userId: string) => {
     try {
       const [tagsRes, msgsRes] = await Promise.all([
         api.get(`/tags/user/${userId}`),
@@ -256,7 +256,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (e) {
       console.error('Failed to fetch tags/messages', e);
     }
-  };
+  }, []);
 
   // Check saved session on app start
   useEffect(() => {
@@ -311,7 +311,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const login = async (email: string, password: string) => {
+  const login = useCallback(async (email: string, password: string) => {
     const res = await api.post('/auth/login', { email, password });
     if (!res.data?.accessToken) {
       if (res.data?.mfaRequired) {
@@ -332,9 +332,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       connectSocket(res.data.user.id, res.data.accessToken);
       registerForPushNotificationsAsync().catch(() => {});
     }
-  };
+  }, [fetchTagsAndMessages]);
 
-  const loginWithGoogle = async (token: string) => {
+  const loginWithGoogle = useCallback(async (token: string) => {
     const res = await api.post('/auth/google/verify', { token });
     if (!res.data?.accessToken) {
       throw new Error(res.data?.message || 'Google Sign-In failed.');
@@ -352,9 +352,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       connectSocket(res.data.user.id, res.data.accessToken);
       registerForPushNotificationsAsync().catch(() => {});
     }
-  };
+  }, [fetchTagsAndMessages]);
 
-  const loginWithApple = async (identityToken: string) => {
+  const loginWithApple = useCallback(async (identityToken: string) => {
     const res = await api.post('/auth/apple/verify', { identityToken });
     if (!res.data?.accessToken) {
       throw new Error(res.data?.message || 'Apple Sign-In failed.');
@@ -372,9 +372,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       connectSocket(res.data.user.id, res.data.accessToken);
       registerForPushNotificationsAsync().catch(() => {});
     }
-  };
+  }, [fetchTagsAndMessages]);
 
-  const setAuthenticatedSession = async (userData: User, accessToken: string, refreshToken?: string) => {
+  const setAuthenticatedSession = useCallback(async (userData: User, accessToken: string, refreshToken?: string) => {
     if (typeof accessToken === 'string' && accessToken) {
       await SecureStore.setItemAsync('userToken', accessToken);
     }
@@ -388,9 +388,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       connectSocket(userData.id, accessToken);
       registerForPushNotificationsAsync().catch(() => {});
     }
-  };
+  }, [fetchTagsAndMessages]);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     try { await api.post('/auth/logout'); } catch {}
     await unregisterPushTokenAsync().catch(() => {});
     await SecureStore.deleteItemAsync('userToken');
@@ -400,24 +400,67 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setTags([]);
     setMessages([]);
     setIsAuthenticated(false);
-  };
+  }, []);
 
-  const refreshUserData = async () => {
-    if (!user) return;
-    const res = await api.get('/auth/me');
-    setUser(res.data);
-    await fetchTagsAndMessages(res.data.id);
-  };
+  const refreshUserData = useCallback(async () => {
+    const currentUser = userRef.current;
+    if (!currentUser) return;
+    try {
+      const res = await api.get('/auth/me');
+      setUser(res.data);
+      await fetchTagsAndMessages(res.data.id);
+    } catch (e) {
+      console.error('Failed to refresh user data', e);
+    }
+  }, [fetchTagsAndMessages]);
+
+  const contextValue = useMemo(() => ({
+    user,
+    tags,
+    messages,
+    socket: socket || socketRef.current,
+    incomingCall,
+    setIncomingCall,
+    callAccepted,
+    setCallAccepted,
+    callState,
+    setCallState,
+    acceptCall,
+    rejectCall,
+    endCall,
+    isLoading,
+    isAuthenticated,
+    login,
+    loginWithGoogle,
+    loginWithApple,
+    setAuthenticatedSession,
+    logout,
+    refreshUserData,
+    fetchTagsAndMessages,
+  }), [
+    user,
+    tags,
+    messages,
+    socket,
+    incomingCall,
+    callAccepted,
+    callState,
+    isLoading,
+    isAuthenticated,
+    acceptCall,
+    rejectCall,
+    endCall,
+    login,
+    loginWithGoogle,
+    loginWithApple,
+    setAuthenticatedSession,
+    logout,
+    refreshUserData,
+    fetchTagsAndMessages,
+  ]);
 
   return (
-    <AuthContext.Provider value={{
-      user, tags, messages, socket: socket || socketRef.current,
-      incomingCall, setIncomingCall, callAccepted, setCallAccepted,
-      callState, setCallState,
-      acceptCall, rejectCall, endCall,
-      isLoading, isAuthenticated,
-      login, loginWithGoogle, loginWithApple, setAuthenticatedSession, logout, refreshUserData, fetchTagsAndMessages
-    }}>
+    <AuthContext.Provider value={contextValue}>
       {children}
     </AuthContext.Provider>
   );

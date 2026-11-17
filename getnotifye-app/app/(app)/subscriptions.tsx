@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, memo } from 'react';
 import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, Linking, Image, Platform, BackHandler } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
@@ -10,6 +10,132 @@ import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 import { RazorpayModal, RazorpayOrderInfo } from '../../components/RazorpayModal';
 import { MyStickerOrderCard } from '../../components/MyStickerOrderCard';
 
+const PlanCardItem = memo(({
+  plan,
+  isCurrent,
+  isExpiredTarget,
+  isBasic,
+  isProcessing,
+  activePlanId,
+  isBasicLocked,
+  onSubscribe
+}: {
+  plan: any;
+  isCurrent: boolean;
+  isExpiredTarget: boolean;
+  isBasic: boolean;
+  isProcessing: boolean;
+  activePlanId?: string | number;
+  isBasicLocked: boolean;
+  onSubscribe: (plan: any) => void;
+}) => {
+  const isBtnDisabled = isCurrent || isProcessing || isBasicLocked;
+
+  const benefits = useMemo(() => {
+    let list: string[] = [];
+    try { list = JSON.parse(plan.benefits || "[]"); } catch (e) {}
+    if (!isBasic && !list.includes('Autopay • Tag Never Expires')) list.unshift('Autopay • Tag Never Expires');
+    if (plan.allowAudioCall && !list.includes('Audio Calling')) list.push('Audio Calling');
+    if (plan.allowVideoCall && !list.includes('Video Calling')) list.push('Video Calling');
+    if (plan.allowVoiceNotes && !list.includes('Voice Notes (Mic)')) list.push('Voice Notes (Mic)');
+    if (plan.allowImageUpload && !list.includes('Image Upload')) list.push('Image Upload');
+    if (plan.allowLocationShare && !list.includes('Location Sharing')) list.push('Location Sharing');
+    return list;
+  }, [plan, isBasic]);
+
+  const imageUrl = useMemo(() => {
+    if (!plan.imageUrl) return null;
+    return plan.imageUrl.startsWith('/') ? API_BASE.replace('/api', '') + plan.imageUrl : plan.imageUrl;
+  }, [plan.imageUrl]);
+
+  return (
+    <View style={[styles.planCard, isCurrent && styles.planCardCurrent]}>
+      {isCurrent && (
+        <View style={styles.currentBadge}>
+          <Text style={styles.currentBadgeText}>CURRENT PLAN</Text>
+        </View>
+      )}
+      
+      <Text style={styles.planName}>{plan.name}</Text>
+      <View style={styles.priceContainer}>
+        <Text style={styles.price}>{String.fromCharCode(8377)} {plan.price}</Text>
+        <Text style={styles.period}>{plan.billingPeriod === '3_days' ? '/3 days' : (plan.billingPeriod === 'yearly' ? '/yr' : (plan.billingPeriod === 'weekly' ? '/wk' : '/mo'))}</Text>
+      </View>
+      
+      <Text style={styles.planDesc}>
+        Up to <Text style={styles.planDescBold}>{plan.maxQrCodes}</Text> secure QR tags. {plan.billingPeriod === '3_days' ? 'Quick 3-day demo plan • Full VIP protection for 72 hours.' : (plan.billingPeriod === 'yearly' ? 'Full 1-year coverage with physical delivery.' : (plan.billingPeriod === 'weekly' ? 'Weekly demo test plan (auto-renews every 7 days).' : `Perfect for ${plan.name.toLowerCase()} usage.`))}
+      </Text>
+
+      {!!imageUrl && (
+        <View style={styles.stickerPreviewContainer}>
+          <Image 
+            source={{ uri: imageUrl }}
+            style={styles.stickerImage}
+            resizeMode="contain"
+          />
+          {!!plan.hasPhysicalSticker && (
+            <View style={styles.stickerTag}>
+              <Ionicons name="cube-outline" size={13} color="#4f46e5" />
+              <Text style={styles.stickerTagText}>Physical QR Sticker Included</Text>
+            </View>
+          )}
+        </View>
+      )}
+
+      {!!plan.hasPhysicalSticker && !imageUrl && (
+        <View style={[styles.stickerTag, { alignSelf: 'flex-start', marginBottom: 12 }]}>
+          <Ionicons name="cube-outline" size={13} color="#4f46e5" />
+          <Text style={styles.stickerTagText}>Physical QR Sticker Included</Text>
+        </View>
+      )}
+
+      {!!plan.deliveryInfo && (
+        <View style={styles.deliveryBadge}>
+          <Ionicons name="car-outline" size={15} color="#059669" />
+          <Text style={styles.deliveryBadgeText}>{plan.deliveryInfo}</Text>
+        </View>
+      )}
+
+      <ApplePressable 
+        style={[
+          styles.upgradeBtn, 
+          isCurrent && styles.upgradeBtnCurrent,
+          (isProcessing || isBasicLocked) && styles.upgradeBtnDisabled
+        ]}
+        disabled={isBtnDisabled}
+        onPress={() => onSubscribe(plan)}
+        activeScale={0.96}
+      >
+        <Text style={[styles.upgradeBtnText, (isCurrent || isBasicLocked) && styles.upgradeBtnTextCurrent]}>
+          {isProcessing && activePlanId === plan.id
+            ? 'Connecting Razorpay...'
+            : isCurrent
+            ? 'Current Plan'
+            : isExpiredTarget
+            ? `Renew ${plan.name} (₹${plan.price}${plan.billingPeriod === 'yearly' ? '/yr' : (plan.billingPeriod === 'weekly' ? '/wk' : '/mo')})`
+            : isBasic
+            ? 'Basic Plan'
+            : plan.billingPeriod === '3_days'
+            ? `Upgrade to ${plan.name} (₹${plan.price} for 3 Days)`
+            : `Upgrade to ${plan.name} (₹${plan.price}${plan.billingPeriod === 'yearly' ? '/yr' : (plan.billingPeriod === 'weekly' ? '/wk' : '/mo')} with Autopay)`}
+        </Text>
+      </ApplePressable>
+
+      <Text style={styles.benefitsTitle}>WHAT'S INCLUDED</Text>
+      <View style={styles.benefitsList}>
+        {benefits.map((b, i) => (
+          <View key={i} style={styles.benefitRow}>
+            <View style={styles.checkCircle}>
+              <Ionicons name="checkmark" size={14} color="#10b981" />
+            </View>
+            <Text style={styles.benefitText}>{b}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+});
+
 export default function SubscriptionsScreen() {
   const { user, refreshUserData } = useAuth();
   const router = useRouter();
@@ -20,9 +146,9 @@ export default function SubscriptionsScreen() {
   const [orderInfo, setOrderInfo] = useState<RazorpayOrderInfo | null>(null);
   const [activePlan, setActivePlan] = useState<any>(null);
 
-  const handleBack = () => {
+  const handleBack = useCallback(() => {
     router.replace('/(app)/profile');
-  };
+  }, [router]);
 
   useEffect(() => {
     const backAction = () => {
@@ -31,23 +157,25 @@ export default function SubscriptionsScreen() {
     };
     const backHandler = BackHandler.addEventListener('hardwareBackPress', backAction);
     return () => backHandler.remove();
-  }, []);
+  }, [handleBack]);
 
   useEffect(() => {
+    let isMounted = true;
     const fetchPlans = async () => {
       try {
         const res = await api.get('/subscriptions');
-        setPlans(res.data);
+        if (isMounted) setPlans(res.data);
       } catch (err) {
         console.error("Failed to fetch subscriptions:", err);
       } finally {
-        setLoading(false);
+        if (isMounted) setLoading(false);
       }
     };
     fetchPlans();
+    return () => { isMounted = false; };
   }, []);
 
-  const handleSubscribe = async (plan: any) => {
+  const handleSubscribe = useCallback(async (plan: any) => {
     const isBasic = plan.price === 0 || plan.name.toLowerCase() === 'basic';
     if (user?.isPremium && isBasic) {
       Alert.alert('Active Subscription', 'Your plan will automatically revert to the Basic Plan once your current billing period ends.');
@@ -61,7 +189,6 @@ export default function SubscriptionsScreen() {
     setIsProcessing(true);
     setActivePlan(plan);
     try {
-      // Step 1: Create Order or Recurring Subscription on backend (/api/create-order)
       const res = await api.post('/create-order', {
         planId: plan.id,
         amount: Math.round(plan.price * 100),
@@ -91,9 +218,9 @@ export default function SubscriptionsScreen() {
     } finally {
       setIsProcessing(false);
     }
-  };
+  }, [user?.isPremium]);
 
-  const handlePaymentSuccess = async () => {
+  const handlePaymentSuccess = useCallback(async () => {
     setCheckoutVisible(false);
     setOrderInfo(null);
     setActivePlan(null);
@@ -105,13 +232,13 @@ export default function SubscriptionsScreen() {
     } finally {
       setIsProcessing(false);
     }
-  };
+  }, [refreshUserData]);
 
-  const handlePaymentDismiss = () => {
+  const handlePaymentDismiss = useCallback(() => {
     setCheckoutVisible(false);
     setOrderInfo(null);
     setActivePlan(null);
-  };
+  }, []);
 
   const isPaidActive = Boolean(
     user?.isPremium &&
@@ -232,104 +359,20 @@ export default function SubscriptionsScreen() {
             const isCurrent = isPaidActive && effectiveCurrentPlanId === plan.id;
             const isExpiredTarget = hasExpiredPaidPlan && matchedPaidPlan?.id === plan.id;
             const isBasic = plan.price === 0 || plan.name.toLowerCase() === 'basic';
-            const currentPrice = isPaidActive ? (currentPlan?.price ?? 0) : 0;
             const isBasicLocked = isPaidActive && isBasic;
-            const isBtnDisabled = isCurrent || isProcessing || isBasicLocked;
-
-            let benefits: string[] = [];
-            try { benefits = JSON.parse(plan.benefits || "[]"); } catch (e) {}
-            if (!isBasic && !benefits.includes('Autopay • Tag Never Expires')) benefits.unshift('Autopay • Tag Never Expires');
-            if (plan.allowAudioCall && !benefits.includes('Audio Calling')) benefits.push('Audio Calling');
-            if (plan.allowVideoCall && !benefits.includes('Video Calling')) benefits.push('Video Calling');
-            if (plan.allowVoiceNotes && !benefits.includes('Voice Notes (Mic)')) benefits.push('Voice Notes (Mic)');
-            if (plan.allowImageUpload && !benefits.includes('Image Upload')) benefits.push('Image Upload');
-            if (plan.allowLocationShare && !benefits.includes('Location Sharing')) benefits.push('Location Sharing');
 
             return (
-              <View key={plan.id} style={[styles.planCard, isCurrent && styles.planCardCurrent]}>
-                {isCurrent && (
-                  <View style={styles.currentBadge}>
-                    <Text style={styles.currentBadgeText}>CURRENT PLAN</Text>
-                  </View>
-                )}
-                
-                <Text style={styles.planName}>{plan.name}</Text>
-                <View style={styles.priceContainer}>
-                  <Text style={styles.price}>{String.fromCharCode(8377)} {plan.price}</Text>
-                  <Text style={styles.period}>{plan.billingPeriod === '3_days' ? '/3 days' : (plan.billingPeriod === 'yearly' ? '/yr' : (plan.billingPeriod === 'weekly' ? '/wk' : '/mo'))}</Text>
-                </View>
-                
-                <Text style={styles.planDesc}>
-                  Up to <Text style={styles.planDescBold}>{plan.maxQrCodes}</Text> secure QR tags. {plan.billingPeriod === '3_days' ? 'Quick 3-day demo plan • Full VIP protection for 72 hours.' : (plan.billingPeriod === 'yearly' ? 'Full 1-year coverage with physical delivery.' : (plan.billingPeriod === 'weekly' ? 'Weekly demo test plan (auto-renews every 7 days).' : `Perfect for ${plan.name.toLowerCase()} usage.`))}
-                </Text>
-
-                {!!plan.imageUrl && (
-                  <View style={styles.stickerPreviewContainer}>
-                    <Image 
-                      source={{ uri: plan.imageUrl.startsWith('/') ? API_BASE.replace('/api', '') + plan.imageUrl : plan.imageUrl }}
-                      style={styles.stickerImage}
-                      resizeMode="contain"
-                    />
-                    {!!plan.hasPhysicalSticker && (
-                      <View style={styles.stickerTag}>
-                        <Ionicons name="cube-outline" size={13} color="#4f46e5" />
-                        <Text style={styles.stickerTagText}>Physical QR Sticker Included</Text>
-                      </View>
-                    )}
-                  </View>
-                )}
-
-                {!!plan.hasPhysicalSticker && !plan.imageUrl && (
-                  <View style={[styles.stickerTag, { alignSelf: 'flex-start', marginBottom: 12 }]}>
-                    <Ionicons name="cube-outline" size={13} color="#4f46e5" />
-                    <Text style={styles.stickerTagText}>Physical QR Sticker Included</Text>
-                  </View>
-                )}
-
-                {!!plan.deliveryInfo && (
-                  <View style={styles.deliveryBadge}>
-                    <Ionicons name="car-outline" size={15} color="#059669" />
-                    <Text style={styles.deliveryBadgeText}>{plan.deliveryInfo}</Text>
-                  </View>
-                )}
-
-                <ApplePressable 
-                  style={[
-                    styles.upgradeBtn, 
-                    isCurrent && styles.upgradeBtnCurrent,
-                    (isProcessing || isBasicLocked) && styles.upgradeBtnDisabled
-                  ]}
-                  disabled={isBtnDisabled}
-                  onPress={() => handleSubscribe(plan)}
-                  activeScale={0.96}
-                >
-                  <Text style={[styles.upgradeBtnText, (isCurrent || isBasicLocked) && styles.upgradeBtnTextCurrent]}>
-                    {isProcessing && activePlan?.id === plan.id
-                      ? 'Connecting Razorpay...'
-                      : isCurrent
-                      ? 'Current Plan'
-                      : isExpiredTarget
-                      ? `Renew ${plan.name} (₹${plan.price}${plan.billingPeriod === 'yearly' ? '/yr' : (plan.billingPeriod === 'weekly' ? '/wk' : '/mo')})`
-                      : isBasic
-                      ? 'Basic Plan'
-                      : plan.billingPeriod === '3_days'
-                      ? `Upgrade to ${plan.name} (₹${plan.price} for 3 Days)`
-                      : `Upgrade to ${plan.name} (₹${plan.price}${plan.billingPeriod === 'yearly' ? '/yr' : (plan.billingPeriod === 'weekly' ? '/wk' : '/mo')} with Autopay)`}
-                  </Text>
-                </ApplePressable>
-
-                <Text style={styles.benefitsTitle}>WHAT'S INCLUDED</Text>
-                <View style={styles.benefitsList}>
-                  {benefits.map((b, i) => (
-                    <View key={i} style={styles.benefitRow}>
-                      <View style={styles.checkCircle}>
-                        <Ionicons name="checkmark" size={14} color="#10b981" />
-                      </View>
-                      <Text style={styles.benefitText}>{b}</Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
+              <PlanCardItem
+                key={plan.id}
+                plan={plan}
+                isCurrent={isCurrent}
+                isExpiredTarget={isExpiredTarget}
+                isBasic={isBasic}
+                isProcessing={isProcessing}
+                activePlanId={activePlan?.id}
+                isBasicLocked={isBasicLocked}
+                onSubscribe={handleSubscribe}
+              />
             );
           })}
         </View>

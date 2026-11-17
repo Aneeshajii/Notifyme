@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Tabs, useRouter } from 'expo-router';
 import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, Pressable, AppState, DeviceEventEmitter } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import api from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
@@ -11,7 +12,50 @@ import { CallScreenModal } from '../../components/CallScreenModal';
 import { MobileDeliveryAddressModal } from '../../components/MobileDeliveryAddressModal';
 import { AIAssistantModal, FloatingAITrigger } from '../../components/AIAssistantModal';
 
+const StandardTabBarButton = React.memo(({ ref, ...props }: any) => (
+  <Pressable
+    {...props}
+    android_ripple={{
+      color: 'rgba(0, 0, 0, 0.08)',
+      borderless: true,
+      radius: 26,
+    }}
+    style={({ pressed }) => [
+      props.style,
+      Platform.OS === 'ios' && pressed && { opacity: 0.65 },
+    ]}
+  >
+    {props.children}
+  </Pressable>
+));
+
+const ScannerTabBarButton = React.memo(({ ref, ...props }: any) => (
+  <Pressable
+    {...props}
+    android_ripple={null}
+    style={[props.style, { overflow: 'visible' }]}
+  >
+    {props.children}
+  </Pressable>
+));
+
+const renderHomeTabIcon = ({ color, size }: { color: any; size: number }) => (
+  <Ionicons name="home-outline" size={size} color={color} />
+);
+
+const renderTagsTabIcon = ({ color, size }: { color: any; size: number }) => (
+  <Ionicons name="pricetag-outline" size={size} color={color} />
+);
+
+const renderProfileTabIcon = ({ color, size }: { color: any; size: number }) => (
+  <Ionicons name="person-outline" size={size} color={color} />
+);
+
 export default function AppLayout() {
+  const insets = useSafeAreaInsets();
+  const tabBottomPadding = Math.max(insets.bottom, Platform.OS === 'android' ? 12 : 8);
+  const tabBarHeight = 58 + tabBottomPadding;
+
   const {
     messages,
     user,
@@ -114,6 +158,10 @@ export default function AppLayout() {
         audioEngineRef.current?.unlockAudio();
         setIsSpeakerOn(false);
 
+        // Immediate start of audio engine connection (no blocking roundtrips)
+        console.log('Initiating audio engine connection immediately for callerId:', incomingCall.callerId);
+        audioEngineRef.current?.startCall(incomingCall.signal);
+
         const activeCall = incomingCallRef.current || incomingCall;
         const activeSocket = socketRef.current;
         if (activeCall?.callerId && activeSocket?.connected) {
@@ -123,6 +171,13 @@ export default function AppLayout() {
             callId: activeCall.callId
           });
         }
+
+        if (Array.isArray(activeCall?.callerCandidates)) {
+          activeCall.callerCandidates.forEach((cand: any) => {
+            audioEngineRef.current?.addIceCandidate(cand);
+          });
+        }
+
         if (activeCall?.callerId || activeCall?.callId) {
           api.post('/calls/answer', {
             callerId: activeCall?.callerId,
@@ -134,23 +189,6 @@ export default function AppLayout() {
             }
           }).catch(() => {});
         }
-
-        if (Array.isArray(activeCall?.callerCandidates)) {
-          activeCall.callerCandidates.forEach((cand: any) => {
-            audioEngineRef.current?.addIceCandidate(cand);
-          });
-        }
-        if (activeCall?.callId) {
-          api.get(`/calls/session/${activeCall.callId}`).then((res) => {
-            const cands = res?.data?.callerCandidates;
-            if (Array.isArray(cands)) {
-              cands.forEach((cand: any) => audioEngineRef.current?.addIceCandidate(cand));
-            }
-          }).catch(() => {});
-        }
-
-        console.log('Initiating audio engine connection for callerId:', incomingCall.callerId);
-        audioEngineRef.current?.startCall(incomingCall.signal);
       }
     } else if (callState === 'idle' || callState === 'ended' || callState === 'failed') {
       callStartedRef.current = false;
@@ -340,6 +378,8 @@ export default function AppLayout() {
       try {
         Vibration.vibrate([500, 1000, 500, 1000], true);
       } catch {}
+      // Pre-warm the microphone hardware capture so when user answers, mic is already live
+      audioEngineRef.current?.preWarmMic();
 
       (async () => {
         try {
@@ -477,36 +517,28 @@ export default function AppLayout() {
       detachInactiveScreens={false}
       screenOptions={{
         headerShown: false,
-        tabBarStyle: styles.tabBar,
+        tabBarStyle: [
+          styles.tabBar,
+          {
+            height: tabBarHeight,
+            paddingBottom: tabBottomPadding,
+            paddingTop: 8,
+          }
+        ],
         tabBarActiveTintColor: '#000',
         tabBarInactiveTintColor: '#94a3b8',
         tabBarLabelStyle: styles.tabLabel,
         lazy: false,
         freezeOnBlur: true,
-        animation: 'shift',
-        tabBarButton: ({ ref, ...props }: any) => (
-          <Pressable
-            {...props}
-            android_ripple={{
-              color: 'rgba(0, 0, 0, 0.08)',
-              borderless: true,
-              radius: 26,
-            }}
-            style={({ pressed }) => [
-              props.style,
-              Platform.OS === 'ios' && pressed && { opacity: 0.65 },
-            ]}
-          >
-            {props.children}
-          </Pressable>
-        ),
+        animation: 'fade',
+        tabBarButton: StandardTabBarButton,
       }}
     >
       <Tabs.Screen
         name="dashboard"
         options={{
           title: 'Home',
-          tabBarIcon: ({ color, size }) => <Ionicons name="home-outline" size={size} color={color} />,
+          tabBarIcon: renderHomeTabIcon,
         }}
       />
       <Tabs.Screen
@@ -531,15 +563,7 @@ export default function AppLayout() {
         name="scanner"
         options={{
           title: '',
-          tabBarButton: ({ ref, ...props }: any) => (
-            <Pressable
-              {...props}
-              android_ripple={null}
-              style={[props.style, { overflow: 'visible' }]}
-            >
-              {props.children}
-            </Pressable>
-          ),
+          tabBarButton: ScannerTabBarButton,
           tabBarIcon: () => (
             <ApplePressable 
               activeScale={0.9}
@@ -563,14 +587,14 @@ export default function AppLayout() {
         name="tags"
         options={{
           title: 'Tags',
-          tabBarIcon: ({ color, size }) => <Ionicons name="pricetag-outline" size={size} color={color} />,
+          tabBarIcon: renderTagsTabIcon,
         }}
       />
       <Tabs.Screen
         name="profile"
         options={{
           title: 'Profile',
-          tabBarIcon: ({ color, size }) => <Ionicons name="person-outline" size={size} color={color} />,
+          tabBarIcon: renderProfileTabIcon,
         }}
       />
       
@@ -644,7 +668,7 @@ export default function AppLayout() {
 
     {/* Floating AI Assistant Trigger (hidden during active call) */}
     {callState === 'idle' && !incomingCall && !callAccepted && (
-      <FloatingAITrigger onPress={() => setIsAIOpen(true)} />
+      <FloatingAITrigger onPress={() => setIsAIOpen(true)} bottomOffset={tabBarHeight + 14} />
     )}
 
     {/* GetNotifye AI Assistant Modal */}
@@ -655,23 +679,20 @@ export default function AppLayout() {
 
 const styles = StyleSheet.create({
   tabBar: {
-    backgroundColor: 'rgba(255, 255, 255, 0.92)',
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
     borderTopWidth: 0.5,
-    borderTopColor: 'rgba(15, 23, 42, 0.06)',
-    height: 90,
-    paddingBottom: 28,
-    paddingTop: 12,
+    borderTopColor: 'rgba(15, 23, 42, 0.08)',
     position: 'absolute', // To allow floating button to break bounds
     bottom: 0,
     left: 0,
     right: 0,
     shadowColor: '#0f172a',
     shadowOffset: { width: 0, height: -8 },
-    shadowOpacity: 0.03,
+    shadowOpacity: 0.04,
     shadowRadius: 20,
     elevation: 20,
   },
-  tabLabel: { fontSize: 11, fontWeight: '600', marginTop: 4 },
+  tabLabel: { fontSize: 11, fontWeight: '600', marginTop: 2 },
   badge: {
     position: 'absolute', top: -6, right: -10,
     backgroundColor: '#007AFF', borderRadius: 10,

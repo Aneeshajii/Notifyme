@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Alert, Linking, Platform, Modal, TextInput, ActivityIndicator, KeyboardAvoidingView } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, Alert, Linking, Platform, Modal, TextInput, ActivityIndicator, KeyboardAvoidingView, NativeModules } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
@@ -17,14 +17,14 @@ export default function ProfileScreen() {
   const [isSendingOtp, setIsSendingOtp] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Sign Out', style: 'destructive', onPress: logout }
     ]);
-  };
+  }, [logout]);
 
-  const requestDeleteAccountOtp = async () => {
+  const requestDeleteAccountOtp = useCallback(async () => {
     setIsSendingOtp(true);
     try {
       const res = await api.post('/auth/delete-account/request-otp');
@@ -39,9 +39,9 @@ export default function ProfileScreen() {
     } finally {
       setIsSendingOtp(false);
     }
-  };
+  }, [user?.email]);
 
-  const handleDeleteAccount = () => {
+  const handleDeleteAccount = useCallback(() => {
     Alert.alert(
       'Delete Account',
       `Permanently delete your account? All your tags, messages, scan history, and data will be permanently wiped.\n\nTo confirm, we will email a 6-digit verification code to:\n${user?.email}`,
@@ -54,9 +54,9 @@ export default function ProfileScreen() {
         }
       ]
     );
-  };
+  }, [user?.email, requestDeleteAccountOtp]);
 
-  const handleConfirmDeleteAccount = async () => {
+  const handleConfirmDeleteAccount = useCallback(async () => {
     if (!deleteOtp.trim() || deleteOtp.trim().length < 6) {
       Alert.alert('Code Required', 'Please enter the complete 6-digit verification code sent to your email.');
       return;
@@ -73,7 +73,7 @@ export default function ProfileScreen() {
     } finally {
       setIsDeleting(false);
     }
-  };
+  }, [deleteOtp, logout]);
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -113,6 +113,36 @@ export default function ProfileScreen() {
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>SETTINGS & SUPPORT</Text>
           
+          {Platform.OS === 'android' && (
+            <ApplePressable
+              style={styles.menuItem}
+              onPress={async () => {
+                if (NativeModules.CallAudioRouter) {
+                  try {
+                    const isIgnored = await NativeModules.CallAudioRouter.isBatteryOptimizationIgnored();
+                    if (!isIgnored) {
+                      await NativeModules.CallAudioRouter.requestIgnoreBatteryOptimization();
+                    } else {
+                      await NativeModules.CallAudioRouter.openAutostartSettings();
+                    }
+                  } catch {
+                    Alert.alert('Background Settings', 'Please ensure Autostart and Unrestricted Battery are enabled for GetNotifye in Phone Settings.');
+                  }
+                }
+              }}
+              activeScale={0.98}
+            >
+              <View style={styles.menuIconBox}>
+                <Ionicons name="notifications-outline" size={20} color="#0f172a" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.menuText}>Incoming Call Reliability</Text>
+                <Text style={{ fontSize: 11, color: '#64748b', marginTop: 1 }}>Allow calls to ring when phone is locked</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
+            </ApplePressable>
+          )}
+
           <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/privacy')} activeScale={0.98}>
             <View style={styles.menuIconBox}>
               <Ionicons name="shield-outline" size={20} color="#0f172a" />

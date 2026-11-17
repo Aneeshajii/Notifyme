@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useEffect } from 'react';
+import React, { useCallback, useState, useEffect, useMemo, memo } from 'react';
 import {
   View, Text, ScrollView, StyleSheet,
   RefreshControl, Image, Platform, Linking, DeviceEventEmitter
@@ -10,6 +10,53 @@ import { useAuth } from '../../context/AuthContext';
 import { useRouter } from 'expo-router';
 import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 import api from '../../services/api';
+
+const AnnouncementBannerItem = memo(({ ann }: { ann: any }) => {
+  const imageUrl = useMemo(() => {
+    if (!ann.imageUrl) return null;
+    return ann.imageUrl.startsWith('/') ? api.defaults.baseURL?.replace('/api', '') + ann.imageUrl : ann.imageUrl;
+  }, [ann.imageUrl]);
+
+  const formattedDate = useMemo(() => {
+    return new Date(ann.createdAt).toLocaleDateString();
+  }, [ann.createdAt]);
+
+  return (
+    <ApplePressable
+      onPress={() => ann.actionUrl ? Linking.openURL(ann.actionUrl) : null}
+      activeScale={0.98}
+      style={styles.announcementCard}
+    >
+      <View style={styles.announcementHeader}>
+        <View style={styles.announcementBadge}>
+          <Ionicons name="megaphone" size={13} color="#4f46e5" />
+          <Text style={styles.announcementBadgeText}>ANNOUNCEMENT</Text>
+        </View>
+        <Text style={styles.announcementTime}>
+          {formattedDate}
+        </Text>
+      </View>
+
+      {!!imageUrl && (
+        <Image 
+          source={{ uri: imageUrl }} 
+          style={styles.announcementImage} 
+          resizeMode="cover" 
+        />
+      )}
+
+      <Text style={styles.announcementTitle}>{ann.title}</Text>
+      <Text style={styles.announcementDescription}>{ann.description}</Text>
+
+      {!!ann.actionUrl && !!ann.actionButtonText && (
+        <View style={styles.announcementActionButton}>
+          <Text style={styles.announcementActionText}>{ann.actionButtonText}</Text>
+          <Ionicons name="arrow-forward" size={14} color="#ffffff" style={{ marginLeft: 6 }} />
+        </View>
+      )}
+    </ApplePressable>
+  );
+});
 
 export default function DashboardScreen() {
   const { user, tags, refreshUserData, socket } = useAuth();
@@ -100,40 +147,7 @@ export default function DashboardScreen() {
         {announcements.length > 0 && (
           <View style={styles.announcementContainer}>
             {announcements.map((ann: any) => (
-              <ApplePressable
-                key={ann.id}
-                onPress={() => ann.actionUrl ? Linking.openURL(ann.actionUrl) : null}
-                activeScale={0.98}
-                style={styles.announcementCard}
-              >
-                <View style={styles.announcementHeader}>
-                  <View style={styles.announcementBadge}>
-                    <Ionicons name="megaphone" size={13} color="#4f46e5" />
-                    <Text style={styles.announcementBadgeText}>ANNOUNCEMENT</Text>
-                  </View>
-                  <Text style={styles.announcementTime}>
-                    {new Date(ann.createdAt).toLocaleDateString()}
-                  </Text>
-                </View>
-
-                {!!ann.imageUrl && (
-                  <Image 
-                    source={{ uri: ann.imageUrl.startsWith('/') ? api.defaults.baseURL?.replace('/api', '') + ann.imageUrl : ann.imageUrl }} 
-                    style={styles.announcementImage} 
-                    resizeMode="cover" 
-                  />
-                )}
-
-                <Text style={styles.announcementTitle}>{ann.title}</Text>
-                <Text style={styles.announcementDescription}>{ann.description}</Text>
-
-                {!!ann.actionUrl && !!ann.actionButtonText && (
-                  <View style={styles.announcementActionButton}>
-                    <Text style={styles.announcementActionText}>{ann.actionButtonText}</Text>
-                    <Ionicons name="arrow-forward" size={14} color="#ffffff" style={{ marginLeft: 6 }} />
-                  </View>
-                )}
-              </ApplePressable>
+              <AnnouncementBannerItem key={ann.id} ann={ann} />
             ))}
           </View>
         )}

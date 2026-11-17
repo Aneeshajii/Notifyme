@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, memo } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import api from '../services/api';
 
-export const MyStickerOrderCard: React.FC = () => {
+export const MyStickerOrderCard: React.FC = memo(() => {
   const [order, setOrder] = useState<any>(null);
   const [hasPhysicalSub, setHasPhysicalSub] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -211,7 +211,7 @@ export const MyStickerOrderCard: React.FC = () => {
       )}
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   card: {

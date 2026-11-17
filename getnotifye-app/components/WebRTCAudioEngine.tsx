@@ -228,6 +228,18 @@ const WEBRTC_HTML = `<!DOCTYPE html>
     }
     window.preWarmMic = preWarmMic;
 
+    function ensureRemoteAudioPlaying() {
+      var remoteAudio = document.getElementById('remoteAudio');
+      if (remoteAudio && remoteAudio.srcObject) {
+        remoteAudio.muted = false;
+        remoteAudio.volume = 1.0;
+        if (remoteAudio.paused) {
+          remoteAudio.play().catch(function() {});
+        }
+      }
+    }
+    window.ensureRemoteAudioPlaying = ensureRemoteAudioPlaying;
+
     function startStatsMonitor(pc) {
       if (window.statsTimer) clearInterval(window.statsTimer);
       window.statsTimer = setInterval(async function() {
@@ -534,10 +546,10 @@ const WEBRTC_HTML = `<!DOCTYPE html>
 
     function handleSetSpeaker(speakerOn) {
       console.log('[Engine] handleSetSpeaker:', speakerOn);
-      var remoteAudio = document.getElementById('remoteAudio');
-      if (remoteAudio) {
-        remoteAudio.volume = 1.0;
-      }
+      ensureRemoteAudioPlaying();
+      setTimeout(ensureRemoteAudioPlaying, 100);
+      setTimeout(ensureRemoteAudioPlaying, 300);
+      setTimeout(ensureRemoteAudioPlaying, 600);
     }
     window.handleSetSpeaker = handleSetSpeaker;
 
@@ -625,16 +637,19 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
 
   const configureCallAudioMode = async (speakerOn: boolean, isStart = false) => {
     desiredSpeakerRef.current = speakerOn;
-    if (Platform.OS === 'android' && CallAudioRouter) {
-      try {
-        if (isStart) {
-          await CallAudioRouter.startCallAudio(speakerOn);
-        } else {
-          await CallAudioRouter.setSpeaker(speakerOn);
+    if (Platform.OS === 'android') {
+      if (CallAudioRouter) {
+        try {
+          if (isStart) {
+            await CallAudioRouter.startCallAudio(speakerOn);
+          } else {
+            await CallAudioRouter.setSpeaker(speakerOn);
+          }
+        } catch (e) {
+          console.log('[WebRTC Engine RN] CallAudioRouter failed:', e);
         }
-      } catch (e) {
-        console.log('[WebRTC Engine RN] CallAudioRouter failed:', e);
       }
+      return;
     }
 
     try {
@@ -642,7 +657,6 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
       if (AudioModule?.setAudioModeAsync) {
         await AudioModule.setAudioModeAsync({
           playsInSilentMode: true,
-          // mixWithOthers prevents Android expo-audio from claiming STREAM_MUSIC focus over WebView VOICE_COMMUNICATION
           interruptionMode: 'mixWithOthers',
           allowsRecording: true,
           shouldPlayInBackground: true,
@@ -785,7 +799,11 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
 
     setSpeaker: async (speakerOn: boolean) => {
       await configureCallAudioMode(speakerOn, false);
-      webViewRef.current?.injectJavaScript(`if (typeof handleSetSpeaker === "function") handleSetSpeaker(${speakerOn}); true;`);
+      webViewRef.current?.injectJavaScript(`
+        if (typeof handleSetSpeaker === "function") handleSetSpeaker(${speakerOn});
+        if (typeof ensureRemoteAudioPlaying === "function") ensureRemoteAudioPlaying();
+        true;
+      `);
     },
 
     addIceCandidate: (candidate: any) => {

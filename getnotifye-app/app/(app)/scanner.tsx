@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, Camera } from 'expo-camera';
@@ -18,7 +18,7 @@ export default function ScannerScreen() {
     })();
   }, []);
 
-  const handleBarCodeScanned = ({ data }: { data: string }) => {
+  const handleBarCodeScanned = useCallback(({ data }: { data: string }) => {
     if (scanned) return;
     setScanned(true);
 
@@ -54,7 +54,7 @@ export default function ScannerScreen() {
         ]
       );
     }
-  };
+  }, [scanned]);
 
   if (hasPermission === null) {
     return (

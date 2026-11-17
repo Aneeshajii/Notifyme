@@ -64,7 +64,7 @@ const getStatusSubline = (state: CallVisualState): string => {
   }
 };
 
-export const CallScreenModal: React.FC<CallScreenModalProps> = ({
+const CallScreenModalComponent: React.FC<CallScreenModalProps> = ({
   visible,
   state,
   callerName,
@@ -733,3 +733,5 @@ const styles = StyleSheet.create({
     gap: 10,
   },
 });
+
+export const CallScreenModal = React.memo(CallScreenModalComponent);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, memo } from 'react';
 import {
   Modal,
   View,
@@ -20,7 +20,7 @@ interface MobileDeliveryAddressModalProps {
   onSuccess: () => void;
 }
 
-export const MobileDeliveryAddressModal: React.FC<MobileDeliveryAddressModalProps> = ({
+const MobileDeliveryAddressModalComponent: React.FC<MobileDeliveryAddressModalProps> = ({
   visible,
   onSuccess,
 }) => {
@@ -412,4 +412,5 @@ const styles = StyleSheet.create({
   },
 });
 
+export const MobileDeliveryAddressModal = memo(MobileDeliveryAddressModalComponent);
 export default MobileDeliveryAddressModal;

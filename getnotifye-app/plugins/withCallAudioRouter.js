@@ -11,6 +11,9 @@ const PACKAGE_NAME = 'com.getnotifye.app';
 const CALL_AUDIO_MODULE_KT = `package ${PACKAGE_NAME}
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
@@ -133,6 +136,84 @@ class CallAudioRouterModule(
   }
 
   @ReactMethod
+  fun isBatteryOptimizationIgnored(promise: Promise) {
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isIgnored = pm?.isIgnoringBatteryOptimizations(appContext.packageName) ?: false
+        promise.resolve(isIgnored)
+      } else {
+        promise.resolve(true)
+      }
+    } catch (t: Throwable) {
+      promise.resolve(false)
+    }
+  }
+
+  @ReactMethod
+  fun requestIgnoreBatteryOptimization(promise: Promise) {
+    mainHandler.post {
+      try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+          val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+          if (pm != null && !pm.isIgnoringBatteryOptimizations(appContext.packageName)) {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+              data = Uri.parse("package:" + appContext.packageName)
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            appContext.startActivity(intent)
+            promise.resolve(true)
+            return@post
+          }
+        }
+        promise.resolve(false)
+      } catch (t: Throwable) {
+        try {
+          val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+          appContext.startActivity(intent)
+          promise.resolve(true)
+        } catch (_: Throwable) {
+          promise.resolve(false)
+        }
+      }
+    }
+  }
+
+  @ReactMethod
+  fun openAutostartSettings(promise: Promise) {
+    mainHandler.post {
+      try {
+        val packageName = appContext.packageName
+        val autostartIntents = arrayOf(
+          Intent().setComponent(android.content.ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")),
+          Intent().setComponent(android.content.ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
+          Intent().setComponent(android.content.ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity")),
+          Intent().setComponent(android.content.ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")),
+          Intent().setComponent(android.content.ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")),
+          Intent().setComponent(android.content.ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity")),
+          Intent().setComponent(android.content.ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity")),
+          Intent().setComponent(android.content.ComponentName("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity")),
+          Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply { data = Uri.parse("package:$packageName") }
+        )
+
+        for (intent in autostartIntents) {
+          intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          try {
+            appContext.startActivity(intent)
+            promise.resolve(true)
+            return@post
+          } catch (_: Throwable) {}
+        }
+        promise.resolve(false)
+      } catch (t: Throwable) {
+        promise.resolve(false)
+      }
+    }
+  }
+
+  @ReactMethod
   fun stopCallAudio(promise: Promise) {
     inCallActive = false
     desiredSpeakerOn = false
@@ -174,6 +255,8 @@ class CallAudioRouterModule(
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       Api31Helper.setCommunicationRoute(am, speakerOn)
     }
+
+    requestCallFocus(am)
   }
 
   private fun scheduleReinforcement() {
@@ -332,14 +415,29 @@ class CallAudioRouterModule(
   private object Api31Helper {
     fun setCommunicationRoute(am: AudioManager, speakerOn: Boolean) {
       try {
+        val devices = am.availableCommunicationDevices
         if (speakerOn) {
-          val devices = am.availableCommunicationDevices
           val speaker = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
           if (speaker != null) {
             am.setCommunicationDevice(speaker)
           }
         } else {
-          am.clearCommunicationDevice()
+          val headset = devices.firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+            it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+          }
+          if (headset != null) {
+            am.setCommunicationDevice(headset)
+          } else {
+            val earpiece = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+            if (earpiece != null) {
+              am.setCommunicationDevice(earpiece)
+            } else {
+              am.clearCommunicationDevice()
+            }
+          }
         }
       } catch (_: Throwable) {}
     }
@@ -415,6 +513,7 @@ const REQUIRED_PERMISSIONS = [
   'android.permission.VIBRATE',
   'android.permission.POST_NOTIFICATIONS',
   'android.permission.RECEIVE_BOOT_COMPLETED',
+  'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
 ];
 
 function withCallAudioRouter(config) {

@@ -1,6 +1,6 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, memo } from 'react';
 import {
-  View, Text, StyleSheet, ScrollView,
+  View, Text, StyleSheet, FlatList, ScrollView,
   Alert, RefreshControl, Modal, TextInput, ActivityIndicator, Share, Platform
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -13,6 +13,41 @@ import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 import { useRouter } from 'expo-router';
 
 const SCANNER_BASE = 'https://notifyme-pztc.vercel.app/scan';
+
+interface TagCardItemProps {
+  tag: any;
+  onSelect: (tag: any) => void;
+}
+
+const TagCardItem = memo(({ tag, onSelect }: TagCardItemProps) => {
+  return (
+    <ApplePressable activeScale={0.97} onPress={() => onSelect(tag)} style={styles.tagCard}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+        <View style={styles.tagLeft}>
+          <View style={styles.qrPreview}>
+            <QRCode value={`${SCANNER_BASE}/${tag.id}`} size={56} />
+          </View>
+          <View style={styles.tagInfo}>
+            <Text style={styles.tagName}>{tag.name}</Text>
+            <View style={[styles.statusBadge, { backgroundColor: tag.isActive ? '#dcfce7' : '#f2f2f7' }]}>
+              <View style={[styles.statusDot, { backgroundColor: tag.isActive ? '#34C759' : '#8e8e93' }]} />
+              <Text style={[styles.statusText, { color: tag.isActive ? '#15803d' : '#64748b' }]}>
+                {tag.status === 'deleted' ? 'Deleted' : (tag.isActive ? 'Active' : 'Paused')}
+              </Text>
+            </View>
+          </View>
+        </View>
+      </View>
+
+      {!tag.isActive && !!tag.adminReason && (
+        <View style={{ backgroundColor: '#fef2f2', padding: 12, borderRadius: 12, marginTop: 12, borderColor: '#fecaca', borderWidth: 1 }}>
+          <Text style={{ color: '#991b1b', fontWeight: 'bold', fontSize: 14, marginBottom: 4 }}>Notice from Admin:</Text>
+          <Text style={{ color: '#7f1d1d', fontSize: 14, lineHeight: 20 }}>{tag.adminReason}</Text>
+        </View>
+      )}
+    </ApplePressable>
+  );
+});
 
 export default function TagsScreen() {
   const { user, tags, fetchTagsAndMessages } = useAuth();
@@ -133,12 +168,12 @@ export default function TagsScreen() {
         </ApplePressable>
       </View>
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
-        contentContainerStyle={{ padding: 20, paddingTop: 8, paddingBottom: 130 }}
-      >
-        {tags.length === 0 ? (
+      {tags.length === 0 ? (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
+          contentContainerStyle={{ padding: 20, paddingTop: 8, paddingBottom: 130 }}
+        >
           <View style={styles.emptyBox}>
             <Text style={styles.emptyEmoji}>🏷️</Text>
             <Text style={styles.emptyTitle}>No QR Tags Yet</Text>
@@ -147,36 +182,21 @@ export default function TagsScreen() {
               <Text style={styles.createBtnText}>+ Create QR Tag</Text>
             </ApplePressable>
           </View>
-        ) : (
-          tags.map((tag: any) => (
-            <ApplePressable key={tag.id} activeScale={0.97} onPress={() => setSelectedTag(tag)} style={styles.tagCard}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                <View style={styles.tagLeft}>
-                  <View style={styles.qrPreview}>
-                    <QRCode value={`${SCANNER_BASE}/${tag.id}`} size={56} />
-                  </View>
-                  <View style={styles.tagInfo}>
-                    <Text style={styles.tagName}>{tag.name}</Text>
-                    <View style={[styles.statusBadge, { backgroundColor: tag.isActive ? '#dcfce7' : '#f2f2f7' }]}>
-                      <View style={[styles.statusDot, { backgroundColor: tag.isActive ? '#34C759' : '#8e8e93' }]} />
-                      <Text style={[styles.statusText, { color: tag.isActive ? '#15803d' : '#64748b' }]}>
-                        {tag.status === 'deleted' ? 'Deleted' : (tag.isActive ? 'Active' : 'Paused')}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-              </View>
-
-              {!tag.isActive && !!tag.adminReason && (
-                <View style={{ backgroundColor: '#fef2f2', padding: 12, borderRadius: 12, marginTop: 12, borderColor: '#fecaca', borderWidth: 1 }}>
-                  <Text style={{ color: '#991b1b', fontWeight: 'bold', fontSize: 14, marginBottom: 4 }}>Notice from Admin:</Text>
-                  <Text style={{ color: '#7f1d1d', fontSize: 14, lineHeight: 20 }}>{tag.adminReason}</Text>
-                </View>
-              )}
-            </ApplePressable>
-          ))
-        )}
-      </ScrollView>
+        </ScrollView>
+      ) : (
+        <FlatList
+          data={tags}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => <TagCardItem tag={item} onSelect={setSelectedTag} />}
+          contentContainerStyle={{ padding: 20, paddingTop: 8, paddingBottom: 130 }}
+          showsVerticalScrollIndicator={false}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
+          initialNumToRender={5}
+          maxToRenderPerBatch={5}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
+        />
+      )}
 
       <Modal visible={!!selectedTag} transparent animationType="fade" onRequestClose={() => setSelectedTag(null)}>
         <View style={styles.modalOverlay}>

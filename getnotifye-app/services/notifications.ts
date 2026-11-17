@@ -33,6 +33,25 @@ export function wakeDeviceScreen() {
   }
 }
 
+export async function checkAndPromptBatteryOptimization(): Promise<void> {
+  if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.requestIgnoreBatteryOptimization) {
+    try {
+      const isIgnored = await NativeModules.CallAudioRouter.isBatteryOptimizationIgnored();
+      if (!isIgnored) {
+        await NativeModules.CallAudioRouter.requestIgnoreBatteryOptimization();
+      }
+    } catch {}
+  }
+}
+
+export async function openPhoneAutostartSettings(): Promise<void> {
+  if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.openAutostartSettings) {
+    try {
+      await NativeModules.CallAudioRouter.openAutostartSettings();
+    } catch {}
+  }
+}
+
 // Configure notification behavior when app is in foreground
 Notifications.setNotificationHandler({
   handleNotification: async (notification) => {
@@ -183,7 +202,7 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
     const projectId =
       Constants?.expoConfig?.extra?.eas?.projectId ??
       Constants?.easConfig?.projectId ??
-      '460a76a6-56b6-4fcc-8898-25b5f22d71f2';
+      '3e34435b-c42a-4591-9dab-035ca16b0bb1';
 
     let pushTokenData;
     try {

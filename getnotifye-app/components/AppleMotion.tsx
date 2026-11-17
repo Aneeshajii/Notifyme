@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, memo } from 'react';
 import {
   StyleSheet,
   ViewStyle,
@@ -9,6 +9,14 @@ import {
   ViewProps,
   Animated,
 } from 'react-native';
+
+// Pre-resolve Haptics at module level to eliminate runtime require() overhead on touch down
+let HapticsModule: any = null;
+if (Platform.OS !== 'web') {
+  try {
+    HapticsModule = require('expo-haptics');
+  } catch {}
+}
 
 /**
  * Apple Human Interface Guidelines (HIG) Harmonic Oscillator Spring Constants
@@ -73,7 +81,7 @@ const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
  * Apple-style fluid pressable with direct manipulation, immediate micro-compression,
  * continuous squircle geometry, and interruptible native spring dynamics
  */
-export const ApplePressable: React.FC<ApplePressableProps> = ({
+const ApplePressableComponent: React.FC<ApplePressableProps> = ({
   onPress,
   onLongPress,
   children,
@@ -103,15 +111,8 @@ export const ApplePressable: React.FC<ApplePressableProps> = ({
       }),
     ]).start();
 
-    if (haptic && Platform.OS !== 'web') {
-      try {
-        const Haptics = require('expo-haptics');
-        if (Haptics && Haptics.impactAsync) {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-        }
-      } catch {
-        // Graceful fallback
-      }
+    if (haptic && HapticsModule && typeof HapticsModule.impactAsync === 'function') {
+      HapticsModule.impactAsync(HapticsModule.ImpactFeedbackStyle.Light).catch(() => {});
     }
   };
 
@@ -154,6 +155,8 @@ export const ApplePressable: React.FC<ApplePressableProps> = ({
   );
 };
 
+export const ApplePressable = memo(ApplePressableComponent);
+
 interface AppleCardProps extends ViewProps {
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
@@ -163,7 +166,7 @@ interface AppleCardProps extends ViewProps {
 /**
  * Apple-style continuous curvature squircle card with diffuse ambient lighting
  */
-export const AppleCard: React.FC<AppleCardProps> = ({
+const AppleCardComponent: React.FC<AppleCardProps> = ({
   children,
   style,
   glass = false,
@@ -182,6 +185,8 @@ export const AppleCard: React.FC<AppleCardProps> = ({
     </View>
   );
 };
+
+export const AppleCard = memo(AppleCardComponent);
 
 const styles = StyleSheet.create({
   squircleContainer: {
@@ -208,26 +213,37 @@ const styles = StyleSheet.create({
 });
 
 /**
- * LiquidScreen: Ambient page container with critically-damped spring entrance.
- * Prevents abrupt screen blinks and provides seamless fluid motion across all pages.
+ * LiquidScreen: Ambient page container with watery, fluid-continuous entrance.
+ * Micro-breath scale (0.992 -> 1) and gentle liquid flow (3.5dp -> 0) prevent
+ * stiffness, hesitation, and frame flickering across screen transitions.
  */
-export const LiquidScreen: React.FC<{ children: React.ReactNode; style?: StyleProp<ViewStyle> }> = ({
+const LiquidScreenComponent: React.FC<{ children: React.ReactNode; style?: StyleProp<ViewStyle> }> = ({
   children,
   style,
 }) => {
   const opacityAnim = useRef(new Animated.Value(0)).current;
-  const translateYAnim = useRef(new Animated.Value(8)).current;
+  const translateYAnim = useRef(new Animated.Value(3.5)).current;
+  const scaleAnim = useRef(new Animated.Value(0.992)).current;
 
   useEffect(() => {
     Animated.parallel([
       Animated.timing(opacityAnim, {
         toValue: 1,
-        duration: 220,
+        duration: 200,
         useNativeDriver: true,
       }),
       Animated.spring(translateYAnim, {
         toValue: 0,
-        ...ApplePhysics.criticallyDamped,
+        damping: 30,
+        stiffness: 240,
+        mass: 0.85,
+        useNativeDriver: true,
+      }),
+      Animated.spring(scaleAnim, {
+        toValue: 1,
+        damping: 28,
+        stiffness: 220,
+        mass: 0.85,
         useNativeDriver: true,
       }),
     ]).start();
@@ -236,7 +252,14 @@ export const LiquidScreen: React.FC<{ children: React.ReactNode; style?: StylePr
   return (
     <Animated.View
       style={[
-        { flex: 1, opacity: opacityAnim, transform: [{ translateY: translateYAnim }] },
+        {
+          flex: 1,
+          opacity: opacityAnim,
+          transform: [
+            { translateY: translateYAnim },
+            { scale: scaleAnim }
+          ],
+        },
         style,
       ]}
     >
@@ -244,5 +267,7 @@ export const LiquidScreen: React.FC<{ children: React.ReactNode; style?: StylePr
     </Animated.View>
   );
 };
+
+export const LiquidScreen = memo(LiquidScreenComponent);
 
 export default ApplePressable;
