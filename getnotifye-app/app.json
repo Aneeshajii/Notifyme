@@ -116,16 +116,15 @@
       ],
       "./plugins/withCallAudioRouter.js"
     ],
-    "scheme": "getnotifye",
     "experiments": {
       "typedRoutes": true
     },
     "extra": {
       "router": {},
       "eas": {
-        "projectId": "460a76a6-56b6-4fcc-8898-25b5f22d71f2"
+        "projectId": "3e34435b-c42a-4591-9dab-035ca16b0bb1"
       }
     },
-    "owner": "aneesh_at6"
+    "owner": "aneeshat6s-team"
   }
 }
