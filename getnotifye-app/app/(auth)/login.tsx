@@ -9,14 +9,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useAuth } from '../../context/AuthContext';
 import { WEB_APP_URL } from '../../constants/config';
 import * as WebBrowser from 'expo-web-browser';
-import * as Google from 'expo-auth-session/providers/google';
 import * as AppleAuthentication from 'expo-apple-authentication';
 
 import * as AuthSession from 'expo-auth-session';
 import api from '../../services/api';
 import * as SecureStore from 'expo-secure-store';
-
-WebBrowser.maybeCompleteAuthSession();
 
 export default function LoginScreen() {
   const { login, loginWithGoogle, loginWithApple, setAuthenticatedSession } = useAuth();

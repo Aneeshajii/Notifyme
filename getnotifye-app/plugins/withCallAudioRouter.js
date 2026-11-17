@@ -540,7 +540,6 @@ function withCallAudioRouter(config) {
       if (mainActivity && mainActivity.$) {
         mainActivity.$['android:showWhenLocked'] = 'true';
         mainActivity.$['android:turnScreenOn'] = 'true';
-        mainActivity.$['android:showForAllUsers'] = 'true';
       }
     }
 

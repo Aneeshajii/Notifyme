@@ -121,7 +121,7 @@ function RootLayoutNav() {
             scannerId: data.scannerId,
           };
 
-          if (isLoading) {
+          if (isLoading || !isAuthenticated) {
             pendingCallActionRef.current = {
               payload: callPayload,
               action: actionId === 'ANSWER' ? 'ANSWER' : 'RING'
@@ -148,17 +148,19 @@ function RootLayoutNav() {
             }
           }
         } else if (data.type === 'MESSAGE') {
-          // User tapped message notification -> route to inbox
-          if (data.conversationId || data.tagId) {
-            router.push({
-              pathname: '/(app)/inbox',
-              params: {
-                conversationId: data.conversationId,
-                tagId: data.tagId,
-              },
-            });
-          } else {
-            router.push('/(app)/inbox');
+          // User tapped message notification -> route to inbox only if logged in
+          if (isAuthenticated) {
+            if (data.conversationId || data.tagId) {
+              router.push({
+                pathname: '/(app)/inbox',
+                params: {
+                  conversationId: data.conversationId,
+                  tagId: data.tagId,
+                },
+              });
+            } else {
+              router.push('/(app)/inbox');
+            }
           }
         }
       } catch (e) {
@@ -168,21 +170,31 @@ function RootLayoutNav() {
 
     // 1. Cold boot from notification tap
     Notifications.getLastNotificationResponseAsync().then((response) => {
-      if (response && isMounted) {
-        const id = response.notification.request.identifier;
-        if (!handledResponses.has(id)) {
+      if (!isMounted || !response) return;
+      try {
+        const id = response.notification?.request?.identifier;
+        if (id && !handledResponses.has(id)) {
           handledResponses.add(id);
           processNotificationResponse(response);
         }
+      } catch (err) {
+        console.warn('[Push] Error processing cold boot notification:', err);
       }
+    }).catch((err) => {
+      console.warn('[Push] Error fetching last notification response:', err);
     });
 
     // 2. Notification tap or action button while app in background / foreground
     const responseSub = Notifications.addNotificationResponseReceivedListener((response) => {
-      const id = response.notification.request.identifier;
-      if (!handledResponses.has(id)) {
-        handledResponses.add(id);
-        processNotificationResponse(response);
+      if (!isMounted || !response) return;
+      try {
+        const id = response.notification?.request?.identifier;
+        if (id && !handledResponses.has(id)) {
+          handledResponses.add(id);
+          processNotificationResponse(response);
+        }
+      } catch (err) {
+        console.warn('[Push] Error processing received notification response:', err);
       }
     });
 
@@ -346,6 +358,21 @@ function RootLayoutNav() {
       <Stack.Screen name="(auth)" options={{ headerShown: false }} />
       <Stack.Screen name="(app)" options={{ headerShown: false }} />
     </Stack>
+  );
+}
+
+export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
+  return (
+    <View style={{ flex: 1, backgroundColor: '#05070a', justifyContent: 'center', alignItems: 'center', padding: 24 }}>
+      <Text style={{ color: '#ef4444', fontSize: 18, fontWeight: 'bold', marginBottom: 12 }}>An error occurred</Text>
+      <Text style={{ color: '#94a3b8', fontSize: 14, textAlign: 'center', marginBottom: 24 }}>{error?.message || 'Unexpected application error'}</Text>
+      <TouchableOpacity
+        onPress={retry}
+        style={{ backgroundColor: '#4f46e5', paddingVertical: 12, paddingHorizontal: 24, borderRadius: 12 }}
+      >
+        <Text style={{ color: '#ffffff', fontWeight: 'bold' }}>Try Again</Text>
+      </TouchableOpacity>
+    </View>
   );
 }
 
