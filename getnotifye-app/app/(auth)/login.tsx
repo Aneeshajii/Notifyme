@@ -3,6 +3,7 @@ import {
   View, Text, TextInput, TouchableOpacity, StyleSheet,
   ScrollView, KeyboardAvoidingView, Platform, Alert, ActivityIndicator, Image, Linking
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuth } from '../../context/AuthContext';
@@ -185,21 +186,18 @@ export default function LoginScreen() {
 
   return (
     <View style={styles.container}>
+      <StatusBar style="light" />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.inner}>
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
 
-
           <View style={styles.logoContainer}>
-            <View style={styles.logoBadge}>
-              <Image
-                source={require('../../assets/logo.png')}
-                style={styles.brandLogo}
-                resizeMode="contain"
-              />
-            </View>
+            <Image
+              source={require('../../assets/logo.png')}
+              style={styles.brandLogo}
+              resizeMode="contain"
+            />
+            <Text style={styles.brandTagline}>We Simplify your daily lyf</Text>
           </View>
-
-
 
           <View style={styles.card}>
             <Text style={styles.cardTitle}>
@@ -398,28 +396,21 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#07090e' },
+  container: { flex: 1, backgroundColor: '#05070a' },
   inner: { flex: 1 },
   scroll: { flexGrow: 1, justifyContent: 'center', padding: 20 },
   logoContainer: { alignItems: 'center', marginBottom: 26 },
-  logoBadge: {
-    backgroundColor: '#000000',
-    paddingHorizontal: 24,
-    paddingVertical: 14,
-    borderRadius: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.5,
-    shadowRadius: 16,
-    elevation: 8,
+  brandLogo: { width: 220, height: 60 },
+  brandTagline: {
+    color: '#94a3b8',
+    fontSize: 13.5,
+    fontStyle: 'italic',
+    fontWeight: '600',
+    marginTop: 8,
+    letterSpacing: 0.5,
   },
-  brandLogo: { width: 180, height: 50 },
   card: {
-    backgroundColor: '#111726',
+    backgroundColor: '#0e1422',
     borderRadius: 24,
     padding: 26,
     borderWidth: 1,
