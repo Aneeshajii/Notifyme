@@ -176,6 +176,17 @@ async function resolveCallTagAndBlock({ tagId, userToCall, scannerId }) {
   }
 
   let tag = cached && cached.expiresAt > Date.now() ? cached.tag : null;
+
+  // 1. Fast Redis cache lookup
+  if (!tag && redis && redis.status === 'ready') {
+    try {
+      const redisCached = await redis.get(`tag:meta:${key}`);
+      if (redisCached) {
+        tag = JSON.parse(redisCached);
+      }
+    } catch {}
+  }
+
   const tagInclude = { owner: { select: { id: true, allowAudioCalls: true } } };
   if (!tag) {
     if (tagId) {
@@ -185,15 +196,37 @@ async function resolveCallTagAndBlock({ tagId, userToCall, scannerId }) {
     if (!tag && userToCall) {
       tag = await prisma.tag.findFirst({ where: { ownerId: userToCall }, include: tagInclude });
     }
+    // Cache to Redis with 60s TTL if found
+    if (tag && redis && redis.status === 'ready') {
+      try {
+        await redis.setex(`tag:meta:${key}`, 60, JSON.stringify(tag));
+      } catch {}
+    }
   }
   if (!tag) return { tag: null, isBlocked: false };
 
   let isBlocked = false;
   if (scannerId) {
-    const blocked = await prisma.blockedScanner.findUnique({
-      where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId } }
-    });
-    isBlocked = Boolean(blocked);
+    const blockKey = `block:${tag.ownerId}:${scannerId}`;
+    if (redis && redis.status === 'ready') {
+      try {
+        const cachedBlock = await redis.get(blockKey);
+        if (cachedBlock !== null) {
+          isBlocked = cachedBlock === '1';
+        }
+      } catch {}
+    }
+    if (!isBlocked) {
+      const blocked = await prisma.blockedScanner.findUnique({
+        where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId } }
+      });
+      isBlocked = Boolean(blocked);
+      if (redis && redis.status === 'ready') {
+        try {
+          await redis.setex(blockKey, 60, isBlocked ? '1' : '0');
+        } catch {}
+      }
+    }
   }
 
   const entry = cached && cached.expiresAt > Date.now()
@@ -224,6 +257,55 @@ function findCallSession({ callId, socketId, userId } = {}) {
   return null;
 }
 app.set('findCallSession', findCallSession);
+app.set('redis', redis);
+
+async function syncCallToRedis(session, ttlSeconds = 120) {
+  if (!session || !redis || redis.status !== 'ready') return;
+  try {
+    const payload = JSON.stringify({
+      callId: session.callId,
+      callerSocketId: session.callerSocketId,
+      recipientSocketId: session.recipientSocketId,
+      scannerId: session.scannerId,
+      tagId: session.tagId,
+      ownerId: session.ownerId,
+      tagName: session.tagName,
+      status: session.status,
+      startedAt: session.startedAt,
+      signalData: session.signalData,
+      answerSignal: session.answerSignal,
+      callerCandidates: session.callerCandidates,
+      recipientCandidates: session.recipientCandidates
+    });
+    await redis.setex(`call:active:${session.callId}`, ttlSeconds, payload);
+    if (session.tagId) {
+      await redis.setex(`call:tag:${session.tagId}`, ttlSeconds, session.callId);
+    }
+  } catch (err) {
+    console.warn('[Redis] syncCallToRedis error:', err.message);
+  }
+}
+app.set('syncCallToRedis', syncCallToRedis);
+
+async function removeCallFromRedis(sessionOrCallId, tagId) {
+  if (!redis || redis.status !== 'ready') return;
+  try {
+    const callId = typeof sessionOrCallId === 'string' ? sessionOrCallId : sessionOrCallId?.callId;
+    const actualTagId = tagId || (typeof sessionOrCallId === 'object' ? sessionOrCallId?.tagId : null);
+    if (callId) {
+      await redis.del(`call:active:${callId}`);
+    }
+    if (actualTagId) {
+      const mappedCallId = await redis.get(`call:tag:${actualTagId}`);
+      if (mappedCallId === callId) {
+        await redis.del(`call:tag:${actualTagId}`);
+      }
+    }
+  } catch (err) {
+    console.warn('[Redis] removeCallFromRedis error:', err.message);
+  }
+}
+app.set('removeCallFromRedis', removeCallFromRedis);
 
 function appendUniqueCandidate(list, candidate) {
   if (!Array.isArray(list) || !candidate) return;
@@ -388,11 +470,28 @@ app.set('recordCallEvent', recordCallEvent);
       }
 
       // Prevent concurrent call collisions on the same vehicle tag
+      let tagIsBusy = false;
       const existingActiveCall = [...activeCalls.values()].find(
           c => c.tagId === tag.id && (c.status === 'ringing' || c.status === 'connected' || c.status === 'answered') && !c.logged
       );
       if (existingActiveCall && existingActiveCall.callerSocketId !== socket.id) {
-          console.log(`Tag ${tag.id} is already in an active call (${existingActiveCall.callId})`);
+          tagIsBusy = true;
+      } else if (redis && redis.status === 'ready') {
+          try {
+              const activeCallIdInRedis = await redis.get(`call:tag:${tag.id}`);
+              if (activeCallIdInRedis && (!existingActiveCall || existingActiveCall.callId !== activeCallIdInRedis)) {
+                  const sessionRaw = await redis.get(`call:active:${activeCallIdInRedis}`);
+                  if (sessionRaw) {
+                      const s = JSON.parse(sessionRaw);
+                      if (s.callerSocketId !== socket.id && (s.status === 'ringing' || s.status === 'connected' || s.status === 'answered')) {
+                          tagIsBusy = true;
+                      }
+                  }
+              }
+          } catch {}
+      }
+      if (tagIsBusy) {
+          console.log(`Tag ${tag.id} is already in an active call`);
           return io.to(data.callerId || socket.id).emit('call-rejected', {
               reason: 'Vehicle owner is currently on another call. Please try again shortly.'
           });
@@ -418,6 +517,7 @@ app.set('recordCallEvent', recordCallEvent);
         const prev = activeCalls.get(socket.id);
         if (prev.ringingTimer) clearTimeout(prev.ringingTimer);
         activeCalls.delete(socket.id);
+        removeCallFromRedis(prev);
       }
 
       const callId = `call_${Date.now()}_${Math.random().toString(36).substr(2, 8)}`;
@@ -440,6 +540,7 @@ app.set('recordCallEvent', recordCallEvent);
       // 1. Store session in activeCalls with signalData preserved
       session.signalData = data.signalData;
       activeCalls.set(socket.id, session);
+      syncCallToRedis(session, 120);
 
       // 2. Always emit incoming-call to the owner's socket room so any connected socket rings immediately
       io.to(ownerIdStr).to(`user-room-${ownerIdStr}`).emit('incoming-call', {
@@ -526,6 +627,7 @@ app.set('recordCallEvent', recordCallEvent);
             }).catch(() => {});
           } catch (e) {}
           activeCalls.delete(cur.callerSocketId);
+          removeCallFromRedis(cur);
         }
       }, 45000);
     } catch (e) {
@@ -544,6 +646,7 @@ app.set('recordCallEvent', recordCallEvent);
       }
       session.status = 'answered';
       session.recipientSocketId = socket.id;
+      syncCallToRedis(session, 120);
     }
     const targetCaller = session?.callerSocketId || data?.callerId;
     if (targetCaller) {
@@ -566,6 +669,7 @@ app.set('recordCallEvent', recordCallEvent);
       }
       session.callerSocketId = socket.id;
       activeCalls.set(socket.id, session);
+      syncCallToRedis(session, session.status === 'connected' ? 7200 : 120);
       if (session.disconnectTimer) {
         clearTimeout(session.disconnectTimer);
         session.disconnectTimer = null;
@@ -585,6 +689,7 @@ app.set('recordCallEvent', recordCallEvent);
       }
     } else {
       session.recipientSocketId = socket.id;
+      syncCallToRedis(session, session.status === 'connected' ? 7200 : 120);
       if (Array.isArray(session.callerCandidates)) {
         for (const cand of session.callerCandidates) {
           socket.emit('ice-candidate', { callId: session.callId, candidate: cand, from: session.callerSocketId });
@@ -607,6 +712,7 @@ app.set('recordCallEvent', recordCallEvent);
       if (!session.startedAt) session.startedAt = Date.now();
       session.recipientSocketId = socket.id;
       session.answerSignal = signalData;
+      syncCallToRedis(session, 7200);
 
       // Ensure answering socket also has all caller ICE candidates gathered while ringing
       if (Array.isArray(session.callerCandidates)) {
@@ -677,6 +783,7 @@ app.set('recordCallEvent', recordCallEvent);
         duration: 0
       });
       activeCalls.delete(session.callerSocketId);
+      removeCallFromRedis(session);
     }
     const target = session?.callerSocketId || data?.callerId;
     if (target) {
@@ -714,6 +821,9 @@ app.set('recordCallEvent', recordCallEvent);
         duration
       });
       activeCalls.delete(session.callerSocketId);
+      removeCallFromRedis(session);
+    } else if (callId) {
+      removeCallFromRedis(callId, data?.tagId);
     }
 
     if (session) {
@@ -810,6 +920,7 @@ app.set('recordCallEvent', recordCallEvent);
           from: socket.id
         });
       }
+      syncCallToRedis(session, session.status === 'connected' ? 7200 : 120);
       return;
     }
 
@@ -846,6 +957,7 @@ app.set('recordCallEvent', recordCallEvent);
           const oStr = check.ownerId.toString();
           io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', { callId: check.callId });
           activeCalls.delete(socket.id);
+          removeCallFromRedis(check);
         }
       }, graceMs);
     }
@@ -883,6 +995,7 @@ app.set('recordCallEvent', recordCallEvent);
               });
               io.to(s.callerSocketId).emit('call-ended', { callId: s.callId });
               activeCalls.delete(s.callerSocketId);
+              removeCallFromRedis(s);
             }
           }, 20000);
         }

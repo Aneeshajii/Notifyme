@@ -104,7 +104,16 @@ router.get('/ice-servers', iceServersLimiter, async (req, res) => {
 router.get('/session/:callId', async (req, res) => {
     try {
         const findCallSession = req.app.get('findCallSession');
-        const session = findCallSession ? findCallSession({ callId: req.params.callId }) : null;
+        let session = findCallSession ? findCallSession({ callId: req.params.callId }) : null;
+        if (!session) {
+            const redis = req.app.get('redis') || require('../redisClient');
+            if (redis && redis.status === 'ready') {
+                try {
+                    const raw = await redis.get(`call:active:${req.params.callId}`);
+                    if (raw) session = JSON.parse(raw);
+                } catch {}
+            }
+        }
         if (!session) {
             return res.json({ active: false });
         }
@@ -237,6 +246,8 @@ router.post('/reject', async (req, res) => {
                 });
             }
             if (activeCalls) activeCalls.delete(session.callerSocketId);
+            const removeCallFromRedis = req.app.get('removeCallFromRedis');
+            if (removeCallFromRedis) removeCallFromRedis(session);
         }
         const target = session?.callerSocketId || callerId;
         if (target && io) {
@@ -262,6 +273,8 @@ router.post('/answer', async (req, res) => {
                 session.ringingTimer = null;
             }
             session.status = 'answered';
+            const syncCallToRedis = req.app.get('syncCallToRedis');
+            if (syncCallToRedis) syncCallToRedis(session, 120);
         }
         const target = session?.callerSocketId || callerId;
         if (target && io) {
@@ -299,6 +312,8 @@ router.post('/answer-sdp', async (req, res) => {
             session.status = 'connected';
             if (!session.startedAt) session.startedAt = Date.now();
             session.answerSignal = signalData;
+            const syncCallToRedis = req.app.get('syncCallToRedis');
+            if (syncCallToRedis) syncCallToRedis(session, 7200);
         }
         const target = session?.callerSocketId || callerId;
         if (target && io) {
@@ -407,6 +422,8 @@ router.post('/end', async (req, res) => {
                 }
             }
             if (activeCalls) activeCalls.delete(session.callerSocketId);
+            const removeCallFromRedis = req.app.get('removeCallFromRedis');
+            if (removeCallFromRedis) removeCallFromRedis(session);
         }
 
         if (session) {

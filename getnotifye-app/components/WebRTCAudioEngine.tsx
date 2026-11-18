@@ -350,6 +350,8 @@ const WEBRTC_HTML = `<!DOCTYPE html>
             ensureRemoteAudioPlaying();
             startStatsMonitor(pc);
             sendMessage('CONNECTED', {});
+          } else if (pc.connectionState === 'disconnected') {
+            sendMessage('STATE', { state: 'reconnecting' });
           }
         };
 
@@ -359,6 +361,11 @@ const WEBRTC_HTML = `<!DOCTYPE html>
             ensureRemoteAudioPlaying();
             startStatsMonitor(pc);
             sendMessage('CONNECTED', {});
+            sendMessage('STATE', { state: 'connected' });
+          } else if (pc.iceConnectionState === 'disconnected') {
+            sendMessage('STATE', { state: 'reconnecting' });
+          } else if (pc.iceConnectionState === 'failed') {
+            sendMessage('STATE', { state: 'failed' });
           }
         };
 
