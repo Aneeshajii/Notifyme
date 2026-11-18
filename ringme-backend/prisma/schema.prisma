@@ -151,6 +151,8 @@ model Tag {
   calls        CallLog[]
   scans        ScanHistory[]
   conversations Conversation[]
+
+  @@index([ownerId])
 }
 
 model Conversation {
@@ -196,6 +198,9 @@ model CallLog {
   duration     Int?      // Duration in seconds
   createdAt    DateTime  @default(now())
   endedAt      DateTime?
+
+  @@index([tagId])
+  @@index([createdAt])
 }
 
 model Payment {
@@ -286,6 +291,9 @@ model Notification {
   type         String    // system, scan, message, subscription
   isRead       Boolean   @default(false)
   createdAt    DateTime  @default(now())
+
+  @@index([userId])
+  @@index([createdAt])
 }
 
 model FamilyShare {
@@ -315,6 +323,8 @@ model PushSubscription {
   p256dh    String
   auth      String
   createdAt DateTime @default(now())
+
+  @@index([userId])
 }
 
 model Announcement {
