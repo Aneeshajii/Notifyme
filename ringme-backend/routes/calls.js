@@ -4,6 +4,19 @@ const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 const { verifyToken } = require('../middleware/auth');
 const https = require('https');
+const rateLimit = require('express-rate-limit');
+
+const iceServersLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000,
+    max: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun.cloudflare.com:3478' }
+    ]}
+});
 
 const DEFAULT_ICE_SERVERS = [
     { urls: 'stun:stun.l.google.com:19302' },
@@ -77,8 +90,8 @@ function fetchJson(url, timeoutMs = 3000) {
     });
 }
 
-// GET /api/calls/ice-servers - Provide live STUN/TURN servers dynamically without app rebuilds
-router.get('/ice-servers', async (req, res) => {
+// GET /api/calls/ice-servers - Provide live STUN/TURN servers dynamically without app rebuilds (rate-limited)
+router.get('/ice-servers', iceServersLimiter, async (req, res) => {
     try {
         const servers = await resolveIceServers();
         return res.json({ iceServers: servers });
