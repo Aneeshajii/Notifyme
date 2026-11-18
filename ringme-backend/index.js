@@ -166,20 +166,6 @@ io.on('connection', (socket) => {
 const activeCalls = new Map();
 app.set('activeCalls', activeCalls);
 
-// Anti-spam sliding-window rate limiter for call attempts (max 4 calls per 10 mins per scanner/tag)
-const callRateLimiter = new Map();
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, timestamps] of callRateLimiter.entries()) {
-    const valid = timestamps.filter(ts => now - ts < 10 * 60 * 1000);
-    if (valid.length === 0) {
-      callRateLimiter.delete(key);
-    } else {
-      callRateLimiter.set(key, valid);
-    }
-  }
-}, 5 * 60 * 1000);
-
 // Short-lived call-initiation cache (5s) so call-ringing -> call-owner skips duplicate sequential DB queries
 const callTagCache = new Map();
 async function resolveCallTagAndBlock({ tagId, userToCall, scannerId }) {
@@ -401,21 +387,7 @@ app.set('recordCallEvent', recordCallEvent);
           return io.to(data.callerId || socket.id).emit('owner-offline');
       }
 
-      // 1. Anti-spam rate limiting: Max 4 calls per scanner on this vehicle tag per 10 minutes
-      const rateLimitKey = `${callerScannerId}:${tag.id}`;
-      const now = Date.now();
-      let callHistory = callRateLimiter.get(rateLimitKey) || [];
-      callHistory = callHistory.filter(ts => now - ts < 10 * 60 * 1000);
-      if (callHistory.length >= 4) {
-          console.log(`Call rate limit exceeded for scanner ${callerScannerId} on tag ${tag.id}`);
-          return io.to(data.callerId || socket.id).emit('call-rejected', {
-              reason: 'Too many call attempts. Please wait a few minutes before trying again.'
-          });
-      }
-      callHistory.push(now);
-      callRateLimiter.set(rateLimitKey, callHistory);
-
-      // 2. Prevent concurrent call collisions on the same vehicle tag
+      // Prevent concurrent call collisions on the same vehicle tag
       const existingActiveCall = [...activeCalls.values()].find(
           c => c.tagId === tag.id && (c.status === 'ringing' || c.status === 'connected' || c.status === 'answered') && !c.logged
       );
