@@ -240,6 +240,29 @@ const WEBRTC_HTML = `<!DOCTYPE html>
     }
     window.ensureRemoteAudioPlaying = ensureRemoteAudioPlaying;
 
+    var prevInboundPacketsLost = 0;
+    var prevInboundPacketsReceived = 0;
+    var currentAdaptiveBitrate = 48000;
+
+    function adaptBitrate(pc, targetBitrate) {
+      if (currentAdaptiveBitrate === targetBitrate) return;
+      currentAdaptiveBitrate = targetBitrate;
+      try {
+        if (pc.getSenders) {
+          pc.getSenders().forEach(function(sender) {
+            if (sender.track && sender.track.kind === 'audio' && sender.getParameters && sender.setParameters) {
+              try {
+                var params = sender.getParameters();
+                if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+                params.encodings[0].maxBitrate = targetBitrate;
+                sender.setParameters(params).catch(function() {});
+              } catch(e) {}
+            }
+          });
+        }
+      } catch(e) {}
+    }
+
     function startStatsMonitor(pc) {
       if (window.statsTimer) clearInterval(window.statsTimer);
       window.statsTimer = setInterval(async function() {
@@ -263,16 +286,37 @@ const WEBRTC_HTML = `<!DOCTYPE html>
             }
           });
           if (inbound || outbound) {
+            var currentLost = inbound ? (inbound.packetsLost || 0) : 0;
+            var currentRecv = inbound ? (inbound.packetsReceived || 0) : 0;
+            var deltaLost = Math.max(0, currentLost - prevInboundPacketsLost);
+            var deltaRecv = Math.max(0, currentRecv - prevInboundPacketsReceived);
+            prevInboundPacketsLost = currentLost;
+            prevInboundPacketsReceived = currentRecv;
+
+            var lossRate = (deltaLost + deltaRecv > 20) ? (deltaLost / (deltaLost + deltaRecv)) : 0;
+            var rtt = pair && pair.rttMs != null ? pair.rttMs : 0;
+
+            // Adaptive bitrate adjustments for mobile cellular stability
+            if (lossRate > 0.08 || rtt > 380) {
+              adaptBitrate(pc, 24000);
+            } else if (lossRate > 0.03 || rtt > 220) {
+              adaptBitrate(pc, 32000);
+            } else if (lossRate < 0.01 && rtt < 160) {
+              adaptBitrate(pc, 48000);
+            }
+
             window.__lastVoipStats = {
               rttMs: pair ? pair.rttMs : null,
               pair: pair,
-              packetsLost: inbound ? inbound.packetsLost : 0,
-              packetsReceived: inbound ? inbound.packetsReceived : 0,
+              packetsLost: currentLost,
+              packetsReceived: currentRecv,
               jitterMs: inbound && inbound.jitter != null ? Math.round(inbound.jitter * 1000) : null,
               concealedSamples: inbound ? inbound.concealedSamples : 0,
               bytesSent: outbound ? outbound.bytesSent : 0,
-              bytesReceived: inbound ? inbound.bytesReceived : 0
+              bytesReceived: inbound ? inbound.bytesReceived : 0,
+              adaptiveBitrate: currentAdaptiveBitrate
             };
+            sendMessage('STATS', window.__lastVoipStats);
           }
         } catch(e) {}
       }, 5000);
@@ -563,6 +607,9 @@ const WEBRTC_HTML = `<!DOCTYPE html>
     function handleEndCall() {
       window.isConnecting = false;
       pendingCandidates = [];
+      prevInboundPacketsLost = 0;
+      prevInboundPacketsReceived = 0;
+      currentAdaptiveBitrate = 48000;
       if (window.statsTimer) {
         clearInterval(window.statsTimer);
         window.statsTimer = null;
@@ -863,6 +910,8 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
         onCallConnected();
       } else if (data.type === 'STATE') {
         onConnectionStateChange(data.state);
+      } else if (data.type === 'STATS') {
+        // Monitored network health stats from WebRTC peer connection
       } else if (data.type === 'ERROR') {
         console.error('[WebRTC Engine RN] Error received:', data.message);
         isConnectingRef.current = false;

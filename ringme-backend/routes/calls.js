@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
+const prisma = require('../prismaClient');
+
 const { verifyToken } = require('../middleware/auth');
 const https = require('https');
 const rateLimit = require('express-rate-limit');

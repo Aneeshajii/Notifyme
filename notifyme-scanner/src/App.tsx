@@ -791,6 +791,9 @@ function ScannerProfile() {
         let lastStatsTs = 0;
         let lastBytesSent = 0;
         let lastBytesRecv = 0;
+        let lastInboundLost = 0;
+        let lastInboundRecv = 0;
+        let currentScannerAdaptiveBitrate = 48000;
         if (statsIntervalRef.current) clearInterval(statsIntervalRef.current);
         statsIntervalRef.current = setInterval(async () => {
           if (!pc || pc.connectionState === 'closed' || (pc.iceConnectionState !== 'connected' && pc.iceConnectionState !== 'completed')) return;
@@ -821,6 +824,35 @@ function ScannerProfile() {
                 snap.rttMs = stat.currentRoundTripTime ? +(stat.currentRoundTripTime * 1000).toFixed(1) : 0;
               }
             });
+
+            const deltaLost = Math.max(0, (snap.packetsLost || 0) - lastInboundLost);
+            const deltaRecv = Math.max(0, (snap.packetsReceived || 0) - lastInboundRecv);
+            lastInboundLost = snap.packetsLost || 0;
+            lastInboundRecv = snap.packetsReceived || 0;
+            const lossRate = (deltaLost + deltaRecv > 20) ? (deltaLost / (deltaLost + deltaRecv)) : 0;
+            const rtt = snap.rttMs || 0;
+
+            let targetBitrate = 48000;
+            if (lossRate > 0.08 || rtt > 380) {
+              targetBitrate = 24000;
+            } else if (lossRate > 0.03 || rtt > 220) {
+              targetBitrate = 32000;
+            }
+
+            if (targetBitrate !== currentScannerAdaptiveBitrate) {
+              currentScannerAdaptiveBitrate = targetBitrate;
+              for (const sender of pc.getSenders()) {
+                if (sender.track?.kind === 'audio' && typeof sender.getParameters === 'function') {
+                  try {
+                    const params = sender.getParameters();
+                    if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+                    params.encodings[0].maxBitrate = targetBitrate;
+                    sender.setParameters(params).catch(() => {});
+                  } catch {}
+                }
+              }
+            }
+
             (window as any).__voipStats = snap;
           } catch {}
         }, 5000);
@@ -958,7 +990,16 @@ function ScannerProfile() {
             playPromise.then(() => {
               console.log('[VoIP Scanner] HTML5 remote audio playing successfully');
             }).catch(e => {
-              console.warn('[VoIP Scanner] HTML5 audio play error:', e);
+              console.warn('[VoIP Scanner] HTML5 audio play error (attaching touch-unlock listener):', e);
+              const unlockOnTouch = () => {
+                if (ownerAudio.current && ownerAudio.current.paused && ownerAudio.current.srcObject) {
+                  ownerAudio.current.play().catch(() => {});
+                }
+                window.removeEventListener('touchstart', unlockOnTouch);
+                window.removeEventListener('click', unlockOnTouch);
+              };
+              window.addEventListener('touchstart', unlockOnTouch, { passive: true });
+              window.addEventListener('click', unlockOnTouch, { passive: true });
             });
           }
         }
