@@ -281,17 +281,21 @@ async function syncCallToRedis(session, ttlSeconds = 120) {
     if (session.tagId) {
       await redis.setex(`call:tag:${session.tagId}`, ttlSeconds, session.callId);
     }
+    if (session.ownerId) {
+      await redis.setex(`call:user:${session.ownerId}`, ttlSeconds, session.callId);
+    }
   } catch (err) {
     console.warn('[Redis] syncCallToRedis error:', err.message);
   }
 }
 app.set('syncCallToRedis', syncCallToRedis);
 
-async function removeCallFromRedis(sessionOrCallId, tagId) {
+async function removeCallFromRedis(sessionOrCallId, tagId, ownerId) {
   if (!redis || redis.status !== 'ready') return;
   try {
     const callId = typeof sessionOrCallId === 'string' ? sessionOrCallId : sessionOrCallId?.callId;
     const actualTagId = tagId || (typeof sessionOrCallId === 'object' ? sessionOrCallId?.tagId : null);
+    const actualOwnerId = ownerId || (typeof sessionOrCallId === 'object' ? sessionOrCallId?.ownerId : null);
     if (callId) {
       await redis.del(`call:active:${callId}`);
     }
@@ -299,6 +303,12 @@ async function removeCallFromRedis(sessionOrCallId, tagId) {
       const mappedCallId = await redis.get(`call:tag:${actualTagId}`);
       if (mappedCallId === callId) {
         await redis.del(`call:tag:${actualTagId}`);
+      }
+    }
+    if (actualOwnerId) {
+      const userMappedCallId = await redis.get(`call:user:${actualOwnerId}`);
+      if (userMappedCallId === callId) {
+        await redis.del(`call:user:${actualOwnerId}`);
       }
     }
   } catch (err) {
@@ -321,8 +331,24 @@ function appendUniqueCandidate(list, candidate) {
 }
 app.set('appendUniqueCandidate', appendUniqueCandidate);
 
-function deliverPendingCallsToOwner(targetSocket, ownerIdStr) {
-  const ownerCalls = [...activeCalls.values()].filter(c => c.ownerId && c.ownerId.toString() === ownerIdStr && !c.logged);
+async function deliverPendingCallsToOwner(targetSocket, ownerIdStr) {
+  let ownerCalls = [...activeCalls.values()].filter(c => c.ownerId && c.ownerId.toString() === ownerIdStr && !c.logged);
+  if (ownerCalls.length === 0 && redis && redis.status === 'ready') {
+    try {
+      const activeCallId = await redis.get(`call:user:${ownerIdStr}`);
+      if (activeCallId) {
+        const raw = await redis.get(`call:active:${activeCallId}`);
+        if (raw) {
+          const s = JSON.parse(raw);
+          if (s && !s.logged && (s.status === 'ringing' || s.status === 'answered')) {
+            ownerCalls = [s];
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('[Redis] deliverPendingCallsToOwner redis lookup error:', e.message);
+    }
+  }
   for (const c of ownerCalls) {
     if (c.disconnectTimer) {
       clearTimeout(c.disconnectTimer);

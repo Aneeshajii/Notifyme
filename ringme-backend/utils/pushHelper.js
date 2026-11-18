@@ -166,27 +166,28 @@ async function sendUserPushNotification(userId, { title, body, data = {}, channe
 
         // 2. Send to Expo Mobile Devices (High Priority with Sound & Heads-Up Alert)
         if (expoTokens.length > 0) {
-            const isCall = channelId === 'calls' || data?.type === 'CALL';
+            const isCallCancellation = data?.type === 'CALL_ENDED' || data?.type === 'CALL_CANCELLED';
+            const isIncomingCall = data?.type === 'CALL';
             const expoMessages = expoTokens.map(sub => {
                 const msg = {
                     to: sub.endpoint,
                     title,
                     body,
-                    sound: isCall ? 'ringtone.wav' : 'default',
+                    sound: isIncomingCall ? 'ringtone.wav' : (isCallCancellation ? null : 'default'),
                     priority: priority === 'high' ? 'high' : 'normal',
-                    channelId: channelId,
-                    _displayInForeground: true,
+                    channelId: isCallCancellation ? 'default' : channelId,
+                    _displayInForeground: !isCallCancellation,
                     data: {
                         ...data,
                         title,
                         body
                     }
                 };
-                const assignedCategory = categoryId || (isCall ? 'call_actions' : undefined);
+                const assignedCategory = isCallCancellation ? undefined : (categoryId || (isIncomingCall ? 'call_actions' : undefined));
                 if (assignedCategory) {
                     msg.categoryId = assignedCategory;
                 }
-                const assignedTtl = ttl || (isCall ? 45 : undefined);
+                const assignedTtl = isCallCancellation ? 10 : (ttl || (isIncomingCall ? 45 : undefined));
                 if (assignedTtl) {
                     msg.ttl = assignedTtl;
                 }
