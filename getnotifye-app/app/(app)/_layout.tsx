@@ -134,6 +134,15 @@ export default function AppLayout() {
           callOfferFetchingRef.current = incomingCall.callId;
           api.get(`/calls/session/${incomingCall.callId}`).then((res) => {
             const data = res.data;
+            if (data && !data.active) {
+              setCallState('ended');
+              setTimeout(() => {
+                setIncomingCall(null);
+                setCallAccepted(false);
+                setCallState('idle');
+              }, 1200);
+              return;
+            }
             if (data?.active && data?.signal) {
               setIncomingCall((prev: any) => prev ? {
                 ...prev,
@@ -147,7 +156,10 @@ export default function AppLayout() {
                 });
               }
             }
-          }).catch(() => {});
+          }).catch((err) => {
+            console.warn('[VoIP RN] Error fetching call session, resetting fetch ref to retry:', err?.message || err);
+            callOfferFetchingRef.current = null;
+          });
         }
         return;
       }
@@ -380,8 +392,19 @@ export default function AppLayout() {
   useEffect(() => {
     let soundObj: any = null;
     let isCancelled = false;
+    let autoMissTimer: any = null;
 
     if (incomingCall && !callAccepted && (callState === 'idle' || callState === 'ringing')) {
+      autoMissTimer = setTimeout(() => {
+        console.log('[VoIP RN] Ringing timeout reached without answer, clearing incoming call');
+        setCallState('ended');
+        setTimeout(() => {
+          setIncomingCall(null);
+          setCallAccepted(false);
+          setCallState('idle');
+        }, 1200);
+      }, 50000);
+
       try {
         Vibration.vibrate([500, 1000, 500, 1000], true);
       } catch {}
@@ -418,6 +441,7 @@ export default function AppLayout() {
 
     return () => {
       isCancelled = true;
+      if (autoMissTimer) clearTimeout(autoMissTimer);
       try {
         Vibration.cancel();
       } catch {}
