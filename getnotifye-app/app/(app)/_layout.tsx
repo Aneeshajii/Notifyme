@@ -98,7 +98,14 @@ export default function AppLayout() {
 
   useEffect(() => {
     incomingCallRef.current = incomingCall;
-  }, [incomingCall]);
+    if (incomingCall?.callId && !callAccepted) {
+      api.get('/calls/ice-servers').then((res) => {
+        if (Array.isArray(res.data?.iceServers) && res.data.iceServers.length > 0) {
+          audioEngineRef.current?.setIceServers(res.data.iceServers);
+        }
+      }).catch(() => {});
+    }
+  }, [incomingCall, callAccepted]);
 
   useEffect(() => {
     socketRef.current = socket;

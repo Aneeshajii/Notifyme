@@ -34,7 +34,23 @@ async function resolveIceServers() {
         return cachedIceServers;
     }
 
+    const redis = require('../redisClient');
+    if (redis && redis.status === 'ready') {
+        try {
+            const redisCached = await redis.get('ice:servers:cached');
+            if (redisCached) {
+                const parsed = JSON.parse(redisCached);
+                if (Array.isArray(parsed) && parsed.length > 0) {
+                    cachedIceServers = parsed;
+                    cachedIceExpiresAt = now + 4 * 60 * 1000;
+                    return parsed;
+                }
+            }
+        } catch {}
+    }
+
     let servers = [...DEFAULT_ICE_SERVERS];
+    let fetchSucceeded = false;
 
     if (process.env.METERED_DOMAIN && process.env.METERED_API_KEY) {
         try {
@@ -43,6 +59,7 @@ async function resolveIceServers() {
             const meteredServers = await fetchJson(url, 3000);
             if (Array.isArray(meteredServers) && meteredServers.length > 0) {
                 servers = [...DEFAULT_ICE_SERVERS, ...meteredServers];
+                fetchSucceeded = true;
             }
         } catch (err) {
             console.warn('[ICE] Metered TURN fetch failed, using fallback servers:', err.message);
@@ -55,11 +72,19 @@ async function resolveIceServers() {
         }));
         if (turnList.length > 0) {
             servers = [...DEFAULT_ICE_SERVERS, ...turnList];
+            fetchSucceeded = true;
         }
     }
 
     cachedIceServers = servers;
-    cachedIceExpiresAt = now + 5 * 60 * 1000;
+    cachedIceExpiresAt = now + (fetchSucceeded ? 5 * 60 * 1000 : 20 * 1000);
+
+    if (fetchSucceeded && redis && redis.status === 'ready') {
+        try {
+            await redis.setex('ice:servers:cached', 300, JSON.stringify(servers));
+        } catch {}
+    }
+
     return servers;
 }
 
