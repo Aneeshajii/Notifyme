@@ -5,6 +5,17 @@ const prisma = require('../prismaClient');
 const { verifyToken } = require('../middleware/auth');
 const https = require('https');
 const rateLimit = require('express-rate-limit');
+const exotelService = require('../services/exotelService');
+
+const cellularCallLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many cellular call attempts. Please wait a few minutes before trying again.' }
+});
+
+const recentCellularCalls = new Map();
 
 const iceServersLimiter = rateLimit({
     windowMs: 5 * 60 * 1000,
@@ -464,5 +475,187 @@ router.post('/end', async (req, res) => {
         res.status(500).json({ error: error.message });
     }
 });
+
+// POST /api/calls/cellular-call - Direct cellular call via Exotel number masking
+router.post('/cellular-call', cellularCallLimiter, async (req, res) => {
+    try {
+        const { tagId, callerPhone, scannerId } = req.body;
+        if (!tagId || !callerPhone) {
+            return res.status(400).json({ error: 'tagId and callerPhone are required' });
+        }
+
+        const normCaller = exotelService.normalizeIndianPhone(callerPhone);
+        if (!normCaller) {
+            return res.status(400).json({ error: 'Please enter a valid 10-digit Indian mobile number.' });
+        }
+
+        // Resolve Tag & Owner
+        let tag = await prisma.tag.findUnique({
+            where: { id: tagId },
+            include: { owner: true }
+        });
+        if (!tag) {
+            tag = await prisma.tag.findUnique({
+                where: { tagId: tagId },
+                include: { owner: true }
+            });
+        }
+        if (!tag) {
+            return res.status(404).json({ error: 'Tag not found' });
+        }
+
+        if (tag.status === 'dnd' || tag.status === 'paused' || !tag.isActive) {
+            return res.status(403).json({ error: 'The owner of this item is currently unavailable.' });
+        }
+
+        if (tag.owner.isBlocked) {
+            return res.status(403).json({ error: 'This account is currently unavailable.' });
+        }
+
+        if (tag.owner.allowAudioCalls === false) {
+            return res.status(403).json({ error: 'The owner has disabled audio calls.' });
+        }
+
+        const isOwnerPremium = !!(tag.owner.isPremium && (!tag.owner.premiumExpiresAt || new Date(tag.owner.premiumExpiresAt) >= new Date()));
+        if (!isOwnerPremium) {
+            return res.status(403).json({ error: 'Cellular calling is a premium feature.' });
+        }
+
+        const normOwner = exotelService.normalizeIndianPhone(tag.owner.phone);
+        if (!normOwner) {
+            return res.status(400).json({ error: 'The owner has not registered a valid mobile number for cellular calling.' });
+        }
+
+        // Check if scanner is blocked
+        if (scannerId) {
+            const isBlocked = await prisma.blockedScanner.findFirst({
+                where: { ownerId: tag.owner.id, scannerId }
+            });
+            if (isBlocked) {
+                return res.status(403).json({ error: 'You are blocked from contacting this owner.' });
+            }
+        }
+
+        // Prevent spam duplicate dialing within 45s for the same tag
+        const now = Date.now();
+        const lastCallTime = recentCellularCalls.get(tag.id) || 0;
+        if (now - lastCallTime < 45000) {
+            return res.status(429).json({ error: 'A cellular call was recently placed for this owner. Please wait for your phone to ring.' });
+        }
+        recentCellularCalls.set(tag.id, now);
+
+        // Initiate call via Exotel service
+        const timeLimit = parseInt(process.env.EXOTEL_TIME_LIMIT || '300', 10);
+        const result = await exotelService.initiateMaskedCall({
+            callerPhone: normCaller,
+            ownerPhone: normOwner,
+            timeLimit
+        });
+
+        // Log to CallLog
+        const maskedCaller = exotelService.maskPhoneNumber(normCaller);
+        await prisma.callLog.create({
+            data: {
+                tagId: tag.id,
+                status: 'cellular_initiated',
+                duration: 0,
+                callerId: `cellular:${result.callSid}`
+            }
+        });
+
+        // Log in Conversation & Message
+        const finalScannerId = scannerId || `anon_${Math.random().toString(36).substr(2, 9)}`;
+        let conv = await prisma.conversation.findFirst({
+            where: { tagId: tag.id, scannerId: finalScannerId }
+        });
+        if (!conv) {
+            conv = await prisma.conversation.create({
+                data: { tagId: tag.id, scannerId: finalScannerId }
+            });
+        }
+
+        const msg = await prisma.message.create({
+            data: {
+                tagId: tag.id,
+                content: JSON.stringify({
+                    type: 'cellular',
+                    status: 'initiated',
+                    callSid: result.callSid,
+                    maskedCaller,
+                    isMock: result.isMock || false
+                }),
+                senderInfo: `Anonymous Caller (${maskedCaller})`,
+                senderRole: 'scanner',
+                mediaType: 'call_event',
+                conversationId: conv.id
+            },
+            include: { tag: true, conversation: true }
+        });
+
+        const io = req.app.get('io');
+        if (io) {
+            io.emit(`conversation-${conv.id}`, msg);
+            io.emit(`user-${tag.ownerId}-new-message`, msg);
+            io.emit(`scanner-${finalScannerId}-new-message`, msg);
+        }
+
+        // Send push notification to Owner
+        try {
+            const { sendUserPushNotification } = require('../utils/pushHelper');
+            sendUserPushNotification(tag.ownerId, {
+                title: 'Incoming Cellular Call',
+                body: `Direct masked call connecting on "${tag.name || 'Tag'}". Please answer the incoming call from our private number.`,
+                data: {
+                    type: 'CELLULAR_CALL',
+                    callSid: result.callSid,
+                    tagId: tag.id
+                }
+            });
+        } catch (e) {
+            console.warn('[Exotel REST] Push notification error:', e.message);
+        }
+
+        return res.status(200).json({
+            success: true,
+            isMock: result.isMock || false,
+            callSid: result.callSid,
+            maskedCaller,
+            message: result.isMock
+                ? 'Exotel Cloud Telephony is ready. Add your EXOTEL credentials in ringme-backend/.env to place live carrier calls.'
+                : 'Connecting your call! Your phone will ring shortly from our private number. Answer it to speak with the owner.'
+        });
+    } catch (error) {
+        console.error('[Exotel Cellular Call Error]', error);
+        return res.status(500).json({ error: error.message || 'Failed to place cellular call' });
+    }
+});
+
+// POST & GET /api/calls/exotel-callback - Exotel terminal webhook for duration and status tracking
+const handleExotelCallback = async (req, res) => {
+    try {
+        const payload = { ...req.query, ...req.body };
+        const { CallSid, Status, CallDuration, Duration } = payload;
+        const durSeconds = parseInt(CallDuration || Duration || 0, 10);
+
+        if (CallSid) {
+            const statusMapping = (Status === 'completed') ? 'completed' : 'missed';
+            await prisma.callLog.updateMany({
+                where: { callerId: `cellular:${CallSid}` },
+                data: {
+                    status: statusMapping,
+                    duration: durSeconds,
+                    endedAt: new Date()
+                }
+            });
+        }
+        return res.status(200).send('OK');
+    } catch (err) {
+        console.warn('[Exotel Webhook Error]', err.message);
+        return res.status(200).send('OK');
+    }
+};
+
+router.post('/exotel-callback', handleExotelCallback);
+router.get('/exotel-callback', handleExotelCallback);
 
 module.exports = router;

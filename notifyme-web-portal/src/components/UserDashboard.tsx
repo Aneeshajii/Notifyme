@@ -7,7 +7,7 @@ const GetNotifyeLogo = ({ size = 48 }: { size?: number }) => (
     </div>
 );
 
-export default function UserDashboard({ tags, messages, setActiveTab, user, profileData }: any) {
+const UserDashboard = React.memo(function UserDashboard({ tags, messages, setActiveTab, user, profileData }: any) {
   const getGreeting = () => {
     const hour = new Date().getHours();
     if (hour < 12) return 'Good Morning';
@@ -107,6 +107,6 @@ export default function UserDashboard({ tags, messages, setActiveTab, user, prof
       </div>
     </div>
   );
-}
+});
 
-
+export default UserDashboard;

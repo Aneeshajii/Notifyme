@@ -168,6 +168,117 @@ function WebAudioPlayer({ url, isOwner }: { url: string; isOwner: boolean }) {
     );
 }
 
+const ChatMessageBubble = React.memo(({
+    m,
+    isOwner,
+    isFirstInGroup,
+    isScannerAdmin
+}: {
+    m: any;
+    isOwner: boolean;
+    isFirstInGroup: boolean;
+    isScannerAdmin: boolean;
+}) => {
+    let callData: any = null;
+    let isMissed = false;
+    if (m.mediaType === 'call_event') {
+        try { callData = JSON.parse(m.content); } catch (e) { callData = { type: 'completed', duration: 0 }; }
+        isMissed = callData?.type === 'missed' || callData?.type === 'rejected';
+    }
+
+    const formatDuration = (seconds: number) => {
+        if (!seconds) return '';
+        const min = Math.floor(seconds / 60);
+        const sec = seconds % 60;
+        if (min > 0) return `${min} min ${sec} sec`;
+        return `${sec} sec`;
+    };
+
+    return (
+        <div style={{ 
+            alignSelf: isOwner ? 'flex-end' : 'flex-start', 
+            maxWidth: '75%', 
+            background: isOwner ? '#d9fdd3' : (isScannerAdmin ? '#f0f7ff' : 'white'), 
+            padding: '6px 10px 4px 10px', 
+            borderRadius: '8px', 
+            borderTopRightRadius: isOwner && isFirstInGroup ? '0' : '8px',
+            borderTopLeftRadius: !isOwner && isFirstInGroup ? '0' : '8px',
+            boxShadow: '0 1px 0.5px rgba(11,20,26,.13)',
+            position: 'relative',
+            marginTop: isFirstInGroup ? '6px' : '0',
+            border: (!isOwner && isScannerAdmin) ? '1px solid #cce4ff' : 'none',
+            display: 'flex',
+            flexDirection: 'column'
+        }}>
+            {!isOwner && isScannerAdmin && isFirstInGroup && (
+                <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#1d9bf0', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    GetNotifye <BadgeCheck size={12} color="#1d9bf0" />
+                </div>
+            )}
+            {m.mediaType === 'call_event' && callData ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '4px', opacity: 0.9 }}>
+                    <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: isMissed ? '#fee2e2' : '#dcfce7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        {isMissed ? <PhoneOff size={20} color="#ef4444" /> : <Phone size={20} color="#22c55e" />}
+                    </div>
+                    <div>
+                        <div style={{ fontWeight: 'bold', color: isMissed ? '#ef4444' : '#111b21', fontSize: '15px' }}>
+                            {isOwner ? (isMissed ? 'Missed outgoing call' : 'Outgoing voice call') : (isMissed ? 'Missed voice call' : 'Voice call')}
+                        </div>
+                        {callData.duration > 0 && (
+                            <div style={{ fontSize: '13px', color: '#667781', marginTop: '2px' }}>
+                                {formatDuration(callData.duration)}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            ) : (
+                <>
+                    {m.mediaType === 'image' && m.mediaUrl && (
+                        <div style={{ marginBottom: '6px', borderRadius: '8px', overflow: 'hidden' }}>
+                            <img src={m.mediaUrl.startsWith('http') ? m.mediaUrl : `${API_BASE.replace('/api', '')}${m.mediaUrl}`} alt="Attached" style={{ maxWidth: '100%', maxHeight: '240px', objectFit: 'cover' }} />
+                        </div>
+                    )}
+                    {m.mediaType === 'audio' && m.mediaUrl && (
+                        <div style={{ marginBottom: '4px' }}>
+                            <WebAudioPlayer url={m.mediaUrl} isOwner={isOwner} />
+                        </div>
+                    )}
+                    {m.latitude && m.longitude && (
+                        <a href={`https://maps.google.com/?q=${m.latitude},${m.longitude}`} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'inherit', textDecoration: 'none', background: 'rgba(0,0,0,0.05)', padding: '8px', borderRadius: '8px', marginBottom: '6px' }}>
+                            <MapPin size={20} />
+                            <div style={{ fontSize: '13px', fontWeight: 'bold' }}>View Location</div>
+                        </a>
+                    )}
+                    {m.content && m.mediaType !== 'audio' && m.content !== 'Voice Message' && (
+                        <div style={{ fontSize: '14.2px', color: '#111b21', lineHeight: '19px', wordWrap: 'break-word', paddingRight: '46px', paddingBottom: '2px' }}>
+                            {m.content}
+                        </div>
+                    )}
+                </>
+            )}
+            
+            <div style={{ 
+                fontSize: '11px', 
+                color: '#667781', 
+                alignSelf: 'flex-end',
+                display: 'flex', 
+                alignItems: 'center', 
+                gap: '4px',
+                marginTop: '2px'
+            }}>
+                {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                {isOwner && (
+                    m.status === 'sending' ? (
+                        <Clock size={12} color="#8696a0" style={{ marginBottom: '-1px' }} />
+                    ) : (
+                        <CheckCheck size={15} color={m.status === 'read' ? '#53bdeb' : '#8696a0'} style={{ marginBottom: '-1px' }} />
+                    )
+                )}
+            </div>
+        </div>
+    );
+});
+
 export default function ChatInterface({ messages, setMessages, user, fetchTagsAndMessages, onChatStateChange }: any) {
     const [selectedChat, setSelectedChat] = useState<string | null>(null);
     const [replyText, setReplyText] = useState('');
@@ -621,104 +732,13 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
                                 const isFirstInGroup = !prevMsg || prevMsg.senderRole !== m.senderRole;
                                 
                                 return (
-                                    <div key={m.id} style={{ 
-                                        alignSelf: isOwner ? 'flex-end' : 'flex-start', 
-                                        maxWidth: '75%', 
-                                        background: isOwner ? '#d9fdd3' : (activeChat.scanner === 'ADMIN' ? '#f0f7ff' : 'white'), 
-                                        padding: '6px 10px 4px 10px', 
-                                        borderRadius: '8px', 
-                                        borderTopRightRadius: isOwner && isFirstInGroup ? '0' : '8px',
-                                        borderTopLeftRadius: !isOwner && isFirstInGroup ? '0' : '8px',
-                                        boxShadow: '0 1px 0.5px rgba(11,20,26,.13)',
-                                        position: 'relative',
-                                        marginTop: isFirstInGroup ? '6px' : '0',
-                                        border: (!isOwner && activeChat.scanner === 'ADMIN') ? '1px solid #cce4ff' : 'none',
-                                        display: 'flex',
-                                        flexDirection: 'column'
-                                    }}>
-                                        {!isOwner && activeChat.scanner === 'ADMIN' && isFirstInGroup && (
-                                            <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#1d9bf0', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                                GetNotifye <BadgeCheck size={12} color="#1d9bf0" />
-                                            </div>
-                                        )}
-                                        {m.mediaType === 'call_event' ? (
-                                            (() => {
-                                                let callData = { type: 'completed', duration: 0 };
-                                                try { callData = JSON.parse(m.content); } catch (e) {}
-                                                
-                                                const isMissed = callData.type === 'missed' || callData.type === 'rejected';
-                                                
-                                                const formatDuration = (seconds: number) => {
-                                                    if (!seconds) return '';
-                                                    const m = Math.floor(seconds / 60);
-                                                    const s = seconds % 60;
-                                                    if (m > 0) return `${m} min ${s} sec`;
-                                                    return `${s} sec`;
-                                                };
-                                                
-                                                return (
-                                                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '4px', opacity: 0.9 }}>
-                                                        <div style={{ width: '40px', height: '40px', borderRadius: '50%', background: isMissed ? '#fee2e2' : '#dcfce7', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                                                            {isMissed ? <PhoneOff size={20} color="#ef4444" /> : <Phone size={20} color="#22c55e" />}
-                                                        </div>
-                                                        <div>
-                                                            <div style={{ fontWeight: 'bold', color: isMissed ? '#ef4444' : '#111b21', fontSize: '15px' }}>
-                                                                {isOwner ? (isMissed ? 'Missed outgoing call' : 'Outgoing voice call') : (isMissed ? 'Missed voice call' : 'Voice call')}
-                                                            </div>
-                                                            {callData.duration > 0 && (
-                                                                <div style={{ fontSize: '13px', color: '#667781', marginTop: '2px' }}>
-                                                                    {formatDuration(callData.duration)}
-                                                                </div>
-                                                            )}
-                                                        </div>
-                                                    </div>
-                                                );
-                                            })()
-                                        ) : (
-                                            <>
-                                                {m.mediaType === 'image' && m.mediaUrl && (
-                                                    <div style={{ marginBottom: '6px', borderRadius: '8px', overflow: 'hidden' }}>
-                                                        <img src={m.mediaUrl.startsWith('http') ? m.mediaUrl : `${API_BASE.replace('/api', '')}${m.mediaUrl}`} alt="Attached" style={{ maxWidth: '100%', maxHeight: '240px', objectFit: 'cover' }} />
-                                                    </div>
-                                                )}
-                                                {m.mediaType === 'audio' && m.mediaUrl && (
-                                                    <div style={{ marginBottom: '4px' }}>
-                                                        <WebAudioPlayer url={m.mediaUrl} isOwner={isOwner} />
-                                                    </div>
-                                                )}
-                                                {m.latitude && m.longitude && (
-                                                    <a href={`https://maps.google.com/?q=${m.latitude},${m.longitude}`} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'inherit', textDecoration: 'none', background: 'rgba(0,0,0,0.05)', padding: '8px', borderRadius: '8px', marginBottom: '6px' }}>
-                                                        <MapPin size={20} />
-                                                        <div style={{ fontSize: '13px', fontWeight: 'bold' }}>View Location</div>
-                                                    </a>
-                                                )}
-                                                {m.content && m.mediaType !== 'audio' && m.content !== 'Voice Message' && (
-                                                    <div style={{ fontSize: '14.2px', color: '#111b21', lineHeight: '19px', wordWrap: 'break-word', paddingRight: '46px', paddingBottom: '2px' }}>
-                                                        {m.content}
-                                                    </div>
-                                                )}
-                                            </>
-                                        )}
-                                        
-                                        <div style={{ 
-                                            fontSize: '11px', 
-                                            color: '#667781', 
-                                            alignSelf: 'flex-end',
-                                            display: 'flex', 
-                                            alignItems: 'center', 
-                                            gap: '4px',
-                                            marginTop: '2px'
-                                        }}>
-                                            {new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                            {isOwner && (
-                                                m.status === 'sending' ? (
-                                                    <Clock size={12} color="#8696a0" style={{ marginBottom: '-1px' }} />
-                                                ) : (
-                                                    <CheckCheck size={15} color={m.status === 'read' ? '#53bdeb' : '#8696a0'} style={{ marginBottom: '-1px' }} />
-                                                )
-                                            )}
-                                        </div>
-                                    </div>
+                                    <ChatMessageBubble
+                                        key={m.id}
+                                        m={m}
+                                        isOwner={isOwner}
+                                        isFirstInGroup={isFirstInGroup}
+                                        isScannerAdmin={activeChat.scanner === 'ADMIN'}
+                                    />
                                 );
                             })}
                             <div ref={messagesEndRef} />

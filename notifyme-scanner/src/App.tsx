@@ -3,7 +3,7 @@ import { Routes, Route, useParams, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { io, Socket } from 'socket.io-client';
 import Peer from 'simple-peer/simplepeer.min.js';
-import { Shield, Phone, MessageSquare, MapPin, Send, CheckCircle, PhoneOff, Camera, Image as ImageIcon, Lock, ScanLine, ShieldCheck, ChevronRight, Mic, MicOff, Paperclip, X, CheckCheck } from 'lucide-react';
+import { Shield, Phone, PhoneCall, MessageSquare, MapPin, Send, CheckCircle, PhoneOff, Camera, Image as ImageIcon, Lock, ScanLine, ShieldCheck, ChevronRight, Mic, MicOff, Paperclip, X, CheckCheck } from 'lucide-react';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 import { SignatureCallOverlay } from './components/SignatureCallOverlay';
 import './index.css';
@@ -122,6 +122,7 @@ interface TagData {
   isPremium?: boolean;
   allowMessages?: boolean;
   allowAudioCalls?: boolean;
+  hasCellularCall?: boolean;
   allowVideoCalls?: boolean;
   allowImageSharing?: boolean;
   allowVoiceNotes?: boolean;
@@ -155,6 +156,12 @@ function ScannerProfile() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Cellular Cloud Telephony state
+  const [showCellularModal, setShowCellularModal] = useState<boolean>(false);
+  const [callerPhoneInput, setCallerPhoneInput] = useState<string>('');
+  const [cellularCallingState, setCellularCallingState] = useState<'idle' | 'calling' | 'success' | 'error'>('idle');
+  const [cellularStatusMessage, setCellularStatusMessage] = useState<string>('');
 
   const fetchMessages = async () => {
     if (!uuid) return;
@@ -1055,6 +1062,34 @@ function ScannerProfile() {
     }, 1000);
   };
 
+  const handleInitiateCellularCall = async () => {
+    const clean = callerPhoneInput.replace(/\D/g, '');
+    if (clean.length !== 10 || !/^[6-9]\d{9}$/.test(clean)) {
+      setCellularCallingState('error');
+      setCellularStatusMessage('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
+
+    setCellularCallingState('calling');
+    setCellularStatusMessage('Connecting private cellular bridge...');
+
+    try {
+      const res = await axios.post(`${API_BASE}/calls/cellular-call`, {
+        tagId: tagData?.id || uuid,
+        callerPhone: clean,
+        scannerId: scannerId.current
+      });
+
+      setCellularCallingState('success');
+      setCellularStatusMessage(res.data?.message || 'Call initiated! Your phone will ring in a few moments from our private number.');
+      fetchMessages();
+    } catch (err: any) {
+      setCellularCallingState('error');
+      const msg = err.response?.data?.error || err.response?.data?.message || 'Failed to connect cellular call. Please try again.';
+      setCellularStatusMessage(msg);
+    }
+  };
+
   const handleSendMessage = async (text: string, type: 'text'|'image'|'audio'|'location' = 'text', mediaUrl: string|null = null, lat: number|null = null, lng: number|null = null) => {
     if (!text.trim() && type === 'text' && !mediaUrl && !lat) return;
     setIsSendingMsg(true);
@@ -1278,6 +1313,172 @@ function ScannerProfile() {
           onEndCall={endCall}
         />
 
+        {/* Cellular Direct Calling Modal */}
+        {showCellularModal && (
+          <div
+            className="animate-fade-in"
+            style={{
+              position: 'fixed',
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: 0,
+              background: 'rgba(15, 23, 42, 0.6)',
+              backdropFilter: 'blur(8px)',
+              WebkitBackdropFilter: 'blur(8px)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '20px',
+              zIndex: 9999
+            }}
+            onClick={() => {
+              if (cellularCallingState !== 'calling') setShowCellularModal(false);
+            }}
+          >
+            <div
+              style={{
+                background: 'white',
+                borderRadius: '32px',
+                maxWidth: '440px',
+                width: '100%',
+                padding: '32px 28px',
+                boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)',
+                position: 'relative'
+              }}
+              onClick={e => e.stopPropagation()}
+            >
+              <button
+                onClick={() => setShowCellularModal(false)}
+                style={{
+                  position: 'absolute',
+                  top: '20px',
+                  right: '20px',
+                  background: '#f1f5f9',
+                  border: 'none',
+                  borderRadius: '50%',
+                  width: '36px',
+                  height: '36px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  color: '#64748b'
+                }}
+              >
+                <X size={18} />
+              </button>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginBottom: '16px' }}>
+                <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <PhoneCall size={24} color="#2563eb" />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '20px', fontWeight: '700', color: '#0f172a' }}>Direct Phone Call</h3>
+                  <span style={{ fontSize: '12px', color: '#059669', fontWeight: '600', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <ShieldCheck size={14} color="#059669" /> 100% Private & Masked
+                  </span>
+                </div>
+              </div>
+
+              <p style={{ color: '#64748b', fontSize: '14px', lineHeight: '1.5', margin: '0 0 20px' }}>
+                Enter your mobile number to receive a direct cellular call. Our secure cloud bridge connects you to the owner without either of you seeing each other's private number.
+              </p>
+
+              {cellularCallingState === 'success' ? (
+                <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '20px', padding: '20px', textAlign: 'center', marginBottom: '20px' }}>
+                  <CheckCircle size={36} color="#16a34a" style={{ margin: '0 auto 12px' }} />
+                  <div style={{ fontSize: '16px', fontWeight: '700', color: '#15803d', marginBottom: '6px' }}>Calling Your Phone!</div>
+                  <p style={{ fontSize: '13px', color: '#166534', margin: 0, lineHeight: '1.4' }}>{cellularStatusMessage}</p>
+                  <button
+                    onClick={() => setShowCellularModal(false)}
+                    style={{
+                      marginTop: '16px',
+                      background: '#16a34a',
+                      color: 'white',
+                      border: 'none',
+                      padding: '12px 24px',
+                      borderRadius: '16px',
+                      fontWeight: '700',
+                      cursor: 'pointer',
+                      width: '100%'
+                    }}
+                  >
+                    Done
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div style={{ marginBottom: '16px' }}>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: '600', color: '#334155', marginBottom: '8px' }}>
+                      Your Mobile Number
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', border: '1.5px solid #e2e8f0', borderRadius: '16px', overflow: 'hidden', background: '#f8fafc' }}>
+                      <div style={{ padding: '14px 16px', background: '#f1f5f9', borderRight: '1px solid #e2e8f0', fontSize: '15px', fontWeight: '700', color: '#334155', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span>🇮🇳</span> +91
+                      </div>
+                      <input
+                        type="tel"
+                        inputMode="numeric"
+                        maxLength={10}
+                        value={callerPhoneInput}
+                        onChange={e => {
+                          const digits = e.target.value.replace(/\D/g, '');
+                          if (digits.length <= 10) setCallerPhoneInput(digits);
+                          if (cellularCallingState === 'error') setCellularCallingState('idle');
+                        }}
+                        placeholder="10-digit mobile number"
+                        style={{
+                          flex: 1,
+                          padding: '14px 16px',
+                          border: 'none',
+                          outline: 'none',
+                          fontSize: '16px',
+                          background: 'transparent',
+                          fontWeight: '600',
+                          color: '#0f172a'
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {cellularCallingState === 'error' && (
+                    <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '14px', padding: '12px 14px', color: '#dc2626', fontSize: '13px', fontWeight: '500', marginBottom: '16px' }}>
+                      {cellularStatusMessage}
+                    </div>
+                  )}
+
+                  <div style={{ background: '#f8fafc', borderRadius: '14px', padding: '12px 14px', marginBottom: '20px', border: '1px solid #f1f5f9' }}>
+                    <div style={{ fontSize: '12px', color: '#64748b', lineHeight: '1.4' }}>
+                      🔒 <strong>Zero Privacy Exposure:</strong> Both phones will ring from our virtual caller ID. Normal carrier rates apply to the owner. Max 5 mins per call.
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={handleInitiateCellularCall}
+                    disabled={cellularCallingState === 'calling' || callerPhoneInput.length !== 10}
+                    style={{
+                      background: callerPhoneInput.length === 10 ? 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)' : '#e2e8f0',
+                      color: callerPhoneInput.length === 10 ? 'white' : '#94a3b8',
+                      border: 'none',
+                      padding: '16px',
+                      borderRadius: '18px',
+                      fontSize: '16px',
+                      fontWeight: '700',
+                      width: '100%',
+                      cursor: callerPhoneInput.length === 10 && cellularCallingState !== 'calling' ? 'pointer' : 'not-allowed',
+                      boxShadow: callerPhoneInput.length === 10 ? '0 10px 25px -5px rgba(37, 99, 235, 0.4)' : 'none',
+                      transition: 'all 0.2s'
+                    }}
+                  >
+                    {cellularCallingState === 'calling' ? 'Connecting Bridge...' : 'Connect Cellular Call'}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               
               {/* Premium Calling Feature */}
@@ -1298,6 +1499,46 @@ function ScannerProfile() {
                         <div style={{ fontSize: '13px', fontWeight: '500' }}>{tagData.allowAudioCalls === false ? 'Calling Disabled by Owner' : 'Calling Disabled (Free Tag)'}</div>
                     </div>
                   </button>
+              )}
+
+              {/* Direct Cellular Phone Call Feature (Number Masked via Exotel) */}
+              {tagData.isPremium && tagData.allowAudioCalls !== false && (
+                <button 
+                  onClick={() => {
+                    setShowCellularModal(true);
+                    setCellularCallingState('idle');
+                    setCellularStatusMessage('');
+                  }} 
+                  style={{ 
+                    background: 'white', 
+                    color: '#0f172a', 
+                    border: '1px solid rgba(0,0,0,0.05)', 
+                    padding: '24px', 
+                    borderRadius: '24px', 
+                    display: 'flex', 
+                    alignItems: 'center', 
+                    gap: '20px', 
+                    cursor: 'pointer', 
+                    width: '100%', 
+                    boxShadow: '0 10px 25px -5px rgba(0,0,0,0.03)', 
+                    transition: 'all 0.2s', 
+                    fontSize: '20px', 
+                    fontWeight: '700',
+                    textAlign: 'left'
+                  }} 
+                  onMouseOver={e => e.currentTarget.style.transform = 'translateY(-2px)'} 
+                  onMouseOut={e => e.currentTarget.style.transform = 'translateY(0)'}
+                >
+                  <div style={{ background: '#eff6ff', padding: '16px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <PhoneCall size={28} color="#2563eb" />
+                  </div>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ color: '#0f172a', fontSize: '20px', fontWeight: '700' }}>Direct Phone Call</div>
+                    <div style={{ fontSize: '13px', color: '#64748b', fontWeight: '500', marginTop: '2px' }}>
+                      Normal cellular call • 100% Number Masked
+                    </div>
+                  </div>
+                </button>
               )}
 
               {tagData.allowMessages !== false ? (
@@ -1338,6 +1579,7 @@ function ScannerProfile() {
                                             let callData = { type: 'completed', duration: 0 };
                                             try { callData = JSON.parse(msg.content); } catch (e) {}
                                             const isMissed = callData.type === 'missed' || callData.type === 'rejected';
+                                            const isCellular = callData.type === 'cellular';
                                             const formatDuration = (seconds: number) => {
                                                 if (!seconds) return '';
                                                 const m = Math.floor(seconds / 60);
@@ -1347,15 +1589,15 @@ function ScannerProfile() {
                                             };
                                             return (
                                                 <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                                                    <div style={{ width: '38px', height: '38px', borderRadius: '50%', background: isMissed ? '#fee2e2' : '#dcfce7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                                                        {isMissed ? <PhoneOff size={18} color="#ef4444" /> : <Phone size={18} color="#22c55e" />}
+                                                    <div style={{ width: '38px', height: '38px', borderRadius: '50%', background: isMissed ? '#fee2e2' : (isCellular ? '#eff6ff' : '#dcfce7'), display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                                                        {isMissed ? <PhoneOff size={18} color="#ef4444" /> : (isCellular ? <PhoneCall size={18} color="#2563eb" /> : <Phone size={18} color="#22c55e" />)}
                                                     </div>
                                                     <div>
                                                         <div style={{ fontWeight: 'bold', color: msg.senderRole === 'scanner' ? 'white' : (isMissed ? '#ef4444' : '#0f172a'), fontSize: '15px' }}>
-                                                            {isMissed ? 'Missed voice call' : 'Voice call'}
+                                                            {isMissed ? 'Missed voice call' : (isCellular ? 'Direct cellular call' : 'Voice call')}
                                                         </div>
                                                         <div style={{ fontSize: '12px', color: msg.senderRole === 'scanner' ? 'rgba(255,255,255,0.85)' : '#64748b', marginTop: '2px' }}>
-                                                            {callData.duration > 0 ? formatDuration(callData.duration) : (isMissed ? 'No answer' : 'Voice call')}
+                                                            {callData.duration > 0 ? formatDuration(callData.duration) : (isCellular ? 'Masked cellular bridge' : (isMissed ? 'No answer' : 'Voice call'))}
                                                         </div>
                                                     </div>
                                                 </div>

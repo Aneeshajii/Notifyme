@@ -44,7 +44,9 @@ const ConversationRowItem = memo(({ item, onOpen }: { item: any; onOpen: (c: any
     if (item.lastMessage.mediaType === 'call_event') {
       try {
         const d = JSON.parse(item.lastMessage.content);
-        return (d.type === 'missed' || d.type === 'rejected') ? '📞 Missed voice call' : '📞 Voice call';
+        const isMissed = d.type === 'missed' || d.type === 'rejected';
+        const isCellular = d.type === 'cellular';
+        return isMissed ? '📞 Missed voice call' : (isCellular ? '📞 Direct cellular call' : '📞 Voice call');
       } catch {
         return '📞 Voice call';
       }
@@ -102,6 +104,7 @@ const MessageBubble = memo(({
           let callData = { type: 'completed', duration: 0 };
           try { callData = JSON.parse(item.content); } catch (e) {}
           const isMissed = callData.type === 'missed' || callData.type === 'rejected';
+          const isCellular = callData.type === 'cellular';
 
           const formatDuration = (seconds: number) => {
             if (!seconds) return '';
@@ -115,21 +118,21 @@ const MessageBubble = memo(({
             <View style={styles.callEventRow}>
               <View style={[
                 styles.callEventIconCircle,
-                isMissed ? styles.callEventMissedCircle : styles.callEventCompletedCircle
+                isMissed ? styles.callEventMissedCircle : (isCellular ? { backgroundColor: '#eff6ff' } : styles.callEventCompletedCircle)
               ]}>
                 <Ionicons
                   name={isMissed ? "call-outline" : "call"}
                   size={18}
-                  color={isMissed ? "#ef4444" : "#22c55e"}
+                  color={isMissed ? "#ef4444" : (isCellular ? "#2563eb" : "#22c55e")}
                   style={isMissed ? { transform: [{ rotate: '135deg' }] } : undefined}
                 />
               </View>
               <View style={styles.callEventTextContainer}>
                 <Text style={[styles.callEventTitle, isMissed && styles.callEventTitleMissed, isOwner && styles.callEventTitleOwner]}>
-                  {isMissed ? 'Missed voice call' : 'Voice call'}
+                  {isMissed ? 'Missed voice call' : (isCellular ? 'Direct cellular call' : 'Voice call')}
                 </Text>
                 <Text style={[styles.callEventSub, isOwner && styles.callEventSubOwner]}>
-                  {callData.duration > 0 ? formatDuration(callData.duration) : (isMissed ? 'No answer' : 'Voice call')}
+                  {callData.duration > 0 ? formatDuration(callData.duration) : (isCellular ? 'Masked cellular bridge' : (isMissed ? 'No answer' : 'Voice call'))}
                 </Text>
               </View>
             </View>

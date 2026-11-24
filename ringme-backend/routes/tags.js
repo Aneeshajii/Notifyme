@@ -168,6 +168,7 @@ router.get('/:uuid', qrScanLimiter, async (req, res) => {
         placeholderMessage: tag.placeholderMessage,
         allowMessages: tag.owner.allowMessages !== false,
         allowAudioCalls: tag.owner.allowAudioCalls === false ? false : isOwnerPremium,
+        hasCellularCall: Boolean(tag.owner.phone && tag.owner.phone.length >= 10 && tag.owner.allowAudioCalls !== false && isOwnerPremium),
         allowVideoCalls: tag.owner.allowVideoCalls === false ? false : isOwnerPremium,
         allowImageSharing: tag.owner.allowImageSharing !== false,
           allowVoiceNotes: true,
