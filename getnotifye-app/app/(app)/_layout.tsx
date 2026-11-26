@@ -12,33 +12,6 @@ import { CallScreenModal } from '../../components/CallScreenModal';
 import { MobileDeliveryAddressModal } from '../../components/MobileDeliveryAddressModal';
 import { AIAssistantModal, FloatingAITrigger } from '../../components/AIAssistantModal';
 
-const StandardTabBarButton = React.memo(({ ref, ...props }: any) => (
-  <Pressable
-    {...props}
-    android_ripple={{
-      color: 'rgba(0, 0, 0, 0.08)',
-      borderless: true,
-      radius: 26,
-    }}
-    style={({ pressed }) => [
-      props.style,
-      Platform.OS === 'ios' && pressed && { opacity: 0.65 },
-    ]}
-  >
-    {props.children}
-  </Pressable>
-));
-
-const ScannerTabBarButton = React.memo(({ ref, ...props }: any) => (
-  <Pressable
-    {...props}
-    android_ripple={null}
-    style={[props.style, { overflow: 'visible' }]}
-  >
-    {props.children}
-  </Pressable>
-));
-
 const renderHomeTabIcon = ({ color, size }: { color: any; size: number }) => (
   <Ionicons name="home-outline" size={size} color={color} />
 );
@@ -361,32 +334,32 @@ export default function AppLayout() {
     }
   }, [setCallState, setCallAccepted, handleEndCall]);
 
-  const handleToggleMute = () => {
+  const handleToggleMute = useCallback(() => {
     setIsMuted(prev => {
       const next = !prev;
       audioEngineRef.current?.setMuted(next);
       return next;
     });
-  };
+  }, []);
 
-  const handleToggleSpeaker = () => {
+  const handleToggleSpeaker = useCallback(() => {
     setIsSpeakerOn(prev => {
       const next = !prev;
       audioEngineRef.current?.setSpeaker(next);
       return next;
     });
-  };
+  }, []);
 
-  const handleDeclineCall = () => {
+  const handleDeclineCall = useCallback(() => {
     audioEngineRef.current?.endCall();
     rejectCall();
-  };
+  }, [rejectCall]);
 
-  const formatDuration = (secs: number) => {
+  const formatDuration = useCallback((secs: number) => {
     const m = Math.floor(secs / 60).toString().padStart(2, '0');
     const s = (secs % 60).toString().padStart(2, '0');
     return `${m}:${s}`;
-  };
+  }, []);
 
   // Ringtone & Vibration for incoming calls
   useEffect(() => {
@@ -507,18 +480,18 @@ export default function AppLayout() {
     };
   }, [socket]);
 
-  const fetchAnnouncements = async () => {
+  const fetchAnnouncements = useCallback(async () => {
     try {
       const res = await api.get('/announcements/active');
       setAnnouncements(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       console.log('Failed to fetch announcements:', err);
     }
-  };
+  }, []);
 
-  const handleDismiss = (id: string) => {
+  const handleDismiss = useCallback((id: string) => {
     setAnnouncements(prev => prev.filter(a => a.id !== id));
-  };
+  }, []);
 
   return (
 
@@ -545,7 +518,7 @@ export default function AppLayout() {
     )}
     <Tabs
       backBehavior="history"
-      detachInactiveScreens={false}
+      detachInactiveScreens={true}
       screenOptions={{
         headerShown: false,
         tabBarStyle: [
@@ -559,10 +532,9 @@ export default function AppLayout() {
         tabBarActiveTintColor: '#000',
         tabBarInactiveTintColor: '#94a3b8',
         tabBarLabelStyle: styles.tabLabel,
-        lazy: false,
+        lazy: true,
         freezeOnBlur: true,
-        animation: 'fade',
-        tabBarButton: StandardTabBarButton,
+        animation: 'none',
       }}
     >
       <Tabs.Screen
@@ -594,7 +566,6 @@ export default function AppLayout() {
         name="scanner"
         options={{
           title: '',
-          tabBarButton: ScannerTabBarButton,
           tabBarIcon: () => (
             <ApplePressable 
               activeScale={0.9}

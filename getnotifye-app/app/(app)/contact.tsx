@@ -22,7 +22,9 @@ export default function ContactScreen() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleBack = () => {
-    if (params.from === 'support') {
+    if (router.canGoBack()) {
+      router.back();
+    } else if (params.from === 'support') {
       router.replace('/(app)/support');
     } else {
       router.replace('/(app)/profile');

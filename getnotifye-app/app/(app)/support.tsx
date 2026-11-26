@@ -12,7 +12,11 @@ export default function SupportScreen() {
   const [loading, setLoading] = useState(true);
 
   const handleBack = () => {
-    router.replace('/(app)/profile');
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(app)/profile');
+    }
   };
 
   useEffect(() => {

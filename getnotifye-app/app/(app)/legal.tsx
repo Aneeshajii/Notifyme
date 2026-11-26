@@ -95,7 +95,9 @@ export default function LegalScreen() {
   const data = LEGAL_CONTENT[contentKey] || LEGAL_CONTENT['privacy-policy'];
 
   const handleBack = () => {
-    if (params.from === 'subscriptions') {
+    if (router.canGoBack()) {
+      router.back();
+    } else if (params.from === 'subscriptions') {
       router.replace('/(app)/subscriptions');
     } else {
       router.replace('/(app)/privacy');

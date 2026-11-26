@@ -20,12 +20,14 @@ interface TagCardItemProps {
 }
 
 const TagCardItem = memo(({ tag, onSelect }: TagCardItemProps) => {
+  const qrValue = React.useMemo(() => `${SCANNER_BASE}/${tag.id}`, [tag.id]);
+
   return (
     <ApplePressable activeScale={0.97} onPress={() => onSelect(tag)} style={styles.tagCard}>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <View style={styles.tagLeft}>
           <View style={styles.qrPreview}>
-            <QRCode value={`${SCANNER_BASE}/${tag.id}`} size={56} />
+            <QRCode value={qrValue} size={56} />
           </View>
           <View style={styles.tagInfo}>
             <Text style={styles.tagName}>{tag.name}</Text>
@@ -66,6 +68,10 @@ export default function TagsScreen() {
     if (user) await fetchTagsAndMessages(user.id);
     setRefreshing(false);
   }, [user]);
+
+  const renderTagItem = useCallback(({ item }: { item: any }) => (
+    <TagCardItem tag={item} onSelect={setSelectedTag} />
+  ), []);
 
   const handleOpenCreate = () => {
     if (isLimitReached) {
@@ -187,7 +193,7 @@ export default function TagsScreen() {
         <FlatList
           data={tags}
           keyExtractor={(item) => item.id}
-          renderItem={({ item }) => <TagCardItem tag={item} onSelect={setSelectedTag} />}
+          renderItem={renderTagItem}
           contentContainerStyle={{ padding: 20, paddingTop: 8, paddingBottom: 130 }}
           showsVerticalScrollIndicator={false}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}

@@ -3,9 +3,10 @@ import { View, Text, StyleSheet, TouchableOpacity, Alert, Linking } from 'react-
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, Camera } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, useIsFocused } from 'expo-router';
 
 export default function ScannerScreen() {
+  const isFocused = useIsFocused();
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [scanned, setScanned] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
@@ -79,13 +80,15 @@ export default function ScannerScreen() {
 
   return (
     <View style={styles.fullScreen}>
-      <CameraView
+      {isFocused && (
+        <CameraView
         style={StyleSheet.absoluteFill}
         facing="back"
         enableTorch={torchOn}
         barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
         onBarcodeScanned={scanned ? undefined : handleBarCodeScanned}
       />
+      )}
 
 
 

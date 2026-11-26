@@ -221,29 +221,24 @@ const LiquidScreenComponent: React.FC<{ children: React.ReactNode; style?: Style
   children,
   style,
 }) => {
-  const opacityAnim = useRef(new Animated.Value(0)).current;
-  const translateYAnim = useRef(new Animated.Value(3.5)).current;
-  const scaleAnim = useRef(new Animated.Value(0.992)).current;
+  const opacityAnim = useRef(new Animated.Value(1)).current;
+  const translateYAnim = useRef(new Animated.Value(3)).current;
+  const scaleAnim = useRef(new Animated.Value(0.995)).current;
 
   useEffect(() => {
     Animated.parallel([
-      Animated.timing(opacityAnim, {
-        toValue: 1,
-        duration: 200,
-        useNativeDriver: true,
-      }),
       Animated.spring(translateYAnim, {
         toValue: 0,
-        damping: 30,
-        stiffness: 240,
-        mass: 0.85,
+        damping: 32,
+        stiffness: 280,
+        mass: 0.8,
         useNativeDriver: true,
       }),
       Animated.spring(scaleAnim, {
         toValue: 1,
-        damping: 28,
-        stiffness: 220,
-        mass: 0.85,
+        damping: 30,
+        stiffness: 260,
+        mass: 0.8,
         useNativeDriver: true,
       }),
     ]).start();

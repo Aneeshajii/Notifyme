@@ -1,10 +1,11 @@
 {
   "name": "getnotifye-app",
-  "version": "1.0.0",
+  "version": "1.0.5",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@react-native-google-signin/google-signin": "^17.0.0",
     "axios": "^1.20.0",
     "expo": "~57.0.21",
     "expo-apple-authentication": "~57.0.2",

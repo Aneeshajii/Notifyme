@@ -3,7 +3,7 @@
     "name": "GetNotifye",
     "slug": "getnotifye-app",
     "scheme": "getnotifye",
-    "version": "1.0.2",
+    "version": "1.0.5",
     "sdkVersion": "57.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -29,8 +29,7 @@
         "UIBackgroundModes": [
           "remote-notification",
           "fetch",
-          "audio",
-          "voip"
+          "audio"
         ]
       },
       "privacyManifests": {
@@ -57,7 +56,7 @@
       },
       "package": "com.getnotifye.app",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 3,
+      "versionCode": 6,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",
@@ -81,6 +80,7 @@
       "expo-router",
       "expo-secure-store",
       "expo-apple-authentication",
+      "@react-native-google-signin/google-signin",
       "expo-font",
       [
         "expo-camera",

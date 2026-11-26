@@ -10,10 +10,18 @@ import { useAuth } from '../../context/AuthContext';
 import { WEB_APP_URL } from '../../constants/config';
 import * as WebBrowser from 'expo-web-browser';
 import * as AppleAuthentication from 'expo-apple-authentication';
+import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
 
 import * as AuthSession from 'expo-auth-session';
 import api from '../../services/api';
 import * as SecureStore from 'expo-secure-store';
+
+const GOOGLE_WEB_CLIENT_ID = '908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com';
+
+GoogleSignin.configure({
+  webClientId: GOOGLE_WEB_CLIENT_ID,
+  offlineAccess: false,
+});
 
 export default function LoginScreen() {
   const { login, loginWithGoogle, loginWithApple, setAuthenticatedSession } = useAuth();
@@ -34,37 +42,24 @@ export default function LoginScreen() {
   const onGoogleBtnPress = async () => {
     setIsLoading(true);
     try {
-      const redirectUri = AuthSession.makeRedirectUri({
-        scheme: 'getnotifye',
-        path: 'auth'
-      });
+      await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      const response = await GoogleSignin.signIn();
+      const idToken = response.data?.idToken || (response as any).idToken;
 
-      const googleAuthUrl = `https://accounts.google.com/o/oauth2/v2/auth?` +
-        `client_id=908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com` +
-        `&redirect_uri=${encodeURIComponent(redirectUri)}` +
-        `&response_type=token%20id_token` +
-        `&scope=openid%20profile%20email` +
-        `&nonce=${Math.random().toString(36).substring(2)}` +
-        `&prompt=select_account`;
-
-      const result = await WebBrowser.openAuthSessionAsync(googleAuthUrl, redirectUri);
-
-      if (result.type === 'success' && result.url) {
-        const hash = result.url.split('#')[1] || '';
-        const query = result.url.split('?')[1] || '';
-        const params = new URLSearchParams(hash || query);
-        const token = params.get('id_token') || params.get('access_token') || params.get('token');
-
-        if (token) {
-          await loginWithGoogle(token);
-          return;
-        } else {
-          Alert.alert('Sign-In Error', 'No authorization token returned from Google.');
-        }
-      } else if (result.type === 'cancel' || result.type === 'dismiss') {
-        // User voluntarily dismissed the Google picker
+      if (idToken) {
+        await loginWithGoogle(idToken);
+        return;
+      } else {
+        Alert.alert('Sign-In Error', 'No authorization token returned from Google.');
       }
     } catch (e: any) {
+      if (e.code === statusCodes.SIGN_IN_CANCELLED) {
+        // User voluntarily dismissed the Google picker
+        return;
+      }
+      if (e.code === statusCodes.IN_PROGRESS) {
+        return;
+      }
       console.error('Google Sign-In Error:', e);
       Alert.alert('Sign-In Error', e.message || 'Google Sign-In could not be completed.');
     } finally {

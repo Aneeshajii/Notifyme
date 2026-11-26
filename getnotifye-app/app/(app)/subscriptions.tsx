@@ -147,7 +147,11 @@ export default function SubscriptionsScreen() {
   const [activePlan, setActivePlan] = useState<any>(null);
 
   const handleBack = useCallback(() => {
-    router.replace('/(app)/profile');
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(app)/dashboard');
+    }
   }, [router]);
 
   useEffect(() => {
@@ -295,8 +299,8 @@ export default function SubscriptionsScreen() {
           <View style={styles.infoBox}>
             <Ionicons name="shield-checkmark" size={20} color="#4f46e5" style={styles.infoIcon} />
             <View style={styles.infoTextContainer}>
-              <Text style={styles.infoTextBold}>Unlock Full Safety & Communication Features</Text>
-              <Text style={styles.infoText}>Subscribe to get unlimited voice calls, video calls, audio notes, and extra QR tags. Cancel anytime in your device settings.</Text>
+              <Text style={styles.infoTextBold}>Physical QR Sticker Kits & Protection</Text>
+              <Text style={styles.infoText}>Official weather-proof reflective QR vehicle stickers shipped directly to your door with full vehicle owner calling & safety features included.</Text>
             </View>
           </View>
         </View>

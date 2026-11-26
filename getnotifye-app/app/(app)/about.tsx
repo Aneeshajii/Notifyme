@@ -9,7 +9,11 @@ export default function AboutScreen() {
   const router = useRouter();
 
   const handleBack = () => {
-    router.replace('/(app)/profile');
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(app)/profile');
+    }
   };
 
   useEffect(() => {

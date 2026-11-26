@@ -8,7 +8,7 @@ import { ActivityIndicator, View, Text, DeviceEventEmitter, TouchableOpacity, Te
 import api from '../services/api';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
-import { setupNotificationChannels, setupNotificationCategories, registerForPushNotificationsAsync, wakeDeviceScreen, checkAndPromptBatteryOptimization } from '../services/notifications';
+import { setupNotificationChannels, setupNotificationCategories, registerForPushNotificationsAsync, wakeDeviceScreen } from '../services/notifications';
 
 LogBox.ignoreLogs([
   'PushNotificationIOS has been extracted',
@@ -74,11 +74,6 @@ function RootLayoutNav() {
   useEffect(() => {
     if (isAuthenticated && user?.id) {
       registerForPushNotificationsAsync().catch(() => {});
-      if (Platform.OS === 'android') {
-        setTimeout(() => {
-          checkAndPromptBatteryOptimization().catch(() => {});
-        }, 1500);
-      }
     }
   }, [isAuthenticated, user?.id]);
 
