@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useEffect, useMemo, memo } from 'react';
+import React, { useCallback, useState, useEffect, useMemo } from 'react';
 import {
   View, Text, ScrollView, StyleSheet,
   RefreshControl, Image, Platform, Linking, DeviceEventEmitter
@@ -11,7 +11,7 @@ import { useRouter } from 'expo-router';
 import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 import api from '../../services/api';
 
-const AnnouncementBannerItem = memo(({ ann }: { ann: any }) => {
+const AnnouncementBannerItem = ({ ann }: { ann: any }) => {
   const imageUrl = useMemo(() => {
     if (!ann.imageUrl) return null;
     return ann.imageUrl.startsWith('/') ? api.defaults.baseURL?.replace('/api', '') + ann.imageUrl : ann.imageUrl;
@@ -56,7 +56,7 @@ const AnnouncementBannerItem = memo(({ ann }: { ann: any }) => {
       )}
     </ApplePressable>
   );
-});
+};
 
 export default function DashboardScreen() {
   const { user, tags, refreshUserData, socket } = useAuth();

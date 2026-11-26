@@ -3,7 +3,7 @@
     "name": "GetNotifye",
     "slug": "getnotifye-app",
     "scheme": "getnotifye",
-    "version": "1.0.5",
+    "version": "1.0.6",
     "sdkVersion": "57.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -56,7 +56,7 @@
       },
       "package": "com.getnotifye.app",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 6,
+      "versionCode": 7,
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO",

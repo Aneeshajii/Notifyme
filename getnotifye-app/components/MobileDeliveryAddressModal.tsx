@@ -412,5 +412,5 @@ const styles = StyleSheet.create({
   },
 });
 
-export const MobileDeliveryAddressModal = memo(MobileDeliveryAddressModalComponent);
+export const MobileDeliveryAddressModal: React.FC<MobileDeliveryAddressModalProps> = MobileDeliveryAddressModalComponent;
 export default MobileDeliveryAddressModal;

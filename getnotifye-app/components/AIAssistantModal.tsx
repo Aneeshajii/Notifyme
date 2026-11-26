@@ -345,7 +345,7 @@ const AIAssistantModalComponent: React.FC<AIAssistantModalProps> = ({ visible, o
   );
 };
 
-export const AIAssistantModal = memo(AIAssistantModalComponent);
+export const AIAssistantModal: React.FC<AIAssistantModalProps> = AIAssistantModalComponent;
 
 /**
  * Floating AI Trigger Button that appears gracefully above the tab bar.
@@ -378,7 +378,7 @@ const FloatingAITriggerComponent: React.FC<{ onPress: () => void; bottomOffset?:
   );
 };
 
-export const FloatingAITrigger = memo(FloatingAITriggerComponent);
+export const FloatingAITrigger: React.FC<{ onPress: () => void; bottomOffset?: number }> = FloatingAITriggerComponent;
 
 const styles = StyleSheet.create({
   backdrop: {

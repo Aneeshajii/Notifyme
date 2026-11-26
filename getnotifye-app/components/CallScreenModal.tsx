@@ -734,4 +734,4 @@ const styles = StyleSheet.create({
   },
 });
 
-export const CallScreenModal = React.memo(CallScreenModalComponent);
+export const CallScreenModal: React.FC<CallScreenModalProps> = CallScreenModalComponent;

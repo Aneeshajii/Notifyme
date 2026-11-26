@@ -1,23 +1,21 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, Linking } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { CameraView, Camera } from 'expo-camera';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter, useIsFocused } from 'expo-router';
+import { useIsFocused } from 'expo-router';
 
 export default function ScannerScreen() {
   const isFocused = useIsFocused();
-  const [hasPermission, setHasPermission] = useState<boolean | null>(null);
+  const [permission, requestPermission] = useCameraPermissions();
   const [scanned, setScanned] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
-  const router = useRouter();
 
   useEffect(() => {
-    (async () => {
-      const { status } = await Camera.requestCameraPermissionsAsync();
-      setHasPermission(status === 'granted');
-    })();
-  }, []);
+    if (!permission) {
+      requestPermission();
+    }
+  }, [permission, requestPermission]);
 
   const handleBarCodeScanned = useCallback(({ data }: { data: string }) => {
     if (scanned) return;
@@ -57,7 +55,7 @@ export default function ScannerScreen() {
     }
   }, [scanned]);
 
-  if (hasPermission === null) {
+  if (!permission) {
     return (
       <SafeAreaView style={styles.container}>
         <Text style={styles.permText}>Requesting camera permission...</Text>
@@ -65,13 +63,16 @@ export default function ScannerScreen() {
     );
   }
 
-  if (hasPermission === false) {
+  if (!permission.granted) {
     return (
       <SafeAreaView style={styles.container}>
         <Ionicons name="camera-outline" size={56} color="#94a3b8" />
         <Text style={styles.permTitle}>Camera Access Denied</Text>
         <Text style={styles.permText}>GetNotifye needs camera access to scan QR codes.</Text>
-        <TouchableOpacity style={styles.permBtn} onPress={() => Linking.openSettings()}>
+        <TouchableOpacity style={styles.permBtn} onPress={requestPermission}>
+          <Text style={styles.permBtnText}>Grant Permission</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.permBtn, { marginTop: 12, backgroundColor: '#334155' }]} onPress={() => Linking.openSettings()}>
           <Text style={styles.permBtnText}>Open Settings</Text>
         </TouchableOpacity>
       </SafeAreaView>
@@ -82,15 +83,13 @@ export default function ScannerScreen() {
     <View style={styles.fullScreen}>
       {isFocused && (
         <CameraView
-        style={StyleSheet.absoluteFill}
-        facing="back"
-        enableTorch={torchOn}
-        barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-        onBarcodeScanned={scanned ? undefined : handleBarCodeScanned}
-      />
+          style={StyleSheet.absoluteFill}
+          facing="back"
+          enableTorch={torchOn}
+          barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+          onBarcodeScanned={scanned ? undefined : handleBarCodeScanned}
+        />
       )}
-
-
 
       <View style={styles.overlay}>
         <SafeAreaView style={styles.topBar}>

@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, memo } from 'react';
+import React, { useRef, useEffect } from 'react';
 import {
   StyleSheet,
   ViewStyle,
@@ -9,14 +9,7 @@ import {
   ViewProps,
   Animated,
 } from 'react-native';
-
-// Pre-resolve Haptics at module level to eliminate runtime require() overhead on touch down
-let HapticsModule: any = null;
-if (Platform.OS !== 'web') {
-  try {
-    HapticsModule = require('expo-haptics');
-  } catch {}
-}
+import * as Haptics from 'expo-haptics';
 
 /**
  * Apple Human Interface Guidelines (HIG) Harmonic Oscillator Spring Constants
@@ -111,8 +104,10 @@ const ApplePressableComponent: React.FC<ApplePressableProps> = ({
       }),
     ]).start();
 
-    if (haptic && HapticsModule && typeof HapticsModule.impactAsync === 'function') {
-      HapticsModule.impactAsync(HapticsModule.ImpactFeedbackStyle.Light).catch(() => {});
+    if (haptic && Platform.OS !== 'web') {
+      try {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      } catch {}
     }
   };
 
@@ -155,7 +150,7 @@ const ApplePressableComponent: React.FC<ApplePressableProps> = ({
   );
 };
 
-export const ApplePressable = memo(ApplePressableComponent);
+export const ApplePressable: React.FC<ApplePressableProps> = ApplePressableComponent;
 
 interface AppleCardProps extends ViewProps {
   children: React.ReactNode;
@@ -186,7 +181,7 @@ const AppleCardComponent: React.FC<AppleCardProps> = ({
   );
 };
 
-export const AppleCard = memo(AppleCardComponent);
+export const AppleCard: React.FC<AppleCardProps> = AppleCardComponent;
 
 const styles = StyleSheet.create({
   squircleContainer: {
@@ -263,6 +258,6 @@ const LiquidScreenComponent: React.FC<{ children: React.ReactNode; style?: Style
   );
 };
 
-export const LiquidScreen = memo(LiquidScreenComponent);
+export const LiquidScreen: React.FC<{ children: React.ReactNode; style?: StyleProp<ViewStyle> }> = LiquidScreenComponent;
 
 export default ApplePressable;

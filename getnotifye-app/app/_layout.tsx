@@ -5,6 +5,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { useRouter, useSegments } from 'expo-router';
 import { ActivityIndicator, View, Text, DeviceEventEmitter, TouchableOpacity, TextInput, Alert, ScrollView, LogBox, Platform } from 'react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import api from '../services/api';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
@@ -359,8 +360,17 @@ function RootLayoutNav() {
 export function ErrorBoundary({ error, retry }: { error: Error; retry: () => void }) {
   return (
     <View style={{ flex: 1, backgroundColor: '#05070a', justifyContent: 'center', alignItems: 'center', padding: 24 }}>
-      <Text style={{ color: '#ef4444', fontSize: 18, fontWeight: 'bold', marginBottom: 12 }}>An error occurred</Text>
-      <Text style={{ color: '#94a3b8', fontSize: 14, textAlign: 'center', marginBottom: 24 }}>{error?.message || 'Unexpected application error'}</Text>
+      <Text style={{ color: '#ef4444', fontSize: 18, fontWeight: 'bold', marginBottom: 8 }}>An error occurred</Text>
+      <Text style={{ color: '#f87171', fontSize: 14, textAlign: 'center', marginBottom: 12, fontWeight: '600' }}>
+        {error?.name ? `${error.name}: ` : ''}{error?.message || 'Unexpected application error'}
+      </Text>
+      {Boolean(error?.stack) && (
+        <ScrollView style={{ maxHeight: 200, width: '100%', backgroundColor: '#1e293b', padding: 12, borderRadius: 8, marginBottom: 16 }}>
+          <Text selectable style={{ color: '#94a3b8', fontSize: 11, fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace' }}>
+            {error.stack}
+          </Text>
+        </ScrollView>
+      )}
       <TouchableOpacity
         onPress={retry}
         style={{ backgroundColor: '#4f46e5', paddingVertical: 12, paddingHorizontal: 24, borderRadius: 12 }}
@@ -374,10 +384,12 @@ export function ErrorBoundary({ error, retry }: { error: Error; retry: () => voi
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <AuthProvider>
-        <StatusBar style="light" />
-        <RootLayoutNav />
-      </AuthProvider>
+      <SafeAreaProvider style={{ flex: 1 }}>
+        <AuthProvider>
+          <StatusBar style="light" />
+          <RootLayoutNav />
+        </AuthProvider>
+      </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }

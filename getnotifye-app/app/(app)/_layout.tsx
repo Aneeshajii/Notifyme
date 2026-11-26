@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Tabs, useRouter } from 'expo-router';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, Pressable, AppState, DeviceEventEmitter } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, Pressable, AppState, DeviceEventEmitter, PermissionsAndroid } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import api from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
@@ -439,19 +439,17 @@ export default function AppLayout() {
     }).catch(() => {});
 
     if (Platform.OS === 'android') {
-      import('react-native').then(({ PermissionsAndroid }) => {
-        PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO).then(granted => {
-          if (!granted) {
-            PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO, {
-              title: 'Microphone Permission',
-              message: 'GetNotifye requires microphone access for two-way voice calling.',
-              buttonNeutral: 'Ask Later',
-              buttonNegative: 'Cancel',
-              buttonPositive: 'Allow',
-            }).catch(() => {});
-          }
-        }).catch(() => {});
-      });
+      PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO).then(granted => {
+        if (!granted) {
+          PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO, {
+            title: 'Microphone Permission',
+            message: 'GetNotifye requires microphone access for two-way voice calling.',
+            buttonNeutral: 'Ask Later',
+            buttonNegative: 'Cancel',
+            buttonPositive: 'Allow',
+          }).catch(() => {});
+        }
+      }).catch(() => {});
     }
 
     const sub = AppState.addEventListener('change', (nextState) => {
@@ -567,11 +565,7 @@ export default function AppLayout() {
         options={{
           title: '',
           tabBarIcon: () => (
-            <ApplePressable 
-              activeScale={0.9}
-              onPress={() => router.push('/(app)/scanner')}
-              style={styles.floatingButtonContainer}
-            >
+            <View style={styles.floatingButtonContainer}>
               <LinearGradient
                 colors={['#4facfe', '#8E2DE2', '#4A00E0']}
                 start={{ x: 0, y: 0 }}
@@ -581,7 +575,7 @@ export default function AppLayout() {
                 <Ionicons name="scan-outline" size={28} color="white" />
               </LinearGradient>
               <View style={styles.glowEffect} />
-            </ApplePressable>
+            </View>
           ),
         }}
       />
