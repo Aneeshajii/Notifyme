@@ -9,6 +9,7 @@ import { useRouter } from 'expo-router';
 import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 import { RazorpayModal, RazorpayOrderInfo } from '../../components/RazorpayModal';
 import { MyStickerOrderCard } from '../../components/MyStickerOrderCard';
+import { setupGooglePlayBilling, purchaseViaGooglePlay, cleanupGooglePlayBilling } from '../../services/iap';
 
 const PlanCardItem = memo(({
   plan,
@@ -108,7 +109,7 @@ const PlanCardItem = memo(({
       >
         <Text style={[styles.upgradeBtnText, (isCurrent || isBasicLocked) && styles.upgradeBtnTextCurrent]}>
           {isProcessing && activePlanId === plan.id
-            ? 'Connecting Razorpay...'
+            ? (Platform.OS === 'android' ? 'Connecting Google Play...' : 'Connecting...')
             : isCurrent
             ? 'Current Plan'
             : isExpiredTarget
@@ -117,7 +118,9 @@ const PlanCardItem = memo(({
             ? 'Basic Plan'
             : plan.billingPeriod === '3_days'
             ? `Upgrade to ${plan.name} (₹${plan.price} for 3 Days)`
-            : `Upgrade to ${plan.name} (₹${plan.price}${plan.billingPeriod === 'yearly' ? '/yr' : (plan.billingPeriod === 'weekly' ? '/wk' : '/mo')} with Autopay)`}
+            : (Platform.OS === 'android'
+                ? `Subscribe via Google Play (₹${plan.price}${plan.billingPeriod === 'yearly' ? '/yr' : (plan.billingPeriod === 'weekly' ? '/wk' : '/mo')})`
+                : `Upgrade to ${plan.name} (₹${plan.price}${plan.billingPeriod === 'yearly' ? '/yr' : (plan.billingPeriod === 'weekly' ? '/wk' : '/mo')} with Autopay)`)}
         </Text>
       </ApplePressable>
 
@@ -176,8 +179,27 @@ export default function SubscriptionsScreen() {
       }
     };
     fetchPlans();
-    return () => { isMounted = false; };
-  }, []);
+
+    if (Platform.OS === 'android') {
+      setupGooglePlayBilling(
+        async () => {
+          if (isMounted) {
+            await refreshUserData();
+          }
+        },
+        (err) => {
+          console.warn('[SubscriptionsScreen] Google Play Billing notice:', err);
+        }
+      );
+    }
+
+    return () => {
+      isMounted = false;
+      if (Platform.OS === 'android') {
+        cleanupGooglePlayBilling();
+      }
+    };
+  }, [refreshUserData]);
 
   const handleSubscribe = useCallback(async (plan: any) => {
     const isBasic = plan.price === 0 || plan.name.toLowerCase() === 'basic';
@@ -187,6 +209,29 @@ export default function SubscriptionsScreen() {
     }
     if (plan.price === 0) {
       Alert.alert('Complimentary Plan', 'You are already eligible for the Basic Plan with 1 complimentary QR tag.');
+      return;
+    }
+
+    if (Platform.OS === 'android') {
+      setIsProcessing(true);
+      setActivePlan(plan);
+      try {
+        await purchaseViaGooglePlay(plan, {
+          onSuccess: async () => {
+            setIsProcessing(false);
+            setActivePlan(null);
+            await refreshUserData();
+            Alert.alert('Subscription Activated! 🎉', `You have successfully subscribed to ${plan.name} via Google Play.`);
+          },
+          onError: (_errMsg) => {
+            setIsProcessing(false);
+            setActivePlan(null);
+          }
+        });
+      } catch (e) {
+        setIsProcessing(false);
+        setActivePlan(null);
+      }
       return;
     }
 
@@ -203,7 +248,7 @@ export default function SubscriptionsScreen() {
       const orderId = orderData.order_id || orderData.orderId;
 
       if (!orderId) {
-        throw new Error('Unable to generate Razorpay order ID.');
+        throw new Error('Unable to generate order ID.');
       }
 
       setOrderInfo({
@@ -216,13 +261,13 @@ export default function SubscriptionsScreen() {
       });
       setCheckoutVisible(true);
     } catch (err: any) {
-      console.error('Error initiating Razorpay checkout:', err);
-      const msg = err.response?.data?.error || err.message || 'Unable to connect to Razorpay payment gateway. Please check your internet connection.';
+      console.error('Error initiating checkout:', err);
+      const msg = err.response?.data?.error || err.message || 'Unable to connect to payment gateway. Please check your internet connection.';
       Alert.alert('Checkout Unavailable', msg);
     } finally {
       setIsProcessing(false);
     }
-  }, [user?.isPremium]);
+  }, [user?.isPremium, refreshUserData]);
 
   const handlePaymentSuccess = useCallback(async () => {
     setCheckoutVisible(false);
@@ -303,6 +348,13 @@ export default function SubscriptionsScreen() {
               <Text style={styles.infoText}>Official weather-proof reflective QR vehicle stickers shipped directly to your door with full vehicle owner calling & safety features included.</Text>
             </View>
           </View>
+
+          {Platform.OS === 'android' && (
+            <View style={styles.googlePlayNotice}>
+              <Ionicons name="shield-checkmark" size={16} color="#059669" />
+              <Text style={styles.googlePlayNoticeText}>Secured by Google Play In-App Billing</Text>
+            </View>
+          )}
         </View>
 
         {currentPlan && (
@@ -494,6 +546,24 @@ const styles = StyleSheet.create({
   benefitRow: { flexDirection: 'row', alignItems: 'flex-start' },
   checkCircle: { backgroundColor: '#ecfdf5', borderRadius: 12, width: 20, height: 20, alignItems: 'center', justifyContent: 'center', marginRight: 10, marginTop: 1 },
   benefitText: { fontSize: 14, color: '#475569', lineHeight: 20, flex: 1 },
+  googlePlayNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#ecfdf5',
+    borderWidth: 1,
+    borderColor: '#a7f3d0',
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    marginTop: 12,
+  },
+  googlePlayNoticeText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#065f46',
+  },
   storeLegalNotice: { marginTop: 24, padding: 16, backgroundColor: '#f1f5f9', borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0' },
   storeLegalText: { fontSize: 12, color: '#64748b', lineHeight: 18, marginBottom: 12 },
   legalLinksRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
