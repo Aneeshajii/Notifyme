@@ -8,15 +8,15 @@ import {
   purchaseUpdatedListener,
   purchaseErrorListener,
   type Purchase,
-  type PurchaseError,
-  type EventSubscription,
   ErrorCode,
-} from 'react-native-iap';
+} from 'expo-iap';
 import api from './api';
 
+type SubscriptionHandle = { remove: () => void };
+
 let isConnected = false;
-let purchaseUpdateSub: EventSubscription | null = null;
-let purchaseErrorSub: EventSubscription | null = null;
+let purchaseUpdateSub: SubscriptionHandle | null = null;
+let purchaseErrorSub: SubscriptionHandle | null = null;
 let currentPendingPlan: any = null;
 let onPurchaseSuccessCallback: (() => void) | null = null;
 let onPurchaseErrorCallback: ((err: string) => void) | null = null;
@@ -105,7 +105,7 @@ export async function setupGooglePlayBilling(
     }
 
     if (!purchaseErrorSub) {
-      purchaseErrorSub = purchaseErrorListener((error: PurchaseError) => {
+      purchaseErrorSub = purchaseErrorListener((error: any) => {
         console.warn('[IAP] Purchase error listener:', error.message, error.code);
         currentPendingPlan = null;
         if (error.code !== ErrorCode.UserCancelled && (error.code as string) !== 'E_USER_CANCELLED') {

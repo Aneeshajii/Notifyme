@@ -12,7 +12,6 @@
       "enabled": false,
       "checkAutomatically": "NEVER"
     },
-
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.getnotifye.app",
@@ -111,7 +110,8 @@
           "microphonePermission": "GetNotifye needs microphone access for voice notes and voice calls."
         }
       ],
-      "./plugins/withCallAudioRouter.js"
+      "./plugins/withCallAudioRouter.js",
+      "expo-iap"
     ],
     "experiments": {
       "typedRoutes": true
