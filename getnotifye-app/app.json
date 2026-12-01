@@ -51,7 +51,7 @@
       },
       "package": "com.getnotifye.app",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 9,
+      "versionCode": 10,
       "permissions": [
         "com.android.vending.BILLING",
         "android.permission.CAMERA",
