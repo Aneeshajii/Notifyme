@@ -22,15 +22,17 @@ let onPurchaseSuccessCallback: (() => void) | null = null;
 let onPurchaseErrorCallback: ((err: string) => void) | null = null;
 
 /**
- * Returns a standardized Google Play Subscription SKU for a plan.
- * e.g. "Individual" + "monthly" -> "getnotifye_individual_monthly"
+ * Returns a standardized Google Play Product/Subscription SKU for a plan.
+ * Strictly conforms to Google Play's 40-character limit (lowercase alphanumeric + underscores).
+ * e.g. "GetNotifye - Golden Plan" + "monthly" -> "getnotifye_golden_plan_monthly"
  */
 export function getGooglePlaySkuForPlan(plan: { id: string | number; name: string; billingPeriod?: string }): string {
   const cleanName = (plan.name || 'pro')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '_')
     .replace(/_+/g, '_')
-    .replace(/^_|_$/g, '');
+    .replace(/^getnotifye_+/i, '')
+    .replace(/^_|_$/g, '') || 'pro';
   const period =
     plan.billingPeriod === 'yearly'
       ? 'yearly'
@@ -39,7 +41,10 @@ export function getGooglePlaySkuForPlan(plan: { id: string | number; name: strin
       : plan.billingPeriod === 'weekly'
       ? 'weekly'
       : 'monthly';
-  return `getnotifye_${cleanName}_${period}`;
+  const prefix = 'getnotifye_';
+  const suffix = `_${period}`;
+  const maxNameLen = 40 - prefix.length - suffix.length;
+  return `${prefix}${cleanName.slice(0, maxNameLen).replace(/_+$/, '')}${suffix}`;
 }
 
 /**
@@ -85,7 +90,8 @@ export async function setupGooglePlayBilling(
           });
 
           // Acknowledge / finish the transaction with Google Play
-          await finishTransaction({ purchase, isConsumable: false });
+          const isOneTimeProduct = targetPlan?.billingPeriod === '3_days';
+          await finishTransaction({ purchase, isConsumable: isOneTimeProduct });
           console.log('[IAP] Transaction finished and verified on backend');
 
           if (onPurchaseSuccessCallback) {
@@ -153,31 +159,50 @@ export async function purchaseViaGooglePlay(
       throw new Error('Google Play Billing service is currently unavailable on this device.');
     }
 
-    // Attempt to query the product details from Google Play
-    let offerToken: string | undefined;
-    try {
-      const available = await fetchProducts({ skus: [sku], type: 'subs' });
-      if (available && available.length > 0) {
-        const product = available[0] as any;
-        const offers = product.subscriptionOfferDetailsAndroid || [];
-        if (offers.length > 0) {
-          offerToken = offers[0].offerToken;
-        }
-      }
-    } catch (queryErr) {
-      console.log('[IAP] Query products notice (continuing with SKU dispatch):', queryErr);
-    }
+    const isOneTimeProduct = plan?.billingPeriod === '3_days';
 
-    // Launch official Google Play bottom sheet
-    await requestPurchase({
-      type: 'subs',
-      request: {
-        google: {
-          skus: [sku],
-          subscriptionOffers: offerToken ? [{ sku, offerToken }] : undefined,
+    if (isOneTimeProduct) {
+      try {
+        await fetchProducts({ skus: [sku], type: 'in-app' });
+      } catch (queryErr) {
+        console.log('[IAP] Query in-app product notice (continuing with SKU dispatch):', queryErr);
+      }
+
+      await requestPurchase({
+        type: 'in-app',
+        request: {
+          google: {
+            skus: [sku],
+          },
         },
-      },
-    });
+      });
+    } else {
+      // Attempt to query the subscription details from Google Play
+      let offerToken: string | undefined;
+      try {
+        const available = await fetchProducts({ skus: [sku], type: 'subs' });
+        if (available && available.length > 0) {
+          const product = available[0] as any;
+          const offers = product.subscriptionOfferDetailsAndroid || [];
+          if (offers.length > 0) {
+            offerToken = offers[0].offerToken;
+          }
+        }
+      } catch (queryErr) {
+        console.log('[IAP] Query products notice (continuing with SKU dispatch):', queryErr);
+      }
+
+      // Launch official Google Play bottom sheet
+      await requestPurchase({
+        type: 'subs',
+        request: {
+          google: {
+            skus: [sku],
+            subscriptionOffers: offerToken ? [{ sku, offerToken }] : undefined,
+          },
+        },
+      });
+    }
   } catch (err: any) {
     console.error('[IAP] Request purchase error:', err);
     currentPendingPlan = null;
