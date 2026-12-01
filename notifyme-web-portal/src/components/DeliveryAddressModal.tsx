@@ -227,21 +227,35 @@ export const DeliveryAddressModal: React.FC<DeliveryAddressModalProps> = ({
               <Truck size={26} color="#fbbf24" />
             </div>
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: '#ffffff' }}>
-                  Delivery Address Required
-                </h3>
-                <span style={{
-                  backgroundColor: '#fbbf24',
-                  color: '#78350f',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  padding: '2px 8px',
-                  borderRadius: '12px',
-                  textTransform: 'uppercase'
-                }}>
-                  Mandatory
-                </span>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', width: '100%' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <h3 style={{ margin: 0, fontSize: '20px', fontWeight: 700, color: '#ffffff' }}>
+                    {isMandatory ? 'Delivery Address Required' : 'Update Delivery Address'}
+                  </h3>
+                  {isMandatory && (
+                    <span style={{
+                      backgroundColor: '#fbbf24',
+                      color: '#78350f',
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      padding: '2px 8px',
+                      borderRadius: '12px',
+                      textTransform: 'uppercase'
+                    }}>
+                      Mandatory
+                    </span>
+                  )}
+                </div>
+                {!isMandatory && onClose && (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    style={{ background: 'rgba(255,255,255,0.18)', border: 'none', color: '#fff', width: '32px', height: '32px', borderRadius: '50%', fontSize: '20px', lineHeight: 1, cursor: 'pointer' }}
+                    aria-label="Close"
+                  >
+                    &times;
+                  </button>
+                )}
               </div>
               <p style={{ margin: '4px 0 0 0', fontSize: '13px', color: '#e0e7ff', lineHeight: '1.4' }}>
                 Your subscription includes a physical GetNotifye QR sticker! Please enter your complete delivery address to receive your sticker.

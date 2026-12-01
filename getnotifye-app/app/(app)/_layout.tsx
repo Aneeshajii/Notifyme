@@ -183,9 +183,12 @@ export default function AppLayout() {
         }
       }
     } else if (callState === 'idle' || callState === 'ended' || callState === 'failed') {
+      const wasActive = callStartedRef.current;
       callStartedRef.current = false;
       callOfferFetchingRef.current = null;
-      audioEngineRef.current?.endCall();
+      if (wasActive || callState === 'ended' || callState === 'failed') {
+        audioEngineRef.current?.endCall();
+      }
       try { Vibration.cancel(); } catch {}
       if (ringtonePlayerRef.current) {
         try {
@@ -322,7 +325,7 @@ export default function AppLayout() {
     if (state === 'connected') {
       setCallState('connected');
       setCallAccepted(true);
-    } else if (state === 'disconnected') {
+    } else if (state === 'disconnected' || state === 'reconnecting') {
       console.log('[VoIP RN] WebRTC transient disconnect, retaining call screen');
       setCallState('reconnecting');
     } else if (state === 'failed') {
@@ -428,7 +431,7 @@ export default function AppLayout() {
       }
       ringtonePlayerRef.current = null;
     };
-  }, [incomingCall, callAccepted, callState]);
+  }, [incomingCall?.callId, Boolean(incomingCall), callAccepted, callState]);
 
   useEffect(() => {
     fetchAnnouncements();
@@ -481,13 +484,14 @@ export default function AppLayout() {
   const fetchAnnouncements = useCallback(async () => {
     try {
       const res = await api.get('/announcements/active');
-      setAnnouncements(Array.isArray(res.data) ? res.data : []);
+      setAnnouncements(Array.isArray(res.data) ? res.data.filter((a: any) => !a.dismissed) : []);
     } catch (err) {
       console.log('Failed to fetch announcements:', err);
     }
   }, []);
 
   const handleDismiss = useCallback((id: string) => {
+    api.post(`/announcements/${id}/dismiss`).catch(() => {});
     setAnnouncements(prev => prev.filter(a => a.id !== id));
   }, []);
 
@@ -603,29 +607,32 @@ export default function AppLayout() {
       <Tabs.Screen name="legal" options={{ href: null, title: 'Legal' }} />
     </Tabs>
 
-    {announcements.map(announcement => (
-      <Modal key={announcement.id} visible={true} animationType="fade" transparent={true}>
-        <View style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.75)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
-          <View style={{ backgroundColor: 'white', width: '100%', borderRadius: 28, ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}), padding: 24, maxHeight: '80%', shadowColor: '#0f172a', shadowOffset: { width: 0, height: 16 }, shadowOpacity: 0.15, shadowRadius: 32 }}>
-            {!!announcement.imageUrl && (
-              <Image source={{ uri: announcement.imageUrl.startsWith('/') ? api.defaults.baseURL?.replace('/api', '') + announcement.imageUrl : announcement.imageUrl }} style={{ width: '100%', height: 200, borderRadius: 18, marginBottom: 16 }} resizeMode="cover" />
-            )}
-            <ScrollView>
-              <Text style={{ fontSize: 24, fontWeight: '800', marginBottom: 12, color: '#0f172a', letterSpacing: -0.5 }}>{announcement.title}</Text>
-              <Text style={{ fontSize: 16, color: '#475569', lineHeight: 24, marginBottom: 24 }}>{announcement.description}</Text>
-            </ScrollView>
-            {!!announcement.actionUrl && !!announcement.actionButtonText && (
-              <ApplePressable onPress={() => Linking.openURL(announcement.actionUrl)} style={{ backgroundColor: '#4f46e5', padding: 16, borderRadius: 16, alignItems: 'center', marginBottom: 12 }}>
-                <Text style={{ color: 'white', fontWeight: 'bold', fontSize: 16 }}>{announcement.actionButtonText}</Text>
+    {announcements.length > 0 && (() => {
+      const announcement = announcements[0];
+      return (
+        <Modal key={announcement.id} visible={true} animationType="fade" transparent={true}>
+          <View style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.75)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+            <View style={{ backgroundColor: 'white', width: '100%', borderRadius: 28, ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}), padding: 24, maxHeight: '80%', shadowColor: '#0f172a', shadowOffset: { width: 0, height: 16 }, shadowOpacity: 0.15, shadowRadius: 32 }}>
+              {!!announcement.imageUrl && (
+                <Image source={{ uri: announcement.imageUrl.startsWith('/') ? api.defaults.baseURL?.replace('/api', '') + announcement.imageUrl : announcement.imageUrl }} style={{ width: '100%', height: 200, borderRadius: 18, marginBottom: 16 }} resizeMode="cover" />
+              )}
+              <ScrollView>
+                <Text style={{ fontSize: 24, fontWeight: '800', marginBottom: 12, color: '#0f172a', letterSpacing: -0.5 }}>{announcement.title}</Text>
+                <Text style={{ fontSize: 16, color: '#475569', lineHeight: 24, marginBottom: 24 }}>{announcement.description}</Text>
+              </ScrollView>
+              {!!announcement.actionUrl && /^https?:\/\//i.test(announcement.actionUrl) && !!announcement.actionButtonText && (
+                <ApplePressable onPress={() => Linking.openURL(announcement.actionUrl).catch(() => {})} style={{ backgroundColor: '#4f46e5', padding: 16, borderRadius: 16, alignItems: 'center', marginBottom: 12 }}>
+                  <Text style={{ color: 'white', fontWeight: 'bold', fontSize: 16 }}>{announcement.actionButtonText}</Text>
+                </ApplePressable>
+              )}
+              <ApplePressable onPress={() => handleDismiss(announcement.id)} style={{ padding: 16, alignItems: 'center', backgroundColor: '#f1f5f9', borderRadius: 16 }}>
+                <Text style={{ color: '#64748b', fontWeight: 'bold', fontSize: 16 }}>I Understand</Text>
               </ApplePressable>
-            )}
-            <ApplePressable onPress={() => handleDismiss(announcement.id)} style={{ padding: 16, alignItems: 'center', backgroundColor: '#f1f5f9', borderRadius: 16 }}>
-              <Text style={{ color: '#64748b', fontWeight: 'bold', fontSize: 16 }}>I Understand</Text>
-            </ApplePressable>
+            </View>
           </View>
-        </View>
-      </Modal>
-    ))}
+        </Modal>
+      );
+    })()}
 
     {/* WebRTC Audio Engine (hidden background WebView communicating bidirectional audio) */}
     <WebRTCAudioEngine

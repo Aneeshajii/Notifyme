@@ -1,4 +1,4 @@
-import React, { memo, useRef, useImperativeHandle, forwardRef, useMemo } from 'react';
+import React, { memo, useRef, useImperativeHandle, forwardRef, useMemo, useEffect } from 'react';
 import { View, StyleSheet, Platform, PermissionsAndroid, NativeModules } from 'react-native';
 import { WebView } from 'react-native-webview';
 
@@ -61,19 +61,23 @@ const WEBRTC_HTML = `<!DOCTYPE html>
       var origWarn = console.warn;
       var origError = console.error;
 
+      function safeArg(a) {
+        if (a instanceof Error) return a.name + ': ' + a.message;
+        if (typeof a === 'object' && a !== null) {
+          try { return JSON.stringify(a); } catch (e) { return String(a); }
+        }
+        return String(a);
+      }
+
       // Only bridge warnings/errors/exceptions to React Native so active voice calls incur zero bridge JSON overhead
       console.warn = function() {
-        var str = Array.prototype.slice.call(arguments).map(function(a) {
-          return typeof a === 'object' ? JSON.stringify(a) : String(a);
-        }).join(' ');
+        var str = Array.prototype.slice.call(arguments).map(safeArg).join(' ');
         origWarn.apply(console, arguments);
         sendMessage('LOG', { msg: '[Engine Warn] ' + str });
       };
 
       console.error = function() {
-        var str = Array.prototype.slice.call(arguments).map(function(a) {
-          return typeof a === 'object' ? JSON.stringify(a) : String(a);
-        }).join(' ');
+        var str = Array.prototype.slice.call(arguments).map(safeArg).join(' ');
         origError.apply(console, arguments);
         sendMessage('LOG', { msg: '[Engine Err] ' + str });
       };
@@ -667,7 +671,11 @@ const WEBRTC_HTML = `<!DOCTYPE html>
     document.addEventListener('message', handleMessage);
 
     console.log('[Engine] Script initialized, ready for calls');
-    sendMessage('ENGINE_READY', { ts: Date.now() });
+    if (!engineReadyEmitted) {
+      engineReadyEmitted = true;
+      clearInterval(readyCheckInterval);
+      sendMessage('ENGINE_READY', { ts: Date.now() });
+    }
   </script>
 </body>
 </html>`;
@@ -790,8 +798,16 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
         }
       }
 
+      if (!isConnectingRef.current) return;
+
       // Configure native full-duplex voice call audio session BEFORE mic capture initializes
       await configureCallAudioMode(false, true);
+      if (!isConnectingRef.current) {
+        if (Platform.OS === 'android' && CallAudioRouter?.stopCallAudio) {
+          CallAudioRouter.stopCallAudio().catch(() => {});
+        }
+        return;
+      }
 
       if (isEngineReadyRef.current) {
         flushIceServersRN();
@@ -921,6 +937,15 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
       console.warn('[WebRTC Engine RN] WebView engine parse error:', e);
     }
   };
+
+  useEffect(() => {
+    return () => {
+      isConnectingRef.current = false;
+      if (Platform.OS === 'android' && CallAudioRouter?.stopCallAudio) {
+        CallAudioRouter.stopCallAudio().catch(() => {});
+      }
+    };
+  }, []);
 
   // Memoize source so 1s callDuration timer renders never re-serialize WEBRTC_HTML across RN bridge
   const webViewSource = useMemo(() => ({ html: WEBRTC_HTML, baseUrl: 'https://notifymehh.vercel.app' }), []);

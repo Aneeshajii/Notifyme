@@ -97,8 +97,8 @@ router.post('/create-payment-link', verifyToken, requireVerifiedEmail, async (re
                 email: false
             },
             reminder_enable: false,
-            // You can optionally redirect them back to a deep link or the web portal
-            callback_url: "http://localhost:5173/account/subscriptions",
+            // Redirect back to the configured web portal subscriptions view
+            callback_url: `${(process.env.FRONTEND_URL || 'https://getnotifye-web-portal.vercel.app').replace(/\/$/, '')}/account/subscriptions`,
             callback_method: "get"
         };
         
@@ -129,11 +129,10 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
         const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
         
         const { key_secret } = getRazorpayCredentials();
-        const computeSig = (sec) => crypto.createHmac('sha256', sec).update(razorpay_order_id + "|" + razorpay_payment_id).digest('hex');
-        let isSigValid = computeSig(key_secret) === razorpay_signature;
-        if (!isSigValid && key_secret !== DEFAULT_KEY_SECRET) {
-            isSigValid = computeSig(DEFAULT_KEY_SECRET) === razorpay_signature;
-        }
+        const expectedSig = crypto.createHmac('sha256', key_secret).update(razorpay_order_id + "|" + razorpay_payment_id).digest('hex');
+        const sigA = Buffer.from(expectedSig, 'utf8');
+        const sigB = Buffer.from(String(razorpay_signature || ''), 'utf8');
+        const isSigValid = sigA.length === sigB.length && crypto.timingSafeEqual(sigA, sigB);
 
         if (!isSigValid) {
             return res.status(400).json({ error: 'Invalid payment signature.' });
@@ -209,8 +208,43 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
 // POST /api/subscriptions/in-app-purchase (Apple StoreKit & Google Play Store Compliance)
 router.post('/in-app-purchase', verifyToken, async (req, res) => {
     try {
-        const { planId, storeTransactionId, storePlatform } = req.body;
-        const plan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
+        const { planId, productId, storeTransactionId, purchaseToken, storePlatform } = req.body;
+        if (!storeTransactionId || typeof storeTransactionId !== 'string' || !storeTransactionId.trim()) {
+            return res.status(400).json({ error: 'Valid storeTransactionId is required.' });
+        }
+        const cleanTxId = storeTransactionId.trim();
+        const platform = String(storePlatform || '').toUpperCase();
+        if (platform === 'GOOGLE_PLAY' && (!purchaseToken || typeof purchaseToken !== 'string' || !purchaseToken.trim())) {
+            return res.status(400).json({ error: 'Valid Google Play purchaseToken is required.' });
+        }
+
+        // Prevent replay or cross-account theft of an existing transaction ID
+        const existingTx = await prisma.payment.findUnique({ where: { razorpayOrderId: cleanTxId } });
+        if (existingTx) {
+            if (existingTx.userId !== req.user.id) {
+                return res.status(409).json({ error: 'This store transaction is already associated with another account.' });
+            }
+            const currentUser = await prisma.user.findUnique({
+                where: { id: req.user.id },
+                include: { subscription: true }
+            });
+            return res.json({
+                message: 'In-app subscription already active for this transaction.',
+                user: currentUser,
+                isPhysicalPlan: isPhysicalStickerPlan(currentUser?.subscription),
+                requiresAddress: false
+            });
+        }
+
+        let plan = null;
+        if (planId) {
+            plan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
+        }
+        if (!plan && productId) {
+            plan = await prisma.subscriptionPlan.findFirst({
+                where: { googlePlayProductId: String(productId).trim(), isActive: true }
+            });
+        }
         if (!plan) {
             return res.status(404).json({ error: 'Subscription plan not found.' });
         }
@@ -248,7 +282,7 @@ router.post('/in-app-purchase', verifyToken, async (req, res) => {
                 amount: plan.price,
                 method: `In-App Purchase (${storePlatform || 'Mobile'})`,
                 status: 'completed',
-                razorpayOrderId: storeTransactionId || `iap_${Date.now()}`,
+                razorpayOrderId: cleanTxId,
                 subscriptionPlanId: plan.id
             }
         });
@@ -597,7 +631,7 @@ router.get('/my-sticker-order', verifyToken, async (req, res) => {
         // If user is physical subscriber and completed address but order record doesn't exist yet, auto-create it
         if (!order && isPhysical && user.address && user.pincode && user.city) {
             const orderNumber = `STK-${user.id.substring(0, 4).toUpperCase()}-${Date.now().toString().slice(-4)}`;
-            const primaryTag = await prisma.tag.findFirst({ where: { userId: user.id, status: { not: 'deleted' } } });
+            const primaryTag = await prisma.tag.findFirst({ where: { ownerId: user.id, status: { not: 'deleted' } } });
             const payment = await prisma.payment.findFirst({ where: { userId: user.id, status: 'completed' }, orderBy: { createdAt: 'desc' } });
             
             try {
@@ -853,6 +887,7 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
             await prisma.notification.create({
                 data: {
                     userId: req.user.id,
+                    type: 'order',
                     title: 'QR Sticker Delivery Address Confirmed! 🚚',
                     message: `Your physical GetNotifye QR sticker will be delivered to: ${combinedAddress}, ${trimmedCity}, ${trimmedDistrict}, ${trimmedState} - ${trimmedPincode}. Order ID: ${order.orderNumber}. Our team will prepare and dispatch it shortly.`
                 }

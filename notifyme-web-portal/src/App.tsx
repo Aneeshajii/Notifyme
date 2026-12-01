@@ -1,9 +1,8 @@
-import React, { useState, useEffect, useRef, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useRef, Suspense, lazy, useCallback } from 'react';
 import axios from 'axios';
 import { io, Socket } from 'socket.io-client';
 import Peer from 'simple-peer/simplepeer.min.js';
 import { AlertCircle, QrCode, Home, Shield, History, MapPin, EyeOff, FileText, Smartphone, Lock, Search, Eye, Download, Info, Activity, Star, Users, Phone, HelpCircle, ShieldCheck, Mail, Zap, X, Image as ImageIcon, Send, Clock, User, LogOut, CheckCircle2, ChevronRight, ChevronDown, Inbox, MessageSquare, CreditCard, Bell, ChevronLeft, Plus, Settings, TriangleAlert, ShieldAlert, FileSpreadsheet, List, Menu, Globe, Smile, Key, MessageCircle } from 'lucide-react';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell, BarChart, Bar } from 'recharts';
 import ChatInterface from './components/ChatInterface';
 import QRDownloadModal from './components/QRDownloadModal';
 import LoadingScreen from './components/LoadingScreen';
@@ -156,35 +155,50 @@ axios.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
-    // Prevent infinite loop if the refresh token endpoint itself fails with 401
-    if (originalRequest.url.includes('/auth/refresh')) {
-      localStorage.removeItem('userToken');
-      localStorage.removeItem('refreshToken');
-      window.location.href = '/';
-      if (error.response && error.response.status === 403) {
-      if (error.response.data && (error.response.data.message === 'Account suspended. Contact support.' || error.response.data.message === 'Account is blocked')) {
-         window.dispatchEvent(new Event('user-blocked'));
+    const reqUrl = originalRequest?.url || '';
+
+    if (error.response && error.response.status === 403) {
+      const msg = error.response.data?.message || '';
+      if (msg === 'Account suspended. Contact support.' || msg === 'Account is blocked' || error.response.data?.code === 'ACCOUNT_BLOCKED') {
+        window.dispatchEvent(new Event('user-blocked'));
       }
     }
-    return Promise.reject(error);
+
+    // Prevent infinite loop if the refresh token endpoint itself fails
+    if (reqUrl.includes('/auth/refresh')) {
+      localStorage.removeItem('userToken');
+      localStorage.removeItem('refreshToken');
+      delete axios.defaults.headers.common['Authorization'];
+      return Promise.reject(error);
     }
-    
-    if (error.response && error.response.status === 401 && !originalRequest._retry) {
+
+    if (error.response && error.response.status === 401 && originalRequest && !originalRequest._retry) {
       originalRequest._retry = true;
       try {
         const refreshToken = localStorage.getItem('refreshToken');
         if (refreshToken) {
-          const res = await axios.post(`${API_BASE}/auth/refresh`, { refreshToken });
-          if (res.data.accessToken) {
-            localStorage.setItem('userToken', res.data.accessToken);
-            localStorage.setItem('refreshToken', res.data.refreshToken);
-            axios.defaults.headers.common['Authorization'] = `Bearer ${res.data.accessToken}`;
-            originalRequest.headers['Authorization'] = `Bearer ${res.data.accessToken}`;
+          if (!(window as any).__activeRefreshPromise) {
+            (window as any).__activeRefreshPromise = axios
+              .post(`${API_BASE}/auth/refresh`, { refreshToken })
+              .then((res) => {
+                if (!res.data?.accessToken) throw new Error('No accessToken returned');
+                localStorage.setItem('userToken', res.data.accessToken);
+                if (res.data.refreshToken) localStorage.setItem('refreshToken', res.data.refreshToken);
+                axios.defaults.headers.common['Authorization'] = `Bearer ${res.data.accessToken}`;
+                return res.data.accessToken as string;
+              })
+              .finally(() => {
+                (window as any).__activeRefreshPromise = null;
+              });
+          }
+          const newAccessToken = await (window as any).__activeRefreshPromise;
+          if (newAccessToken) {
+            originalRequest.headers = originalRequest.headers || {};
+            originalRequest.headers['Authorization'] = `Bearer ${newAccessToken}`;
             return axios(originalRequest);
           }
         }
       } catch (refreshError) {
-        // Refresh failed, forcefully logout
         localStorage.removeItem('userToken');
         localStorage.removeItem('refreshToken');
         delete axios.defaults.headers.common['Authorization'];
@@ -203,93 +217,38 @@ function App() {
     window.addEventListener('user-blocked', handleBlocked);
     return () => window.removeEventListener('user-blocked', handleBlocked);
   }, []);
-  if (isBlockedScreen) {
-    if (showSupportOnly) {
-        return (
-            <div style={{ backgroundColor: '#f8fafc', minHeight: '100vh', padding: '20px' }}>
-                <div style={{ maxWidth: '1000px', margin: '0 auto' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px' }}>
-                      <button onClick={() => setShowSupportOnly(false)} style={{ padding: '10px 20px', backgroundColor: '#e2e8f0', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>
-                          ← Back
-                      </button>
-                      <button onClick={() => { localStorage.clear(); window.location.href = '/'; }} style={{ padding: '10px 20px', backgroundColor: '#ef4444', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>
-                          Log Out
-                      </button>
-                    </div>
-                    {user ? <SupportCenter user={user} /> : <p>Loading support...</p>}
-                </div>
-            </div>
-        );
-    }
-    return (
-      <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#0f172a', color: 'white', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', zIndex: 9999 }}>
-        <div style={{ backgroundColor: '#ef4444', padding: '20px', borderRadius: '50%', marginBottom: '20px' }}>
-          <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>
-        </div>
-        <h1 style={{ fontSize: '32px', marginBottom: '10px', textAlign: 'center' }}>Account Suspended</h1>
-        <p style={{ fontSize: '18px', color: '#94a3b8', maxWidth: '400px', textAlign: 'center', marginBottom: '10px' }}>
-          Your account has been blocked by the administration. You can no longer access this portal or any associated tags.
-        </p>
-        <p style={{ fontSize: '16px', color: '#f87171', maxWidth: '400px', textAlign: 'center', marginBottom: '30px', fontWeight: 'bold' }}>
-          Let us know if you think we made a mistake.
-        </p>
-        <div style={{ display: 'flex', gap: '16px' }}>
-            <button onClick={() => setShowSupportOnly(true)} style={{ padding: '12px 24px', backgroundColor: '#3b82f6', color: 'white', border: 'none', borderRadius: '8px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer' }}>
-            Contact Support
-            </button>
-            <button onClick={() => { localStorage.clear(); window.location.href = '/'; }} style={{ padding: '12px 24px', backgroundColor: '#334155', color: 'white', border: 'none', borderRadius: '8px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer' }}>
-            Return to Login
-            </button>
-        </div>
-      </div>
-    );
-  }
-  const isVerifyEmail = window.location.pathname.includes('/verify-email');
-  if (isVerifyEmail) {
-    return <VerifyEmail />;
-  }
 
-  if (window.location.pathname.includes('/privacy')) {
-    return <PrivacyPolicy />;
-  }
-  if (window.location.pathname.includes('/terms')) {
-    return <TermsOfService />;
-  }
-  if (window.location.pathname.includes('/support') && !localStorage.getItem('userToken')) {
-    return <SupportPage />;
-  }
-  if (window.location.pathname.includes('/about')) {
-    return (
-      <div style={{ backgroundColor: '#f8fafc', minHeight: '100vh', padding: '20px' }}>
-        <AboutUs setActiveTab={() => window.location.href = '/'} />
-      </div>
-    );
-  }
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isCheckingSession, setIsCheckingSession] = useState<boolean>(true);
   const [user, setUser] = useState<UserType | null>(null);
   const [tags, setTags] = useState<TagType[]>([]);
   const [messages, setMessages] = useState<MessageType[]>([]);
   const [announcements, setAnnouncements] = useState<any[]>([]);
-  const [activeTabState, setActiveTabState] = useState<'dashboard'|'tags'|'analytics'|'inbox'|'notifications'|'scan_history'|'vehicle'|'home'|'emergency'|'business'|'subscriptions'|'privacy'|'security'|'family'|'about_us'|'support'|'profile'|'settings'>('dashboard');
-  
+  const [activeTabState, setActiveTabState] = useState<'dashboard'|'tags'|'analytics'|'inbox'|'notifications'|'scan_history'|'vehicle'|'home'|'emergency'|'business'|'subscriptions'|'privacy'|'security'|'family'|'about_us'|'support'|'profile'|'settings'>(() =>
+    localStorage.getItem('userToken') ? 'dashboard' : 'home'
+  );
+  const introVideoRef = useRef<HTMLVideoElement | null>(null);
+
   useEffect(() => {
     const handleUrlParams = async () => {
       const urlParams = new URLSearchParams(window.location.search);
       const handoffToken = urlParams.get('handoff');
       const isSubRoute = window.location.pathname.includes('/account/subscriptions') || urlParams.get('tab') === 'subscriptions';
-      
+
       if (handoffToken) {
         setIsCheckingSession(true);
         try {
           const res = await axios.post(`${API_BASE}/auth/web-handoff/exchange`, { handoffToken });
           localStorage.setItem('userToken', res.data.accessToken);
-          localStorage.setItem('refreshToken', res.data.refreshToken);
+          if (res.data.refreshToken) localStorage.setItem('refreshToken', res.data.refreshToken);
           axios.defaults.headers.common['Authorization'] = `Bearer ${res.data.accessToken}`;
           setUser(res.data.user);
           setProfileData(res.data.user);
           setIsAuthenticated(true);
-          
+          if (res.data.user?.id) {
+            fetchTagsAndMessages(res.data.user.id);
+          }
+
           // Clear query params to not leave token in URL
           const newUrl = window.location.protocol + "//" + window.location.host + window.location.pathname + '#subscriptions';
           window.history.replaceState({path:newUrl}, '', newUrl);
@@ -502,8 +461,20 @@ function App() {
     };
   }, [callAccepted, isWebAudioConnected]);
 
-  const toggleMute = () => { if (stream) { stream.getAudioTracks()[0].enabled = isMuted; setIsMuted(!isMuted); } };
-  const toggleCamera = () => { if (stream) { stream.getVideoTracks()[0].enabled = !isCameraOn; setIsCameraOn(!isCameraOn); } };
+  const toggleMute = () => {
+    const audioTrack = stream?.getAudioTracks()?.[0];
+    if (audioTrack) {
+      audioTrack.enabled = isMuted;
+      setIsMuted(!isMuted);
+    }
+  };
+  const toggleCamera = () => {
+    const videoTrack = stream?.getVideoTracks()?.[0];
+    if (videoTrack) {
+      videoTrack.enabled = !isCameraOn;
+      setIsCameraOn(!isCameraOn);
+    }
+  };
   const toggleSpeaker = () => setIsSpeaker(!isSpeaker);
 
   const logCall = async (tagId: string, status: string, duration?: number, callerId?: string) => {
@@ -533,7 +504,14 @@ function urlBase64ToUint8Array(base64String: string) {
 
   useEffect(() => {
     if (user) {
-      socket.emit('join-owner-room', { userId: user.id, token: localStorage.getItem('userToken') });
+      const joinOwnerRoom = () => {
+        const token = localStorage.getItem('userToken');
+        if (token) {
+          socket.emit('join-owner-room', { userId: user.id, token });
+        }
+      };
+      joinOwnerRoom();
+      socket.on('connect', joinOwnerRoom);
       
       // Register Service Worker for Push Notifications
       if ('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) {
@@ -585,6 +563,7 @@ function urlBase64ToUint8Array(base64String: string) {
       socket.on(`user-${user.id}-new-message`, handleNewMessage);
 
       return () => {
+          socket.off('connect', joinOwnerRoom);
           socket.off('account-updated', handleAccountUpdated);
           socket.off(`user-${user.id}-new-message`, handleNewMessage);
       };
@@ -639,10 +618,13 @@ function urlBase64ToUint8Array(base64String: string) {
       });
     });
 
-    socket.on('ice-candidate', (data) => {
+    const handleIncomingIceCandidate = (data: any) => {
       if (!data) return;
+      const activeCallId = activeCallRef.current?.callId;
+      if (data.callId && activeCallId && data.callId !== activeCallId) return;
       applyWebCandidate(data.candidate || data);
-    });
+    };
+    socket.on('ice-candidate', handleIncomingIceCandidate);
 
     const handleRenegotiate = async (data: any) => {
       const pc = (connectionRef.current as any)?._pc as RTCPeerConnection | undefined;
@@ -671,17 +653,23 @@ function urlBase64ToUint8Array(base64String: string) {
     const handleSwMessage = (event: MessageEvent) => {
       if (event.data && event.data.type === 'incoming-call-action') {
           const { action, data } = event.data;
+          if (action === 'decline') {
+            if (data?.callerId || data?.callId) {
+              socket.emit('reject-call', { callerId: data.callerId, callId: data.callId });
+              axios.post(`${API_BASE}/calls/reject`, { callerId: data.callerId, callId: data.callId }).catch(() => {});
+            }
+            terminateWebCall(false);
+            return;
+          }
           setIncomingCall({
-            signal: data.signal,
-            callerId: data.callerId,
-            tagId: data.tagId,
-            tagName: data.tagName,
-            callerName: data.callerName,
-            callId: data.callId,
-            scannerId: data.scannerId
+            signal: data?.signal,
+            callerId: data?.callerId,
+            tagId: data?.tagId,
+            tagName: data?.tagName,
+            callerName: data?.callerName,
+            callId: data?.callId,
+            scannerId: data?.scannerId
           });
-          // If action was 'decline', we can reject immediately
-          // If 'answer', we show the UI and let the user click accept (due to browser autoplay policies)
       }
     };
     navigator.serviceWorker?.addEventListener('message', handleSwMessage);
@@ -691,7 +679,7 @@ function urlBase64ToUint8Array(base64String: string) {
       socket.off('call-ended', handleRemoteCallEnded);
       socket.off('call-rejected', handleRemoteCallRejected);
       socket.off('incoming-call');
-      socket.off('ice-candidate');
+      socket.off('ice-candidate', handleIncomingIceCandidate);
       socket.off('call-renegotiate', handleRenegotiate);
       navigator.serviceWorker?.removeEventListener('message', handleSwMessage);
     };
@@ -728,11 +716,9 @@ function urlBase64ToUint8Array(base64String: string) {
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true,
-        channelCount: { ideal: 1 },
-        sampleRate: { ideal: 48000 }
+        autoGainControl: true
       }
-    }).then((currentStream) => {
+    }).then(async (currentStream) => {
       setStream(currentStream);
 
       const peer = new Peer({
@@ -749,16 +735,16 @@ function urlBase64ToUint8Array(base64String: string) {
 
       peer.on('signal', (data: any) => {
         if (data?.type === 'answer') {
-          socket.emit('answer-call', { signalData: data, callerId: callSnapshot.callerId, callId: callSnapshot.callId });
+          socket.emit('answer-call', { signalData: data, callerId: callSnapshot?.callerId, callId: callSnapshot?.callId });
           axios.post(`${API_BASE}/calls/answer-sdp`, {
-            callerId: callSnapshot.callerId,
-            callId: callSnapshot.callId,
+            callerId: callSnapshot?.callerId,
+            callId: callSnapshot?.callId,
             signalData: data
           }).catch(() => {});
         } else if (data?.candidate) {
           socket.emit('ice-candidate', {
-            to: callSnapshot.callerId,
-            callId: callSnapshot.callId,
+            to: callSnapshot?.callerId,
+            callId: callSnapshot?.callId,
             role: 'recipient',
             candidate: data.candidate
           });
@@ -773,17 +759,21 @@ function urlBase64ToUint8Array(base64String: string) {
       });
 
       peer.on('stream', (remoteStream: MediaStream) => {
-        if (callerAudio.current) {
-          try {
-            callerAudio.current.pause();
-            callerAudio.current.removeAttribute('src');
-            callerAudio.current.load();
-          } catch (e) {}
+        if (callerAudio.current && callerAudio.current.srcObject !== remoteStream) {
           callerAudio.current.srcObject = remoteStream;
           callerAudio.current.muted = false;
           callerAudio.current.volume = 1.0;
           callerAudio.current.play().catch(() => {});
         }
+      });
+
+      peer.on('error', (err: any) => {
+        console.warn('[VoIP Web] Peer error:', err);
+      });
+
+      peer.on('close', () => {
+        console.log('[VoIP Web] Peer closed');
+        terminateWebCall(false);
       });
 
       if ((peer as any)._pc) {
@@ -811,30 +801,42 @@ function urlBase64ToUint8Array(base64String: string) {
             (window as any).__voipWebStats = snap;
           } catch {}
         }, 5000);
-        pc.oniceconnectionstatechange = () => {
+        pc.addEventListener('iceconnectionstatechange', () => {
           if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
             optimizeWebAudioPeer(pc);
             setIsWebAudioConnected(true);
           }
-        };
+        });
       }
 
       connectionRef.current = peer;
-      const tunedIncomingSignal = callSnapshot.signal?.sdp
-        ? { ...callSnapshot.signal, sdp: tuneOpusRemoteSdp(callSnapshot.signal.sdp) }
-        : callSnapshot.signal;
-      peer.signal(tunedIncomingSignal);
+      let offerSignal = callSnapshot?.signal;
+      let sessionCandidates: any[] = [];
+      if (callSnapshot?.callId) {
+        try {
+          const res = await axios.get(`${API_BASE}/calls/session/${callSnapshot.callId}`);
+          if (!offerSignal && (res.data?.signal || res.data?.signalData)) {
+            offerSignal = res.data.signal || res.data.signalData;
+          }
+          if (Array.isArray(res.data?.callerCandidates)) {
+            sessionCandidates = res.data.callerCandidates;
+          }
+        } catch {}
+      }
+      if (offerSignal) {
+        const tunedIncomingSignal = offerSignal?.sdp
+          ? { ...offerSignal, sdp: tuneOpusRemoteSdp(offerSignal.sdp) }
+          : offerSignal;
+        peer.signal(tunedIncomingSignal);
+      }
       while (pendingWebCandidatesRef.current.length > 0) {
         applyWebCandidate(pendingWebCandidatesRef.current.shift());
       }
-      if (callSnapshot?.callId) {
-        axios.get(`${API_BASE}/calls/session/${callSnapshot.callId}`).then((res) => {
-          if (Array.isArray(res.data?.callerCandidates)) {
-            res.data.callerCandidates.forEach((c: any) => applyWebCandidate(c));
-          }
-        }).catch(() => {});
-      }
-    }).catch(() => alert("Microphone permission denied."));
+      sessionCandidates.forEach((c: any) => applyWebCandidate(c));
+    }).catch(() => {
+      terminateWebCall(false);
+      alert("Microphone permission denied.");
+    });
   };
 
   const rejectCall = () => {
@@ -851,20 +853,24 @@ function urlBase64ToUint8Array(base64String: string) {
     terminateWebCall(true);
   };
 
-  // Session persistence on load
+  // Session persistence on load (defer if a ?handoff= token exchange is running)
   useEffect(() => {
-        const storedToken = localStorage.getItem('userToken');
-        if (storedToken) {
+      const hasHandoff = Boolean(new URLSearchParams(window.location.search).get('handoff'));
+      if (hasHandoff) return;
+
+      const storedToken = localStorage.getItem('userToken');
+      if (storedToken) {
           axios.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`;
           axios.get(`${API_BASE}/auth/me`).then(res => {
               setUser(res.data);
               setProfileData(res.data);
               setIsAuthenticated(true);
               fetchTagsAndMessages(res.data.id);
-            }).catch(() => {
-                localStorage.removeItem('userToken');
-                localStorage.removeItem('refreshToken');
-                delete axios.defaults.headers.common['Authorization'];
+          }).catch(() => {
+              localStorage.removeItem('userToken');
+              localStorage.removeItem('refreshToken');
+              delete axios.defaults.headers.common['Authorization'];
+              setActiveTabState('home');
           }).finally(() => {
               setIsCheckingSession(false);
           });
@@ -875,8 +881,14 @@ function urlBase64ToUint8Array(base64String: string) {
 
   const handleLogout = async () => {
       isLoggingOutRef.current = true;
+      const prevUserId = user?.id;
+      const refreshToken = localStorage.getItem('refreshToken');
+      terminateWebCall(false);
+      if (prevUserId) {
+          socket.emit('leave-owner-room', { userId: prevUserId });
+      }
       try {
-          await axios.post(`${API_BASE}/auth/logout`);
+          await axios.post(`${API_BASE}/auth/logout`, { refreshToken });
       } catch (err) {
           console.error("Logout API failed", err);
       } finally {
@@ -887,6 +899,9 @@ function urlBase64ToUint8Array(base64String: string) {
           setIsAuthenticated(false);
           setUser(null);
           setProfileData({});
+          setTags([]);
+          setMessages([]);
+          setAnnouncements([]);
           setActiveTabState('home');
           setPendingAction(null);
           setShowLoginModal(false);
@@ -906,7 +921,9 @@ function urlBase64ToUint8Array(base64String: string) {
       ]);
       setTags(tagsRes.data);
       setMessages(msgsRes.data);
-      if (annRes && annRes.data) setAnnouncements(annRes.data);
+      if (Array.isArray(annRes?.data)) {
+        setAnnouncements(annRes.data.filter((a: any) => !a.dismissed));
+      }
     } catch (error) {
       console.error('Error fetching data', error);
     }
@@ -1019,10 +1036,41 @@ function urlBase64ToUint8Array(base64String: string) {
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !password) return;
     try {
-      if (authMode === 'register') {
-        const res = await axios.post(`${API_BASE}/auth/register`, { email, password, name });
+      if (authMode === 'otp') {
+        if (!registrationToken || !otpCode.trim()) return;
+        const res = await axios.post(`${API_BASE}/auth/verify-registration`, {
+          registrationToken,
+          otp: otpCode.trim()
+        });
+        if (!res.data.accessToken) throw new Error("Verification succeeded but no token provided.");
+        const token = res.data.accessToken;
+        localStorage.setItem('userToken', token);
+        if (res.data.refreshToken) localStorage.setItem('refreshToken', res.data.refreshToken);
+        axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+        setUser(res.data.user);
+        setProfileData(res.data.user);
+        setIsAuthenticated(true);
+        setShowLoginModal(false);
+        setAuthMode('login');
+        setOtpCode('');
+        setRegistrationToken('');
+        setAuthError(null);
+        fetchTagsAndMessages(res.data.user.id);
+      } else if (authMode === 'register') {
+        if (!email || !password) return;
+        const res = await axios.post(`${API_BASE}/auth/register`, {
+          email: email.trim().toLowerCase(),
+          password,
+          name
+        });
+        if (res.data?.requiresOtp && res.data?.registrationToken) {
+          setRegistrationToken(res.data.registrationToken);
+          setOtpCode('');
+          setAuthMode('otp');
+          setAuthError(null);
+          return;
+        }
         if (!res.data.accessToken) throw new Error("Registration succeeded but no token provided.");
         const token = res.data.accessToken;
         localStorage.setItem('userToken', token);
@@ -1035,7 +1083,11 @@ function urlBase64ToUint8Array(base64String: string) {
         setAuthError(null);
         fetchTagsAndMessages(res.data.user.id);
       } else {
-        const res = await axios.post(`${API_BASE}/auth/login`, { email, password });
+        if (!email || !password) return;
+        const res = await axios.post(`${API_BASE}/auth/login`, {
+          email: email.trim().toLowerCase(),
+          password
+        });
         if (!res.data.accessToken) throw new Error("Login succeeded but no token provided.");
         const token = res.data.accessToken;
         localStorage.setItem('userToken', token);
@@ -1049,7 +1101,7 @@ function urlBase64ToUint8Array(base64String: string) {
         fetchTagsAndMessages(res.data.user.id);
       }
     } catch (error: any) {
-      alert(error.response?.data?.message || "Authentication failed. Please check credentials.");
+      alert(error.response?.data?.message || error.message || "Authentication failed. Please check credentials.");
     }
   };
 
@@ -1058,8 +1110,9 @@ function urlBase64ToUint8Array(base64String: string) {
     setIsSaving(true);
     try {
       const res = await axios.put(`${API_BASE}/auth/profile/${user.id}`, profileData);
-      setUser(res.data.user);
-      setProfileData(res.data.user);
+      const mergedUser = { ...user, ...res.data.user, tags: res.data.user?.tags || user.tags };
+      setUser(mergedUser);
+      setProfileData(mergedUser);
       alert("Profile saved successfully!");
     } catch (error) {
       alert("Failed to save profile.");
@@ -1111,13 +1164,91 @@ function urlBase64ToUint8Array(base64String: string) {
     }
   };
 
+  useEffect(() => {
+    const el = introVideoRef.current;
+    if (!isVideoPlaying || !el) return;
+    el.muted = false;
+    el.volume = 1.0;
+    setIsVideoMuted(false);
+    el.play().catch(() => {
+      el.muted = true;
+      setIsVideoMuted(true);
+      el.play().catch(() => {});
+    });
+  }, [isVideoPlaying]);
+
+  if (isBlockedScreen) {
+    if (showSupportOnly) {
+      return (
+        <div style={{ backgroundColor: '#f8fafc', minHeight: '100vh', padding: '20px' }}>
+          <div style={{ maxWidth: '1000px', margin: '0 auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px' }}>
+              <button onClick={() => setShowSupportOnly(false)} style={{ padding: '10px 20px', backgroundColor: '#e2e8f0', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>
+                ← Back
+              </button>
+              <button onClick={() => { localStorage.clear(); window.location.href = '/'; }} style={{ padding: '10px 20px', backgroundColor: '#ef4444', color: 'white', border: 'none', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>
+                Log Out
+              </button>
+            </div>
+            <Suspense fallback={<p>Loading support...</p>}>
+              {user ? <SupportCenter user={user} /> : <p>Loading support...</p>}
+            </Suspense>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#0f172a', color: 'white', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', zIndex: 9999 }}>
+        <div style={{ backgroundColor: '#ef4444', padding: '20px', borderRadius: '50%', marginBottom: '20px' }}>
+          <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line></svg>
+        </div>
+        <h1 style={{ fontSize: '32px', marginBottom: '10px', textAlign: 'center' }}>Account Suspended</h1>
+        <p style={{ fontSize: '18px', color: '#94a3b8', maxWidth: '400px', textAlign: 'center', marginBottom: '10px' }}>
+          Your account has been blocked by the administration. You can no longer access this portal or any associated tags.
+        </p>
+        <p style={{ fontSize: '16px', color: '#f87171', maxWidth: '400px', textAlign: 'center', marginBottom: '30px', fontWeight: 'bold' }}>
+          Let us know if you think we made a mistake.
+        </p>
+        <div style={{ display: 'flex', gap: '16px' }}>
+          <button onClick={() => setShowSupportOnly(true)} style={{ padding: '12px 24px', backgroundColor: '#3b82f6', color: 'white', border: 'none', borderRadius: '8px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer' }}>
+            Contact Support
+          </button>
+          <button onClick={() => { localStorage.clear(); window.location.href = '/'; }} style={{ padding: '12px 24px', backgroundColor: '#334155', color: 'white', border: 'none', borderRadius: '8px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer' }}>
+            Return to Login
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (window.location.pathname.includes('/verify-email')) {
+    return <VerifyEmail />;
+  }
+  if (window.location.pathname.includes('/privacy')) {
+    return <PrivacyPolicy />;
+  }
+  if (window.location.pathname.includes('/terms')) {
+    return <TermsOfService />;
+  }
+  if (window.location.pathname.includes('/support') && !localStorage.getItem('userToken')) {
+    return <SupportPage />;
+  }
+  if (window.location.pathname.includes('/about')) {
+    return (
+      <div style={{ backgroundColor: '#f8fafc', minHeight: '100vh', padding: '20px' }}>
+        <AboutUs setActiveTab={() => window.location.href = '/'} />
+      </div>
+    );
+  }
+
   if (isCheckingSession) {
       return <LoadingScreen />;
   }
 
-  const isSubRoute = window.location.pathname.includes('/account/subscriptions') || new URLSearchParams(window.location.search).get('tab') === 'subscriptions';
+  const isSubRoute = window.location.pathname.includes('/account/subscriptions') || new URLSearchParams(window.location.search).get('tab') === 'subscriptions' || activeTabState === 'subscriptions' || window.location.hash === '#subscriptions';
+  const hasAnyTag = (Array.isArray(user?.tags) && user.tags.length > 0) || tags.length > 0;
 
-  if (isAuthenticated && user && (!user.tags || user.tags.length === 0) && !isSubRoute) {
+  if (isAuthenticated && user && !hasAnyTag && !isSubRoute) {
     return <OnboardingFlow 
         user={user} 
         onComplete={(newUser: any) => {
@@ -1257,7 +1388,7 @@ function urlBase64ToUint8Array(base64String: string) {
               <div className="header-actions">
                 <div><h1>My Privacy Tags</h1><p>Manage your secure QR codes seamlessly.</p></div>
                 {(() => {
-                  const limit = user?.isPremium ? 10 : 1;
+                  const limit = user?.subscription?.maxQrCodes || (user?.isPremium ? 10 : 1);
                   const isLimitReached = tags.length >= limit;
                   return (
                     <div className="header-actions-right">
@@ -1597,13 +1728,19 @@ function urlBase64ToUint8Array(base64String: string) {
             <h2 style={{ fontSize: '24px', fontWeight: '800', marginBottom: '12px', color: '#0f172a' }}>{announcements[0].title}</h2>
             <p style={{ fontSize: '16px', color: '#475569', lineHeight: '24px', marginBottom: '24px', whiteSpace: 'pre-wrap' }}>{announcements[0].description}</p>
             
-            {announcements[0].actionUrl && announcements[0].actionButtonText && (
+            {announcements[0].actionUrl && /^https?:\/\//i.test(announcements[0].actionUrl) && announcements[0].actionButtonText && (
               <a href={announcements[0].actionUrl} target="_blank" rel="noopener noreferrer" style={{ display: 'block', textAlign: 'center', background: '#4f46e5', color: 'white', padding: '16px', borderRadius: '12px', fontWeight: 'bold', textDecoration: 'none', marginBottom: '12px' }}>
                 {announcements[0].actionButtonText}
               </a>
             )}
             
-            <button onClick={() => setAnnouncements(prev => prev.slice(1))} style={{ width: '100%', padding: '16px', background: '#f1f5f9', color: '#64748b', border: 'none', borderRadius: '12px', fontWeight: 'bold', cursor: 'pointer', fontSize: '16px' }}>
+            <button onClick={() => {
+              const currentAnn = announcements[0];
+              if (currentAnn?.id) {
+                axios.post(`${API_BASE}/announcements/${currentAnn.id}/dismiss`).catch(() => {});
+              }
+              setAnnouncements(prev => prev.slice(1));
+            }} style={{ width: '100%', padding: '16px', background: '#f1f5f9', color: '#64748b', border: 'none', borderRadius: '12px', fontWeight: 'bold', cursor: 'pointer', fontSize: '16px' }}>
               I Understand
             </button>
           </div>
@@ -1732,18 +1869,7 @@ function urlBase64ToUint8Array(base64String: string) {
                 }}>
                   <video
                     id="intro-video-element"
-                    ref={(el) => {
-                      if (el) {
-                        el.muted = false;
-                        el.volume = 1.0;
-                        el.play().catch(() => {
-                          // Fallback if browser policy blocks autoplay with sound
-                          el.muted = true;
-                          setIsVideoMuted(true);
-                          el.play().catch(() => {});
-                        });
-                      }
-                    }}
+                    ref={introVideoRef}
                     src="/introofgetnotifye.mp4"
                     autoPlay
                     playsInline

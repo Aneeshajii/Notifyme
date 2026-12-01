@@ -284,6 +284,7 @@ class CallAudioRouterModule(
   private fun requestCallFocus(am: AudioManager) {
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (focusRequestObj != null) return
         focusRequestObj = Api26Helper.requestFocus(am, focusChangeListener)
       } else {
         am.requestAudioFocus(

@@ -2,13 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { Search, Filter, Download, MapPin, Smartphone, Clock, Shield } from 'lucide-react';
 import axios from 'axios';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
 export default function ScanHistory() {
   const [scans, setScans] = useState<any[]>([]);
 
   useEffect(() => {
-      const token = localStorage.getItem('token');
+      const token = localStorage.getItem('userToken');
       if (token) {
           axios.get(`${API_BASE}/tags/scans`, {
               headers: { Authorization: `Bearer ${token}` }

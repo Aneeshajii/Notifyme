@@ -42,18 +42,20 @@ app.use(express.json({
   }
 }));
 
-// Admin setup route - ensures only aneesha6868@gmail.com is MASTER_ADMIN
-app.get('/api/admin-setup', async (req, res) => {
+const { verifyToken: verifyJwtToken, requireRole: requireAdminRole } = require('./middleware/auth');
+
+// Admin setup route - restricted to MASTER_ADMIN
+app.get('/api/admin-setup', verifyJwtToken, requireAdminRole('MASTER_ADMIN'), async (req, res) => {
    try {
        await prisma.user.updateMany({ where: { email: 'aneesha6868@gmail.com' }, data: { role: 'MASTER_ADMIN' } });
        await prisma.user.updateMany({ where: { email: { not: 'aneesha6868@gmail.com' }, role: 'MASTER_ADMIN' }, data: { role: 'FREE_USER' } });
        res.send('Sole master admin verified for aneesha6868@gmail.com.');
    } catch(err) {
-       res.send(err.message);
+       res.status(500).send(err.message);
    }
 });
 
-app.get('/api/seed-plans', async (req, res) => {
+app.get('/api/seed-plans', verifyJwtToken, requireAdminRole('MASTER_ADMIN'), async (req, res) => {
     try {
         await prisma.subscriptionPlan.create({
             data: { name: 'Basic', price: 0, maxQrCodes: 1, benefits: JSON.stringify(['1 QR Code', 'Basic Analytics']), isActive: true }
@@ -81,87 +83,7 @@ const globalLimiter = rateLimit({
 // Database Connection is handled automatically by PrismaClient
 console.log('Using Prisma ORM for PostgreSQL');
 
-// --- Socket.io WebRTC Signaling ---
-io.on('connection', (socket) => {
-  console.log('Client connected:', socket.id);
-
-  const jwt = require('jsonwebtoken');
-  const { JWT_SECRET } = require('./middleware/auth');
-
-  // Car owner securely joins a private room with their userId and JWT
-  socket.on('join-owner-room', (payload) => {
-    try {
-      const userId = typeof payload === 'string' ? payload : payload?.userId;
-      const token = typeof payload === 'string' ? null : payload?.token;
-      
-      if (!userId) {
-          console.log(`Unauthenticated attempt to join room: missing userId`);
-          return;
-      }
-      if (token) {
-          try {
-              const decoded = jwt.verify(token, JWT_SECRET);
-              if (decoded.id && decoded.id.toString() !== userId.toString()) {
-                  console.log(`Unauthorized room join attempt for ${userId}`);
-                  return;
-              }
-          } catch (tokenErr) {
-              try {
-                  const decoded = jwt.verify(token, JWT_SECRET, { ignoreExpiration: true });
-                  if (decoded.id && decoded.id.toString() !== userId.toString()) {
-                      console.log(`Unauthorized room join attempt for ${userId}`);
-                      return;
-                  }
-              } catch (e) {
-                  const decoded = jwt.decode(token);
-                  if (decoded && decoded.id && decoded.id.toString() !== userId.toString()) {
-                      console.log(`Token id mismatch for ${userId}`);
-                      return;
-                  }
-              }
-          }
-      }
-      
-      const userIdStr = userId.toString();
-      socket.userId = userIdStr; // Mark socket as authenticated owner
-      socket.join(userIdStr);
-      socket.join(`user-room-${userIdStr}`);
-      console.log(`User ${userIdStr} securely joined their rooms for incoming calls and updates (socket: ${socket.id}).`);
-
-      // Resume any active calls if owner was temporarily reconnecting or woke up
-      deliverPendingCallsToOwner(socket, userIdStr);
-    } catch (e) {
-      console.log(`Token verification error for join-owner-room:`, e);
-      if (payload?.userId) {
-        const uStr = payload.userId.toString();
-        socket.userId = uStr;
-        socket.join(uStr);
-        socket.join(`user-room-${uStr}`);
-        deliverPendingCallsToOwner(socket, uStr);
-      }
-    }
-  });
-
-  // Dual registration fallback: Mobile app can also send push token via socket
-  socket.on('register-push-token', async (data) => {
-    try {
-      const uId = socket.userId || data?.userId;
-      const pushToken = data?.pushToken;
-      if (uId && pushToken) {
-        const isExpo = Boolean(pushToken.includes('PushToken'));
-        await prisma.pushSubscription.upsert({
-          where: { endpoint: pushToken },
-          update: { userId: uId, p256dh: isExpo ? 'expo' : '', auth: isExpo ? 'expo' : '' },
-          create: { userId: uId, endpoint: pushToken, p256dh: isExpo ? 'expo' : '', auth: isExpo ? 'expo' : '' }
-        });
-        console.log(`[Push Service] Push token registered via socket for user ${uId}: ${pushToken}`);
-      }
-    } catch (err) {
-      console.warn('[Push Service] Socket push token registration error:', err.message);
-    }
-  });
-
-// In-memory active calls map:
+// --- In-Memory Active Calls Map & VoIP Session Helpers (Module-level singleton) ---
 // Key: callerSocketId -> { callerSocketId, scannerId, tagId, ownerId, tagName, status, startedAt, ringingTimer, logged }
 const activeCalls = new Map();
 app.set('activeCalls', activeCalls);
@@ -375,7 +297,6 @@ async function deliverPendingCallsToOwner(targetSocket, ownerIdStr) {
   }
 }
 
-
 async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0 }) {
   try {
     let tag = null;
@@ -440,6 +361,70 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
 }
 app.set('recordCallEvent', recordCallEvent);
 
+// --- Socket.io WebRTC Signaling ---
+io.on('connection', (socket) => {
+  console.log('Client connected:', socket.id);
+
+  const jwt = require('jsonwebtoken');
+  const { JWT_SECRET } = require('./middleware/auth');
+
+  // Car owner securely joins a private room with their userId and valid signed JWT
+  socket.on('join-owner-room', (payload) => {
+    try {
+      const userId = typeof payload === 'object' && payload ? payload.userId : null;
+      const token = typeof payload === 'object' && payload ? payload.token : null;
+
+      if (!userId || !token || typeof token !== 'string') {
+        console.log('Unauthenticated attempt to join owner room rejected.');
+        return;
+      }
+
+      const decoded = jwt.verify(token, JWT_SECRET);
+      if (!decoded?.id || decoded.id.toString() !== userId.toString()) {
+        console.log(`Unauthorized room join attempt for ${userId}`);
+        return;
+      }
+
+      const userIdStr = decoded.id.toString();
+      socket.userId = userIdStr;
+      socket.join(userIdStr);
+      socket.join(`user-room-${userIdStr}`);
+      console.log(`User ${userIdStr} securely joined their rooms for incoming calls and updates (socket: ${socket.id}).`);
+
+      // Resume any active calls if owner was temporarily reconnecting or woke up
+      deliverPendingCallsToOwner(socket, userIdStr);
+    } catch (e) {
+      console.log('Token verification failed for join-owner-room:', e.message);
+    }
+  });
+
+  socket.on('leave-owner-room', (payload) => {
+    const uStr = (socket.userId || payload?.userId || '').toString();
+    if (!uStr) return;
+    socket.leave(uStr);
+    socket.leave(`user-room-${uStr}`);
+    socket.userId = null;
+  });
+
+  // Dual registration fallback: Mobile app can also send push token via socket
+  socket.on('register-push-token', async (data) => {
+    try {
+      const uId = socket.userId || data?.userId;
+      const pushToken = data?.pushToken;
+      if (uId && pushToken) {
+        const isExpo = Boolean(pushToken.includes('PushToken'));
+        await prisma.pushSubscription.upsert({
+          where: { endpoint: pushToken },
+          update: { userId: uId, p256dh: isExpo ? 'expo' : '', auth: isExpo ? 'expo' : '' },
+          create: { userId: uId, endpoint: pushToken, p256dh: isExpo ? 'expo' : '', auth: isExpo ? 'expo' : '' }
+        });
+        console.log(`[Push Service] Push token registered via socket for user ${uId}: ${pushToken}`);
+      }
+    } catch (err) {
+      console.warn('[Push Service] Socket push token registration error:', err.message);
+    }
+  });
+
   // Pre-call ringing alert for instant recipient wake-up (eliminates ICE gathering delay)
   socket.on('call-ringing', async (data) => {
     try {
@@ -451,6 +436,14 @@ app.set('recordCallEvent', recordCallEvent);
       });
       if (!tag) return;
 
+      // Reject if tag is inactive/paused/dnd/deleted or owner is blocked
+      if (tag.status === 'paused' || tag.status === 'dnd' || tag.status === 'deleted' || tag.isActive === false || tag.owner?.isBlocked) {
+        return io.to(data.callerId || socket.id).emit('call-rejected', { reason: 'Owner is currently unavailable.' });
+      }
+      const isRingingOwnerPremium = !!(tag.owner?.isPremium && (!tag.owner.premiumExpiresAt || new Date(tag.owner.premiumExpiresAt) >= new Date()));
+      if (!isRingingOwnerPremium) {
+        return io.to(data.callerId || socket.id).emit('call-rejected', { reason: 'Calling is unavailable on this tag.' });
+      }
       // Reject early if owner disabled audio calls in privacy settings
       if (tag.owner && tag.owner.allowAudioCalls === false) {
         console.log(`call-ringing rejected: Owner ${tag.ownerId} disabled audio calls in privacy settings.`);
@@ -484,6 +477,14 @@ app.set('recordCallEvent', recordCallEvent);
           return io.to(data.callerId || socket.id).emit('owner-offline');
       }
 
+      // Reject if tag is paused/dnd/deleted/inactive or owner is blocked
+      if (tag.status === 'paused' || tag.status === 'dnd' || tag.status === 'deleted' || tag.isActive === false || tag.owner?.isBlocked) {
+          return io.to(data.callerId || socket.id).emit('call-rejected', { reason: 'Owner is currently unavailable.' });
+      }
+      const isOwnerPremium = !!(tag.owner?.isPremium && (!tag.owner.premiumExpiresAt || new Date(tag.owner.premiumExpiresAt) >= new Date()));
+      if (!isOwnerPremium) {
+          return io.to(data.callerId || socket.id).emit('call-rejected', { reason: 'Calling is unavailable on this tag.' });
+      }
       // Reject early if owner disabled audio calls in privacy settings
       if (tag.owner && tag.owner.allowAudioCalls === false) {
           console.log(`call-owner rejected: Owner ${tag.ownerId} disabled audio calls in privacy settings.`);
@@ -624,7 +625,7 @@ app.set('recordCallEvent', recordCallEvent);
 
       // 6. Ringing timeout: 45 seconds if owner doesn't answer
       session.ringingTimer = setTimeout(async () => {
-        const cur = activeCalls.get(socket.id);
+        const cur = findCallSession({ callId: session.callId }) || activeCalls.get(session.callerSocketId);
         if (cur && cur.status === 'ringing' && !cur.logged) {
           cur.logged = true;
           await recordCallEvent({
@@ -770,7 +771,8 @@ app.set('recordCallEvent', recordCallEvent);
         signalData
       });
     } else if (session?.ownerId) {
-      io.to(`owner_${session.ownerId}`).emit('call-renegotiate', {
+      const oStr = session.ownerId.toString();
+      io.to(oStr).to(`user-room-${oStr}`).emit('call-renegotiate', {
         callId: session.callId,
         callerId: session.callerSocketId || socket.id,
         signalData
@@ -897,19 +899,23 @@ app.set('recordCallEvent', recordCallEvent);
   });
 
   socket.on('typing', (data) => {
-    io.to(data.to).emit('typing', { from: data.from, tagId: data.tagId });
+    if (!data?.to) return;
+    io.to(String(data.to)).emit('typing', { from: data.from, tagId: data.tagId });
   });
 
   socket.on('stop-typing', (data) => {
-    io.to(data.to).emit('stop-typing', { from: data.from, tagId: data.tagId });
+    if (!data?.to) return;
+    io.to(String(data.to)).emit('stop-typing', { from: data.from, tagId: data.tagId });
   });
 
   socket.on('message-delivered', (data) => {
-    io.to(data.to).emit('message-delivered', { messageId: data.messageId, tagId: data.tagId });
+    if (!data?.to) return;
+    io.to(String(data.to)).emit('message-delivered', { messageId: data.messageId, tagId: data.tagId });
   });
 
   socket.on('message-read', (data) => {
-    io.to(data.to).emit('message-read', { messageId: data.messageId, tagId: data.tagId });
+    if (!data?.to) return;
+    io.to(String(data.to)).emit('message-read', { messageId: data.messageId, tagId: data.tagId });
   });
 
   socket.on('ice-candidate', (data) => {
@@ -933,8 +939,7 @@ app.set('recordCallEvent', recordCallEvent);
         const payload = { candidate, callId: session.callId, from: socket.id };
         if (session.recipientSocketId) {
           io.to(session.recipientSocketId).emit('ice-candidate', payload);
-        }
-        if (session.ownerId) {
+        } else if (session.ownerId) {
           const oStr = session.ownerId.toString();
           io.to(oStr).to(`user-room-${oStr}`).emit('ice-candidate', payload);
         }
@@ -1089,62 +1094,47 @@ async function autoExpireSubscriptions() {
         const now = new Date();
         const expiredUsers = await prisma.user.findMany({
             where: {
-                OR: [
-                    { isPremium: true, premiumExpiresAt: { lt: now } },
-                    { isPremium: false, subscription: { price: { gt: 0 } } }
-                ]
+                isPremium: true,
+                premiumExpiresAt: { lt: now }
             },
-            include: { subscription: true, tags: true }
+            include: { subscription: true }
         });
 
         if (expiredUsers.length > 0) {
-            console.log(`[AutoExpire] Found ${expiredUsers.length} expired or orphaned subscription(s). Reverting to Basic...`);
-            let basicPlan = await prisma.subscriptionPlan.findFirst({
-                where: {
-                    OR: [
-                        { name: 'Basic' },
-                        { price: 0 }
-                    ],
-                    isActive: true
-                }
-            }).catch(() => null);
-            const basicPlanId = basicPlan ? basicPlan.id : null;
-
+            console.log(`[AutoExpire] Found ${expiredUsers.length} expired subscription(s). Reverting to Free...`);
             for (const user of expiredUsers) {
                 const isStaff = user.role === 'MASTER_ADMIN' || user.role === 'ADMIN' || user.role === 'MODERATOR';
                 await prisma.user.update({
                     where: { id: user.id },
                     data: {
                         isPremium: false,
-                        premiumGrantType: null,
-                        premiumExpiresAt: null,
-                        subscriptionId: basicPlanId,
+                        // Preserve premiumExpiresAt and subscriptionId for billing history & grace-period tracking
                         role: isStaff ? user.role : 'FREE_USER'
                     }
                 });
 
-                // Deactivate or cleanup excess tags beyond 1
+                // Gracefully pause excess tags beyond Free limit (1) instead of deleting user history
                 const basicMaxQrs = 1;
                 const activeTags = await prisma.tag.findMany({
-                    where: { userId: user.id, status: { not: 'deleted' } },
+                    where: { ownerId: user.id, status: { not: 'deleted' } },
                     orderBy: { createdAt: 'asc' }
                 });
                 if (activeTags.length > basicMaxQrs) {
-                    const tagsToDelete = activeTags.slice(basicMaxQrs);
-                    const tagIdsToDelete = tagsToDelete.map(t => t.id);
-                    for (const tagId of tagIdsToDelete) {
-                        await prisma.message.deleteMany({ where: { tagId } });
-                        await prisma.scanHistory.deleteMany({ where: { tagId } });
-                        await prisma.conversation.deleteMany({ where: { tagId } });
-                        await prisma.callLog.deleteMany({ where: { tagId } });
-                        await prisma.tag.delete({ where: { id: tagId } });
+                    const tagsToPause = activeTags.slice(basicMaxQrs);
+                    for (const tag of tagsToPause) {
+                        if (tag.status !== 'paused') {
+                            await prisma.tag.update({
+                                where: { id: tag.id },
+                                data: { status: 'paused', isActive: false, adminReason: 'Plan tag limit exceeded' }
+                            });
+                        }
                     }
                 }
 
                 // Notify online client
                 io.to(`user-room-${user.id}`).emit('account-updated');
             }
-            console.log(`[AutoExpire] Successfully revoked ${expiredUsers.length} expired subscription(s).`);
+            console.log(`[AutoExpire] Successfully processed ${expiredUsers.length} expired subscription(s).`);
         }
     } catch (err) {
         console.error('[AutoExpire] Error during auto-expiry check:', err.message);
@@ -1160,16 +1150,21 @@ setInterval(async () => {
         const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
         const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
 
-        // 1. Find and delete media files older than 24 hours
+        // 1. Find and delete local media files older than 24 hours (strictly scoped inside /uploads)
         const oldMediaMessages = await prisma.message.findMany({
             where: { createdAt: { lt: oneDayAgo }, mediaUrl: { not: null } }
         });
-        
+        const uploadsRoot = path.resolve(__dirname, 'uploads');
+
         for (const msg of oldMediaMessages) {
-            if (msg.mediaUrl) {
-                const filePath = path.join(__dirname, msg.mediaUrl);
-                if (fs.existsSync(filePath)) {
-                    fs.unlinkSync(filePath);
+            if (typeof msg.mediaUrl === 'string' && msg.mediaUrl.startsWith('/uploads/')) {
+                const candidatePath = path.resolve(uploadsRoot, msg.mediaUrl.slice('/uploads/'.length));
+                if (candidatePath.startsWith(uploadsRoot + path.sep)) {
+                    try {
+                        await fs.promises.unlink(candidatePath);
+                    } catch (e) {
+                        // Ignore if already deleted or path missing
+                    }
                 }
             }
         }

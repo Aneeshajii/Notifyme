@@ -125,24 +125,15 @@ const sendMessageHandler = async (req, res) => {
         
         if (senderRole === 'owner') {
             const authHeader = req.headers.authorization;
-            if (!authHeader) return res.status(401).json({ error: 'Unauthorized to send as owner' });
+            if (!authHeader || !authHeader.startsWith('Bearer ')) return res.status(401).json({ error: 'Unauthorized to send as owner' });
             try {
                 const { JWT_SECRET } = require('../middleware/auth');
                 const jwt = require('jsonwebtoken');
                 const token = authHeader.split(' ')[1];
-                let decoded;
-                try {
-                    decoded = jwt.verify(token, JWT_SECRET);
-                } catch (verifyErr) {
-                    if (verifyErr.name === 'TokenExpiredError') {
-                        decoded = jwt.verify(token, JWT_SECRET, { ignoreExpiration: true });
-                    } else {
-                        throw verifyErr;
-                    }
-                }
+                const decoded = jwt.verify(token, JWT_SECRET);
                 req.user = decoded;
             } catch (err) {
-                return res.status(401).json({ error: 'Invalid token' });
+                return res.status(401).json({ error: 'Invalid or expired token' });
             }
         }
 
@@ -205,12 +196,6 @@ const sendMessageHandler = async (req, res) => {
                 where: { tagId: tag.id, scannerId: scannerId || "anonymous" }
             });
             if (!conv) {
-                conv = await prisma.conversation.findFirst({
-                    where: { tagId: tag.id },
-                    orderBy: { startedAt: 'desc' }
-                });
-            }
-            if (!conv) {
                 conv = await prisma.conversation.create({
                     data: { tagId: tag.id, scannerId: scannerId || "anonymous" }
                 });
@@ -229,14 +214,29 @@ const sendMessageHandler = async (req, res) => {
             }
         }
 
+        // Validate mediaUrl to prevent path traversal or arbitrary file deletion on server
+        let safeMediaUrl = null;
+        if (req.body.mediaUrl && typeof req.body.mediaUrl === 'string') {
+            const trimmedUrl = req.body.mediaUrl.trim();
+            if (trimmedUrl.startsWith('https://') || trimmedUrl.startsWith('http://')) {
+                safeMediaUrl = trimmedUrl;
+            } else if (/^\/uploads\/[A-Za-z0-9._-]+$/.test(trimmedUrl)) {
+                safeMediaUrl = trimmedUrl;
+            } else {
+                return res.status(400).json({ error: 'Invalid mediaUrl format.' });
+            }
+        }
+
+        const effectiveRole = senderRole === 'owner' ? 'owner' : 'scanner';
+
         const msg = await prisma.message.create({
             data: {
                 tagId: tag.id,
                 content: req.body.content || "",
                 senderInfo: senderInfo || "Anonymous",
-                senderRole: senderRole || "scanner",
+                senderRole: effectiveRole,
                 conversationId: conv.id,
-                mediaUrl: req.body.mediaUrl || null,
+                mediaUrl: safeMediaUrl,
                 mediaType: req.body.mediaType || null,
                 latitude: req.body.latitude || null,
                 longitude: req.body.longitude || null
@@ -247,13 +247,13 @@ const sendMessageHandler = async (req, res) => {
         const io = req.app.get('io');
         if (io) {
             io.emit(`conversation-${conv.id}`, msg);
-            io.emit(`user-${tag.ownerId}-new-message`, msg);
+            io.to(tag.ownerId.toString()).to(`user-room-${tag.ownerId}`).emit(`user-${tag.ownerId}-new-message`, msg);
         }
 
         // Push Notification & In-App Alert
         try {
             const { sendUserPushNotification } = require('../utils/pushHelper');
-            const recipientId = senderRole === 'scanner' ? tag.ownerId : null;
+            const recipientId = effectiveRole === 'scanner' ? tag.ownerId : null;
             if (recipientId) {
                 const notifTitle = `💬 New Message for ${tag.name}`;
                 const notifBody = msg.mediaType ? 'Sent an attachment' : (msg.content || 'New message from scanner');
@@ -327,8 +327,12 @@ router.get('/admin/all-conversations', verifyToken, requireRole('MASTER_ADMIN', 
 });
 
 // GET /api/messages/conversations/user/:userId
-router.get('/conversations/user/:userId', async (req, res) => {
+router.get('/conversations/user/:userId', verifyToken, async (req, res) => {
     try {
+        const isAdmin = req.user.role === 'MASTER_ADMIN' || req.user.role === 'ADMIN' || req.user.role === 'MODERATOR';
+        if (req.user.id !== req.params.userId && !isAdmin) {
+            return res.status(403).json({ error: 'Forbidden' });
+        }
         const tags = await prisma.tag.findMany({ where: { ownerId: req.params.userId } });
         const tagIds = tags.map(t => t.id);
 
@@ -350,8 +354,17 @@ router.get('/conversations/user/:userId', async (req, res) => {
 });
 
 // GET /api/messages/conversation/:conversationId
-router.get('/conversation/:conversationId', async (req, res) => {
+router.get('/conversation/:conversationId', verifyToken, async (req, res) => {
     try {
+        const conv = await prisma.conversation.findUnique({
+            where: { id: req.params.conversationId },
+            include: { tag: true }
+        });
+        if (!conv) return res.status(404).json({ error: 'Conversation not found' });
+        const isAdmin = req.user.role === 'MASTER_ADMIN' || req.user.role === 'ADMIN' || req.user.role === 'MODERATOR';
+        if (conv.tag?.ownerId !== req.user.id && !isAdmin) {
+            return res.status(403).json({ error: 'Forbidden' });
+        }
         const messages = await prisma.message.findMany({
             where: { conversationId: req.params.conversationId },
             orderBy: { createdAt: 'asc' }
@@ -388,7 +401,7 @@ router.get('/scanner/:tagId/:scannerId', async (req, res) => {
 });
 
 // POST /api/messages/admin/direct
-router.post('/admin/direct', async (req, res) => {
+router.post('/admin/direct', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'MODERATOR'), async (req, res) => {
   try {
     const { userId, content } = req.body;
     
@@ -430,15 +443,21 @@ router.post('/admin/direct', async (req, res) => {
 });
 
 // GET /api/messages/user/:userId
-router.get('/user/:userId', async (req, res) => {
+router.get('/user/:userId', verifyToken, async (req, res) => {
     try {
+        const isAdmin = req.user.role === 'MASTER_ADMIN' || req.user.role === 'ADMIN' || req.user.role === 'MODERATOR';
+        if (req.user.id !== req.params.userId && !isAdmin) {
+            return res.status(403).json({ error: 'Forbidden' });
+        }
         const tags = await prisma.tag.findMany({ where: { ownerId: req.params.userId } });
         const tagIds = tags.map(t => t.id);
 
+        const limit = req.query.limit === 'all' ? undefined : (parseInt(req.query.limit, 10) || 100);
         const messages = await prisma.message.findMany({
             where: { tagId: { in: tagIds } },
             include: { tag: true, conversation: true },
-            orderBy: { createdAt: 'desc' }
+            orderBy: { createdAt: 'desc' },
+            ...(limit ? { take: limit } : {})
         });
         res.json(messages);
     } catch (error) {
@@ -447,8 +466,17 @@ router.get('/user/:userId', async (req, res) => {
 });
 
 // DELETE /api/messages/:id
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', verifyToken, async (req, res) => {
   try {
+    const msg = await prisma.message.findUnique({
+      where: { id: req.params.id },
+      include: { tag: true }
+    });
+    if (!msg) return res.status(404).json({ error: 'Message not found' });
+    const isAdmin = req.user.role === 'MASTER_ADMIN' || req.user.role === 'ADMIN';
+    if (msg.tag?.ownerId !== req.user.id && !isAdmin) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     await prisma.message.delete({
       where: { id: req.params.id }
     });

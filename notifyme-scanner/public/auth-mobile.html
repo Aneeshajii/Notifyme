@@ -193,7 +193,23 @@
     const API_BASE = 'https://notifyme-api-px9n.onrender.com/api';
     const CLIENT_ID = '908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com';
     const params = new URLSearchParams(window.location.search);
-    const redirectTarget = params.get('redirect') || params.get('redirect_uri') || 'getnotifye://auth';
+    const rawRedirect = params.get('redirect') || params.get('redirect_uri') || '';
+    function sanitizeRedirectTarget(raw) {
+      if (!raw || typeof raw !== 'string') return 'getnotifye://auth';
+      const trimmed = raw.trim();
+      if (trimmed.startsWith('getnotifye://') || trimmed.startsWith('exp://')) {
+        return trimmed;
+      }
+      try {
+        const parsed = new URL(trimmed);
+        const allowedHosts = ['notifymehh.vercel.app', 'getnotifye-web-portal.vercel.app', 'getnotifye.com', 'www.getnotifye.com', 'localhost', '127.0.0.1'];
+        if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && allowedHosts.includes(parsed.hostname)) {
+          return parsed.toString();
+        }
+      } catch (e) {}
+      return 'getnotifye://auth';
+    }
+    const redirectTarget = sanitizeRedirectTarget(rawRedirect);
 
     const statusBox = document.getElementById('statusBox');
     const statusText = document.getElementById('statusText');
@@ -218,10 +234,7 @@
           }
         });
         oauthBtn.style.display = 'flex';
-        showStatus('Opening Google Sign-In...', true);
-        setTimeout(() => {
-          triggerOAuthPopup();
-        }, 250);
+        showStatus('Tap the button below to sign in with Google.', false);
       } else {
         setTimeout(initGoogleClient, 200);
       }

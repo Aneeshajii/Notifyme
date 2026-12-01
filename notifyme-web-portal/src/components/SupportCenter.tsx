@@ -7,10 +7,9 @@ const GetNotifyeLogo = ({ size = 48 }: { size?: number }) => (
         <img src="/logo.png" alt="GetNotifye" style={{ width: size * 0.72, height: size * 0.72, objectFit: 'contain' }} />
     </div>
 );
-import { io } from 'socket.io-client';
+import { socket } from '../socket';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:5000';
+const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
 export default function SupportCenter({ user }: any) {
   const [showContactModal, setShowContactModal] = useState(false);
@@ -33,25 +32,21 @@ export default function SupportCenter({ user }: any) {
   };
 
   useEffect(() => {
-      if (user) {
-          fetchTickets();
-          
-          const socket = io(SOCKET_URL, {
-            transports: ['polling', 'websocket'],
-            reconnection: true,
-            reconnectionAttempts: Infinity,
-            reconnectionDelay: 1000,
-          });
-          socket.on(`user-${user.id}-notification`, (data: any) => {
-              if (data.type === 'ticket_reply' || data.type === 'ticket_closed') {
-                  fetchTickets();
-              }
-          });
-          
-          return () => {
-              socket.disconnect();
-          };
+      if (!user) {
+          setLoading(false);
+          return;
       }
+      fetchTickets();
+      const eventName = `user-${user.id}-notification`;
+      const onNotif = (data: any) => {
+          if (data?.type === 'ticket_reply' || data?.type === 'ticket_closed') {
+              fetchTickets();
+          }
+      };
+      socket.on(eventName, onNotif);
+      return () => {
+          socket.off(eventName, onNotif);
+      };
   }, [user]);
 
   const handleSubmit = async () => {
@@ -97,7 +92,7 @@ export default function SupportCenter({ user }: any) {
               </div>
               <h3 style={{ margin: '0 0 8px', color: '#0f172a' }}>Knowledge Base</h3>
               <p style={{ margin: '0 0 16px', color: '#64748b', fontSize: '14px' }}>Browse articles and guides to learn how to use GetNotifye.</p>
-              <button onClick={() => window.open('/GetNotifye_Manual.pdf', '_blank')} style={{ width: '100%', padding: '12px', background: '#f8fafc', color: '#0f172a', border: '1px solid #e2e8f0', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>View Articles</button>
+              <button onClick={() => window.open('/NotifyMe_Manual.pdf', '_blank')} style={{ width: '100%', padding: '12px', background: '#f8fafc', color: '#0f172a', border: '1px solid #e2e8f0', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>View Articles</button>
           </div>
 
           <div style={{ background: 'white', padding: '24px', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', textAlign: 'center' }}>
@@ -115,7 +110,7 @@ export default function SupportCenter({ user }: any) {
               </div>
               <h3 style={{ margin: '0 0 8px', color: '#0f172a' }}>Report Abuse</h3>
               <p style={{ margin: '0 0 16px', color: '#64748b', fontSize: '14px' }}>Report suspicious activity or spam messages.</p>
-              <button onClick={() => alert("Opening Abuse Report Form...")} style={{ width: '100%', padding: '12px', background: '#fef2f2', color: '#ef4444', border: '1px solid #fecaca', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>Report Issue</button>
+              <button onClick={() => { setIssueType('Report Abuse / Spam'); setShowContactModal(true); }} style={{ width: '100%', padding: '12px', background: '#fef2f2', color: '#ef4444', border: '1px solid #fecaca', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold' }}>Report Issue</button>
           </div>
       </div>
 

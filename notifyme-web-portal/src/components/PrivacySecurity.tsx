@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Shield, Key, Smartphone, Lock, EyeOff, MapPin, Bell, LogOut, Search, Activity, UserX, User, HelpCircle, TriangleAlert, Video, Mic, FileText, ImageIcon } from 'lucide-react';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
 export default function PrivacySecurity({ mode = 'privacy', user }: { mode?: string, user?: any }) {
   const [activeTab, setActiveTab] = useState(mode === 'security' ? 'account' : 'privacy');
@@ -18,11 +18,12 @@ export default function PrivacySecurity({ mode = 'privacy', user }: { mode?: str
 
   const fetchBlockedUsers = async () => {
     try {
-      const token = localStorage.getItem('token');
+      const token = localStorage.getItem('userToken');
+      if (!token) return;
       const res = await axios.get(`${API_BASE}/auth/blocked`, {
         headers: { Authorization: `Bearer ${token}` }
       });
-      setBlockedUsers(res.data);
+      setBlockedUsers(Array.isArray(res.data) ? res.data : []);
     } catch (err) {
       console.error('Failed to fetch blocked users', err);
     }
@@ -30,8 +31,8 @@ export default function PrivacySecurity({ mode = 'privacy', user }: { mode?: str
 
   const handleUnblock = async (scannerId: string) => {
     try {
-      const token = localStorage.getItem('token');
-      await axios.delete(`${API_BASE}/auth/blocked/${scannerId}`, {
+      const token = localStorage.getItem('userToken');
+      await axios.delete(`${API_BASE}/auth/blocked/${encodeURIComponent(scannerId)}`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       showToast('User unblocked.');
@@ -69,24 +70,62 @@ export default function PrivacySecurity({ mode = 'privacy', user }: { mode?: str
     qrGlobalPrivacy: 'public' // public, private, password
   });
 
-  // Load preferences from local storage on mount
+  // Load preferences from local storage and sync authoritative server privacy flags
   useEffect(() => {
     const saved = localStorage.getItem('notifyMePreferences');
     if (saved) {
       try {
-        setSettings({ ...settings, ...JSON.parse(saved) });
+        setSettings(prev => ({ ...prev, ...JSON.parse(saved) }));
       } catch (e) {
         console.error("Failed to parse settings");
       }
     }
+    const token = localStorage.getItem('userToken');
+    if (token) {
+      axios.get(`${API_BASE}/auth/privacy`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(res => {
+          if (res.data) {
+            setSettings(prev => ({
+              ...prev,
+              hideEmail: res.data.hideEmail ?? prev.hideEmail,
+              hidePhone: res.data.hidePhone ?? prev.hidePhone,
+              allowAnonymousMsg: res.data.allowMessages ?? prev.allowAnonymousMsg,
+              allowAudioCalls: res.data.allowAudioCalls ?? prev.allowAudioCalls,
+              allowVideoCalls: res.data.allowVideoCalls ?? prev.allowVideoCalls,
+              allowImageSharing: res.data.allowImageSharing ?? prev.allowImageSharing,
+            }));
+          }
+        })
+        .catch(() => {});
+    }
   }, []);
 
-  // Save settings automatically when changed
-  const updateSetting = (key: string, value: any) => {
+  // Save settings locally and sync server-enforced privacy flags
+  const updateSetting = async (key: string, value: any) => {
     const newSettings = { ...settings, [key]: value };
     setSettings(newSettings);
     localStorage.setItem('notifyMePreferences', JSON.stringify(newSettings));
-    showToast('Preference saved instantly.');
+    const serverKeyMap: Record<string, string> = {
+      hideEmail: 'hideEmail',
+      hidePhone: 'hidePhone',
+      allowAnonymousMsg: 'allowMessages',
+      allowAudioCalls: 'allowAudioCalls',
+      allowVideoCalls: 'allowVideoCalls',
+      allowImageSharing: 'allowImageSharing',
+    };
+    const serverKey = serverKeyMap[key];
+    const token = localStorage.getItem('userToken');
+    if (serverKey && token) {
+      try {
+        await axios.put(`${API_BASE}/auth/privacy`, { [serverKey]: value }, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+      } catch {
+        showToast('Failed to sync privacy setting with server.');
+        return;
+      }
+    }
+    showToast('Preference saved.');
   };
 
   const showToast = (msg: string) => {
@@ -102,33 +141,6 @@ export default function PrivacySecurity({ mode = 'privacy', user }: { mode?: str
         <span className="senior-toggle-desc">{description}</span>
       </div>
       <div className={`senior-toggle-switch ${checked ? 'active' : ''}`}></div>
-      {/* Legal Modal Overlay */}
-      {activeLegalModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', background: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(4px)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}>
-            <div className="premium-card" style={{ background: 'white', width: '100%', maxWidth: '800px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', padding: '0', overflow: 'hidden' }}>
-                <div style={{ padding: '24px 32px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc' }}>
-                    <h2 style={{ margin: 0, fontSize: '24px', color: '#0f172a' }}>{activeLegalModal}</h2>
-                    <button onClick={() => setActiveLegalModal(null)} style={{ background: 'transparent', border: 'none', fontSize: '28px', cursor: 'pointer', color: '#64748b', lineHeight: 1 }}>&times;</button>
-                </div>
-                <div style={{ padding: '32px', overflowY: 'auto', flex: 1, color: '#475569', lineHeight: '1.8' }}>
-                    <p style={{ marginBottom: '24px', fontSize: '16px' }}><strong>Last Updated:</strong> October 2026</p>
-                    <h3 style={{ color: '#0f172a', marginBottom: '16px', fontSize: '18px' }}>1. Introduction & Overview</h3>
-                    <p style={{ marginBottom: '24px' }}>Welcome to GetNotifye. This is a professionally structured placeholder for your official {activeLegalModal}. Once your legal team has finalized the official documentation, you can seamlessly drop the text directly into this securely rendered component.</p>
-                    <h3 style={{ color: '#0f172a', marginBottom: '16px', fontSize: '18px' }}>2. Data Collection & Privacy</h3>
-                    <p style={{ marginBottom: '24px' }}>GetNotifye is built on a foundation of absolute privacy. We ensure that personal contact information remains hidden when interacting via QR codes. (Replace this section with detailed clauses regarding data retention, anonymization, and third-party sharing policies).</p>
-                    <h3 style={{ color: '#0f172a', marginBottom: '16px', fontSize: '18px' }}>3. User Rights & Responsibilities</h3>
-                    <p style={{ marginBottom: '24px' }}>Users have the right to access, modify, or permanently delete their data from our servers at any time. Accounts found abusing the secure messaging system for spam or harassment will be subject to immediate termination. (Insert official legal jargon regarding liabilities here).</p>
-                    <h3 style={{ color: '#0f172a', marginBottom: '16px', fontSize: '18px' }}>4. Governing Law & Dispute Resolution</h3>
-                    <p style={{ marginBottom: '24px' }}>These terms and conditions are governed by the applicable privacy laws and international regulations. Any disputes shall be resolved through binding arbitration in the jurisdiction of the company's incorporation. (Pending finalized corporate counsel review).</p>
-                    <h3 style={{ color: '#0f172a', marginBottom: '16px', fontSize: '18px' }}>5. Contact Information</h3>
-                    <p>If you have any questions or concerns regarding this {activeLegalModal}, please contact our designated Data Protection Officer at legal@getnotifye.app.</p>
-                </div>
-                <div style={{ padding: '20px 32px', borderTop: '1px solid #f1f5f9', background: '#f8fafc', display: 'flex', justifyContent: 'flex-end' }}>
-                    <button className="premium-btn primary" onClick={() => setActiveLegalModal(null)}>I Understand</button>
-                </div>
-            </div>
-        </div>
-      )}
     </div>
   );
 
@@ -361,7 +373,15 @@ export default function PrivacySecurity({ mode = 'privacy', user }: { mode?: str
                 <button className="premium-btn" style={{ background: '#f8fafc', padding: '10px 16px', fontSize: '14px' }} onClick={() => showToast('Logged out of iPhone 14 Pro.')}>Log Out</button>
               </div>
 
-              <button className="premium-btn danger" style={{ width: '100%' }} onClick={() => showToast('Successfully logged out of all other devices.')}>
+              <button className="premium-btn danger" style={{ width: '100%' }} onClick={async () => {
+                try {
+                  const token = localStorage.getItem('userToken');
+                  await axios.delete(`${API_BASE}/auth/sessions/all`, { headers: { Authorization: `Bearer ${token}` } });
+                  showToast('All active sessions have been logged out.');
+                } catch {
+                  showToast('Failed to revoke sessions.');
+                }
+              }}>
                 Log Out From All Other Devices
               </button>
 
@@ -374,6 +394,23 @@ export default function PrivacySecurity({ mode = 'privacy', user }: { mode?: str
         )}
 
       </div>
+
+      {activeLegalModal && (
+        <div onClick={() => setActiveLegalModal(null)} style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', background: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(4px)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}>
+          <div onClick={e => e.stopPropagation()} className="premium-card" style={{ background: 'white', width: '100%', maxWidth: '800px', maxHeight: '85vh', display: 'flex', flexDirection: 'column', padding: '0', overflow: 'hidden' }}>
+            <div style={{ padding: '24px 32px', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc' }}>
+              <h2 style={{ margin: 0, fontSize: '24px', color: '#0f172a' }}>{activeLegalModal}</h2>
+              <button onClick={() => setActiveLegalModal(null)} style={{ background: 'transparent', border: 'none', fontSize: '28px', cursor: 'pointer', color: '#64748b', lineHeight: 1 }}>&times;</button>
+            </div>
+            <div style={{ padding: '32px', overflowY: 'auto', flex: 1, color: '#475569', lineHeight: '1.8' }}>
+              <p>If you have any questions regarding this {activeLegalModal}, please contact legal@getnotifye.app.</p>
+            </div>
+            <div style={{ padding: '20px 32px', borderTop: '1px solid #f1f5f9', background: '#f8fafc', display: 'flex', justifyContent: 'flex-end' }}>
+              <button className="premium-btn primary" onClick={() => setActiveLegalModal(null)}>I Understand</button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

@@ -62,7 +62,9 @@ self.addEventListener('notificationclick', function(event) {
         } else {
             // App is closed. Open it.
             // We append query params so the app knows a call is pending on startup.
-            let launchUrl = urlToOpen + '?incomingCall=1&action=' + action + '&tagId=' + callData.tagId + '&callerId=' + callData.callerId;
+            let launchUrl = (callData && (callData.tagId || callData.callerId))
+                ? (urlToOpen + '?incomingCall=1&action=' + encodeURIComponent(action || '') + '&tagId=' + encodeURIComponent(callData.tagId || '') + '&callerId=' + encodeURIComponent(callData.callerId || ''))
+                : urlToOpen;
             return clients.openWindow(launchUrl);
         }
     });

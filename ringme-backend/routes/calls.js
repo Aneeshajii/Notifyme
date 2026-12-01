@@ -172,7 +172,7 @@ router.get('/session/:callId', async (req, res) => {
 });
 
 // POST /api/calls/log
-router.post('/log', async (req, res) => {
+router.post('/log', verifyToken, async (req, res) => {
     try {
         const { tagId, status, duration, callerId } = req.body;
         // tagId is likely the 6-char public ID, find the real ID
@@ -181,6 +181,9 @@ router.post('/log', async (req, res) => {
             tag = await prisma.tag.findUnique({ where: { id: tagId } });
         }
         if (!tag) return res.status(404).json({ message: 'Tag not found' });
+        if (String(tag.ownerId) !== String(req.user.id)) {
+            return res.status(403).json({ error: 'Forbidden' });
+        }
 
         const finalCallerId = callerId || 'anonymous';
 
@@ -257,7 +260,7 @@ router.get('/user', verifyToken, async (req, res) => {
 });
 
 // POST /api/calls/reject - Reject an incoming call via REST API (used by notifications & background tasks)
-router.post('/reject', async (req, res) => {
+router.post('/reject', verifyToken, async (req, res) => {
     try {
         const { callId, callerId } = req.body;
         const findCallSession = req.app.get('findCallSession');
@@ -266,6 +269,9 @@ router.post('/reject', async (req, res) => {
         const io = req.app.get('io');
 
         const session = findCallSession ? findCallSession({ callId, socketId: callerId }) : null;
+        if (session && session.ownerId && String(session.ownerId) !== String(req.user.id)) {
+            return res.status(403).json({ error: 'Forbidden' });
+        }
         if (session && !session.logged) {
             if (session.ringingTimer) {
                 clearTimeout(session.ringingTimer);
@@ -296,13 +302,16 @@ router.post('/reject', async (req, res) => {
 });
 
 // POST /api/calls/answer - Acknowledge call answer via REST API
-router.post('/answer', async (req, res) => {
+router.post('/answer', verifyToken, async (req, res) => {
     try {
         const { callId, callerId } = req.body;
         const findCallSession = req.app.get('findCallSession');
         const io = req.app.get('io');
 
         const session = findCallSession ? findCallSession({ callId, socketId: callerId }) : null;
+        if (session && session.ownerId && String(session.ownerId) !== String(req.user.id)) {
+            return res.status(403).json({ error: 'Forbidden' });
+        }
         if (session) {
             if (session.ringingTimer) {
                 clearTimeout(session.ringingTimer);
@@ -330,7 +339,7 @@ router.post('/answer', async (req, res) => {
 });
 
 // POST /api/calls/answer-sdp - REST fallback to deliver WebRTC answer SDP reliably if socket reconnecting
-router.post('/answer-sdp', async (req, res) => {
+router.post('/answer-sdp', verifyToken, async (req, res) => {
     try {
         const { callId, callerId, signalData } = req.body;
         if (!signalData) {
@@ -340,6 +349,9 @@ router.post('/answer-sdp', async (req, res) => {
         const io = req.app.get('io');
 
         const session = findCallSession ? findCallSession({ callId, socketId: callerId }) : null;
+        if (session && session.ownerId && String(session.ownerId) !== String(req.user.id)) {
+            return res.status(403).json({ error: 'Forbidden' });
+        }
         if (session) {
             if (session.ringingTimer) {
                 clearTimeout(session.ringingTimer);
@@ -381,18 +393,22 @@ router.post('/ice-candidate', async (req, res) => {
         const session = findCallSession ? findCallSession({ callId, socketId: to }) : null;
 
         if (session) {
+            const syncCallToRedis = req.app.get('syncCallToRedis');
             if (role === 'caller') {
                 if (appendUniqueCandidate) appendUniqueCandidate(session.callerCandidates, candidate);
+                if (syncCallToRedis) syncCallToRedis(session, 7200);
                 if (io) {
                     const payload = { candidate, callId: session.callId };
-                    if (session.recipientSocketId) io.to(session.recipientSocketId).emit('ice-candidate', payload);
-                    if (session.ownerId) {
+                    if (session.recipientSocketId) {
+                        io.to(session.recipientSocketId).emit('ice-candidate', payload);
+                    } else if (session.ownerId) {
                         const oStr = session.ownerId.toString();
                         io.to(oStr).to(`user-room-${oStr}`).emit('ice-candidate', payload);
                     }
                 }
             } else {
                 if (appendUniqueCandidate) appendUniqueCandidate(session.recipientCandidates, candidate);
+                if (syncCallToRedis) syncCallToRedis(session, 7200);
                 const target = session.callerSocketId || to;
                 if (target && io) {
                     io.to(target).emit('ice-candidate', { candidate, callId: session.callId });
@@ -542,15 +558,15 @@ router.post('/cellular-call', cellularCallLimiter, async (req, res) => {
         if (now - lastCallTime < 45000) {
             return res.status(429).json({ error: 'A cellular call was recently placed for this owner. Please wait for your phone to ring.' });
         }
-        recentCellularCalls.set(tag.id, now);
 
-        // Initiate call via Exotel service
+        // Initiate call via Exotel service (only throttle after successful initiation)
         const timeLimit = parseInt(process.env.EXOTEL_TIME_LIMIT || '300', 10);
         const result = await exotelService.initiateMaskedCall({
             callerPhone: normCaller,
             ownerPhone: normOwner,
             timeLimit
         });
+        recentCellularCalls.set(tag.id, now);
 
         // Log to CallLog
         const maskedCaller = exotelService.maskPhoneNumber(normCaller);

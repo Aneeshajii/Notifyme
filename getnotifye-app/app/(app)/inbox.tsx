@@ -69,7 +69,7 @@ const ConversationRowItem = memo(({ item, onOpen }: { item: any; onOpen: (c: any
         <View style={styles.convInfo}>
           <View style={styles.convTop}>
             <Text style={styles.convName} numberOfLines={1}>
-              {item.lastMessage.senderInfo || 'Anonymous'}
+              {item.scannerName || item.lastMessage.senderInfo || 'Anonymous Scanner'}
             </Text>
             <Text style={[styles.convTime, item.unread > 0 && { color: '#007AFF', fontWeight: '600' }]}>
               {getRelativeTime(item.lastMessage.createdAt)}
@@ -256,10 +256,18 @@ export default function InboxScreen() {
           conversationId: m.conversationId || (m.conversation ? m.conversation.id : (key !== m.tagId ? key : undefined)),
           tagId: m.tagId,
           tagName: tagMap.get(m.tagId) || 'Unknown Tag',
+          scannerId: m.conversation?.scannerId || 'anonymous',
+          scannerName: m.senderRole !== 'owner' ? (m.senderInfo || 'Anonymous Scanner') : (m.conversation?.scannerId || 'Anonymous Scanner'),
           lastMessage: m,
           unread: 0,
           messages: [],
         };
+      }
+      if (m.conversation?.scannerId && convMap[key].scannerId === 'anonymous') {
+        convMap[key].scannerId = m.conversation.scannerId;
+      }
+      if (m.senderRole !== 'owner' && m.senderInfo) {
+        convMap[key].scannerName = m.senderInfo;
       }
       convMap[key].messages.push(m);
       if (m.senderRole === 'scanner' && m.status !== 'read') {
@@ -286,25 +294,30 @@ export default function InboxScreen() {
     };
   }, [selectedConv]);
 
-  // If opened via push notification with conversationId or tagId param, auto-open conversation
+  const handledPushOpenKeyRef = useRef<string | null>(null);
+
+  // If opened via push notification with conversationId or tagId param, auto-open conversation once
   useEffect(() => {
-    if ((conversationId || tagId) && conversations.length > 0) {
+    const openKey = `${conversationId || ''}|${tagId || ''}`;
+    if ((conversationId || tagId) && conversations.length > 0 && handledPushOpenKeyRef.current !== openKey) {
       const match = conversations.find((c: any) =>
         (conversationId && (c.conversationId === conversationId || c.id === conversationId)) ||
         (tagId && c.tagId === tagId)
       );
       if (match) {
-        setSelectedConv(match);
+        handledPushOpenKeyRef.current = openKey;
+        openConversation(match);
       }
     }
   }, [conversationId, tagId, conversations]);
 
-  // Real-time: listen for new messages on socket
+  // Real-time: listen for new messages on socket (strictly scoped to selected conversation)
   useEffect(() => {
     if (!socket || !selectedConv) return;
     const convId = selectedConv.conversationId || selectedConv.id;
     const handler = (msg: any) => {
-      if (msg.conversationId === selectedConv.id || msg.conversationId === selectedConv.conversationId || msg.tagId === selectedConv.tagId) {
+      const matchesConv = (convId && msg.conversationId === convId) || (!convId && msg.tagId === selectedConv.tagId);
+      if (matchesConv) {
         setConvMessages((prev) => {
           if (prev.find((m) => m.id === msg.id)) return prev;
           return [...prev, msg];
@@ -446,8 +459,8 @@ export default function InboxScreen() {
 
   const handleChatOptions = () => {
     if (!selectedConv) return;
-    const scannerId = selectedConv.lastMessage?.senderId || selectedConv.lastMessage?.scannerId || 'anonymous';
-    const senderName = selectedConv.lastMessage?.senderInfo || 'Anonymous Scanner';
+    const scannerId = selectedConv.scannerId || selectedConv.lastMessage?.conversation?.scannerId || 'anonymous';
+    const senderName = selectedConv.scannerName || 'Anonymous Scanner';
 
     Alert.alert(
       `Options for ${senderName}`,
@@ -486,11 +499,11 @@ export default function InboxScreen() {
               'Report Objectionable Content',
               'Select a reason for reporting:',
               [
-                { text: 'Spam or Scam', onPress: () => submitAbuseReport(scannerId, 'Spam or Scam') },
-                { text: 'Harassment or Threats', onPress: () => submitAbuseReport(scannerId, 'Harassment or Threats') },
-                { text: 'Inappropriate Media', onPress: () => submitAbuseReport(scannerId, 'Inappropriate Media') },
-                { text: 'Cancel', style: 'cancel' }
-              ]
+                { text: 'Cancel', style: 'cancel' },
+                { text: 'Spam / Scam', onPress: () => submitAbuseReport(scannerId, 'Spam or Scam') },
+                { text: 'Harassment / Abuse', onPress: () => submitAbuseReport(scannerId, 'Harassment or Inappropriate Content') }
+              ],
+              { cancelable: true }
             );
           }
         },
@@ -757,7 +770,7 @@ export default function InboxScreen() {
                 <Text style={styles.backBtnText}>Back</Text>
               </ApplePressable>
               <View style={styles.chatHeaderInfo}>
-                <Text style={styles.chatName}>{selectedConv.lastMessage.senderInfo || 'Anonymous'}</Text>
+                <Text style={styles.chatName}>{selectedConv.scannerName || selectedConv.lastMessage.senderInfo || 'Anonymous Scanner'}</Text>
                 <Text style={styles.chatTag}>Tag: {selectedConv.tagName}</Text>
               </View>
               <ApplePressable onPress={handleChatOptions} style={styles.chatMenuBtn} activeScale={0.9}>

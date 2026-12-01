@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { MessageSquare, X, Send, Bot, ShieldCheck, User, Loader2, Sparkles, AlertTriangle, Shield } from 'lucide-react';
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
 interface FloatingAssistantProps {
     onNavigate: (tab: any) => void;
@@ -44,12 +44,13 @@ const FloatingAssistant: React.FC<FloatingAssistantProps> = ({ onNavigate }) => 
         }
     }, [isOpen, messages, isTyping]);
 
-    const handleSend = async () => {
-        if (!inputValue.trim()) return;
+    const handleSend = async (overrideText?: string) => {
+        const textToSend = (typeof overrideText === 'string' ? overrideText : inputValue).trim();
+        if (!textToSend) return;
 
         const userMsg: Message = {
             id: Date.now().toString(),
-            text: inputValue,
+            text: textToSend,
             sender: 'user',
             timestamp: new Date()
         };
@@ -230,8 +231,7 @@ const FloatingAssistant: React.FC<FloatingAssistantProps> = ({ onNavigate }) => 
                                     if (qa.action !== 'NONE') {
                                         handleAction(qa.action);
                                     } else {
-                                        setInputValue(qa.label);
-                                        setTimeout(() => handleSend(), 50);
+                                        handleSend(qa.label);
                                     }
                                 }} style={{ background: 'white', border: '1px solid #cbd5e1', color: '#475569', padding: '6px 12px', borderRadius: '100px', fontSize: '12px', fontWeight: '500', cursor: 'pointer', whiteSpace: 'nowrap', transition: 'all 0.2s' }}>
                                     {qa.label}

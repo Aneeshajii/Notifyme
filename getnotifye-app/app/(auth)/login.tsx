@@ -152,6 +152,31 @@ export default function LoginScreen() {
     }
   };
 
+  const handleVerifyRegistrationOtp = async () => {
+    if (!otpCode.trim() || otpCode.trim().length !== 6) {
+      return Alert.alert('Error', 'Please enter the 6-digit verification code sent to your email.');
+    }
+    setIsLoading(true);
+    try {
+      const res = await api.post('/auth/verify-registration', {
+        registrationToken,
+        otp: otpCode.trim(),
+      });
+      if (res.data?.accessToken && res.data?.user) {
+        await setAuthenticatedSession(res.data.accessToken, res.data.refreshToken, res.data.user);
+        setIsOtp(false);
+        setOtpCode('');
+        setRegistrationToken('');
+      } else {
+        throw new Error('Verification succeeded but session tokens were missing.');
+      }
+    } catch (err: any) {
+      Alert.alert('Verification Failed', err.response?.data?.message || err.message || 'Invalid or expired OTP code.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleEmailAuth = async () => {
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !password || (isRegister && (!name || !lastName))) return Alert.alert('Error', 'Please fill in all fields');
@@ -159,11 +184,16 @@ export default function LoginScreen() {
     try {
       if (isRegister) {
         const res = await api.post('/auth/register', { email: cleanEmail, password, name, lastName });
-        if (res.data?.accessToken && typeof res.data.accessToken === 'string') {
-          await SecureStore.setItemAsync('userToken', res.data.accessToken);
+        if (res.data?.requiresOtp && res.data?.registrationToken) {
+          setRegistrationToken(res.data.registrationToken);
+          setOtpCode('');
+          setIsOtp(true);
+          Alert.alert('Verify Email', 'We sent a 6-digit verification code to your email address.');
+          return;
         }
-        if (res.data?.refreshToken && typeof res.data.refreshToken === 'string') {
-          await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
+        if (res.data?.accessToken && res.data?.user) {
+          await setAuthenticatedSession(res.data.accessToken, res.data.refreshToken, res.data.user);
+          return;
         }
         await login(cleanEmail, password);
       } else {
@@ -277,6 +307,39 @@ export default function LoginScreen() {
                   </TouchableOpacity>
                 </>
               )
+            ) : isOtp ? (
+              <>
+                <TextInput
+                  style={[styles.input, { letterSpacing: 6, textAlign: 'center', fontSize: 20, fontWeight: '700' }]}
+                  placeholder="6-digit OTP"
+                  placeholderTextColor="#64748b"
+                  value={otpCode}
+                  onChangeText={setOtpCode}
+                  keyboardType="number-pad"
+                  maxLength={6}
+                />
+
+                <TouchableOpacity
+                  style={[styles.primaryBtn, { backgroundColor: '#6366f1' }]}
+                  onPress={handleVerifyRegistrationOtp}
+                  disabled={isLoading}
+                >
+                  {isLoading ? (
+                    <ActivityIndicator color="white" />
+                  ) : (
+                    <Text style={styles.primaryBtnText}>Verify & Create Account</Text>
+                  )}
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.switchBtn}
+                  onPress={() => { setIsOtp(false); setOtpCode(''); }}
+                >
+                  <Text style={styles.switchText}>
+                    Wrong email? <Text style={styles.switchLink}>Go Back</Text>
+                  </Text>
+                </TouchableOpacity>
+              </>
             ) : (
               <>
                 {isRegister && (

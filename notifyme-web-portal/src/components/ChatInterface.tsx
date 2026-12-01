@@ -9,7 +9,7 @@ const GetNotifyeLogo = ({ size = 48 }: { size?: number }) => (
     </div>
 );
 
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
 function WebAudioPlayer({ url, isOwner }: { url: string; isOwner: boolean }) {
     const audioRef = React.useRef<HTMLAudioElement | null>(null);
@@ -331,14 +331,16 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
         
         const key = msg.conversationId;
         if (!acc[key]) {
+            const rawScannerId = msg.conversation?.scannerId || 'Anonymous';
             acc[key] = { 
                 conversationId: msg.conversationId, 
                 tag: msg.tag, 
-                scanner: msg.conversation?.scannerId || 'Anonymous',
+                scannerId: rawScannerId,
+                scanner: rawScannerId,
                 msgs: [] 
             };
         }
-        // Use scanner's senderInfo for display name if available
+        // Use scanner's senderInfo for display name while preserving scannerId for blocking/socket routing
         if (msg.senderRole !== 'owner' && msg.senderInfo && msg.senderInfo !== 'Anonymous') {
             acc[key].scanner = msg.senderInfo;
         }
@@ -362,14 +364,15 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
 
     const handleBlockUser = async () => {
         if (!activeChat) return;
-        if (activeChat.scanner === 'ADMIN') {
+        const targetScannerId = activeChat.scannerId || activeChat.scanner;
+        if (targetScannerId === 'ADMIN') {
             alert('Cannot block Master Admin');
             return;
         }
         if (!window.confirm(`Are you sure you want to block ${activeChat.scanner}?`)) return;
         try {
             const token = localStorage.getItem('userToken');
-            await axios.post(`${API_BASE}/messages/block`, { scannerId: activeChat.scanner }, { headers: { Authorization: `Bearer ${token}` } });
+            await axios.post(`${API_BASE}/messages/block`, { scannerId: targetScannerId }, { headers: { Authorization: `Bearer ${token}` } });
             alert('User blocked');
             setSelectedChat(null);
             fetchTagsAndMessages(user.id);
@@ -461,14 +464,19 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
     };
 
     const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-        if (!handleFeatureCheck('allowImageUpload', 'Image Sharing')) return;
-        if (e.target.files && e.target.files[0]) {
-            const file = e.target.files[0];
-            const url = await uploadMedia(file, file.name.split('.').pop() || 'jpg');
-            if (url) {
-                await handleSendReply('', 'image', url);
-            }
+        const inputEl = e.target;
+        if (!inputEl.files || !inputEl.files[0]) return;
+        const file = inputEl.files[0];
+        const isAudio = file.type.startsWith('audio/');
+        if (!handleFeatureCheck(isAudio ? 'allowVoiceNotes' : 'allowImageUpload', isAudio ? 'Voice Notes' : 'Image Sharing')) {
+            inputEl.value = '';
+            return;
         }
+        const url = await uploadMedia(file, file.name.split('.').pop() || (isAudio ? 'mp3' : 'jpg'));
+        if (url) {
+            await handleSendReply(isAudio ? 'Voice Message' : '', isAudio ? 'audio' : 'image', url);
+        }
+        inputEl.value = '';
     };
 
     const shareLocation = async () => {
@@ -484,7 +492,20 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
         }
     };
 
+    useEffect(() => {
+        return () => {
+            if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+                try {
+                    mediaRecorderRef.current.onstop = null;
+                    mediaRecorderRef.current.stop();
+                    mediaRecorderRef.current.stream?.getTracks().forEach((t: MediaStreamTrack) => t.stop());
+                } catch {}
+            }
+        };
+    }, []);
+
     const toggleRecording = async () => {
+        if (!isRecording && !handleFeatureCheck('allowVoiceNotes', 'Voice Notes')) return;
         if (isRecording) {
             if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
                 try {
@@ -587,10 +608,11 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
     const handleReplyChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         setReplyText(e.target.value);
         if (activeChat) {
-            socket.emit('typing', { to: activeChat.scanner, from: user.id, tagId: activeChat.tag.id });
+            const targetScannerId = activeChat.scannerId || activeChat.scanner;
+            socket.emit('typing', { to: targetScannerId, from: user.id, tagId: activeChat.tag.id });
             if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
             typingTimeoutRef.current = setTimeout(() => {
-                socket.emit('stop-typing', { to: activeChat.scanner, from: user.id, tagId: activeChat.tag.id });
+                socket.emit('stop-typing', { to: targetScannerId, from: user.id, tagId: activeChat.tag.id });
             }, 2000);
         }
     };
@@ -651,7 +673,7 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
                                     <span style={{ fontSize: '12px', color: '#667781' }}>{new Date(chat.lastMsg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
                                 </div>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                    {typingUsers.has(chat.scanner) ? (
+                                    {typingUsers.has(chat.scannerId || chat.scanner) ? (
                                         <span style={{ fontSize: '14px', color: '#25d366', fontWeight: 'bold' }}>typing...</span>
                                     ) : (
                                         <>

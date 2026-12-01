@@ -5,7 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { API_BASE, RAZORPAY_KEY_ID } from '../../constants/config';
 import api from '../../services/api';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 import { RazorpayModal, RazorpayOrderInfo } from '../../components/RazorpayModal';
 import { MyStickerOrderCard } from '../../components/MyStickerOrderCard';
@@ -157,14 +157,14 @@ export default function SubscriptionsScreen() {
     }
   }, [router]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     const backAction = () => {
       handleBack();
       return true;
     };
     const backHandler = BackHandler.addEventListener('hardwareBackPress', backAction);
     return () => backHandler.remove();
-  }, [handleBack]);
+  }, [handleBack]));
 
   useEffect(() => {
     let isMounted = true;

@@ -92,7 +92,7 @@ export const RazorpayCheckoutButton: React.FC<RazorpayCheckoutButtonProps> = ({
 
       // 3. Open Razorpay Modal
       const options = {
-        key: RAZORPAY_KEY || orderData.key,
+        key: orderData.key || RAZORPAY_KEY,
         amount: orderData.amount || amountInPaise,
         currency: orderData.currency || currency.toUpperCase(),
         name: name,
@@ -117,7 +117,7 @@ export const RazorpayCheckoutButton: React.FC<RazorpayCheckoutButtonProps> = ({
 
             setLoading(false);
 
-            if (verifyRes.data?.success || verifyRes.status === 200) {
+            if (verifyRes.data?.success === true) {
               if (onSuccess) {
                 onSuccess({
                   ...response,

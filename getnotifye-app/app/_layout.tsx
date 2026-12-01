@@ -62,6 +62,7 @@ function RootLayoutNav() {
     setCallAccepted,
     callState,
     setCallState,
+    logout,
   } = useAuth();
   const segments = useSegments();
   const router = useRouter();
@@ -78,27 +79,29 @@ function RootLayoutNav() {
     }
   }, [isAuthenticated, user?.id]);
 
-  // Handle push notification responses (tap on banner, Answer action, Decline action)
+  const handledResponsesRef = React.useRef<Set<string>>(new Set());
+  const latestPushStateRef = React.useRef({ socket, callState, incomingCall, isLoading, isAuthenticated });
+  latestPushStateRef.current = { socket, callState, incomingCall, isLoading, isAuthenticated };
+
+  // Handle push notification responses (registered once so callState changes never re-trigger cold-boot responses)
   useEffect(() => {
     let isMounted = true;
-    const handledResponses = new Set<string>();
 
     const processNotificationResponse = async (response: Notifications.NotificationResponse) => {
       try {
+        const { socket: curSocket, isLoading: curLoading, isAuthenticated: curAuthed } = latestPushStateRef.current;
         const actionId = response.actionIdentifier;
         const data = (response.notification.request.content.data || {}) as Record<string, any>;
         const notifId = response.notification.request.identifier;
 
-        // Dismiss this notification
         Notifications.dismissNotificationAsync(notifId).catch(() => {});
 
         if (data.type === 'CALL') {
           wakeDeviceScreen();
           if (actionId === 'DECLINE') {
-            // Decline action clicked from notification button
             api.post('/calls/reject', { callId: data.callId, callerId: data.callerId }).catch(() => {});
-            if (socket) {
-              socket.emit('reject-call', { callId: data.callId, callerId: data.callerId });
+            if (curSocket) {
+              curSocket.emit('reject-call', { callId: data.callId, callerId: data.callerId });
             }
             Notifications.dismissAllNotificationsAsync().catch(() => {});
             setIncomingCall(null);
@@ -107,7 +110,6 @@ function RootLayoutNav() {
             return;
           }
 
-          // User tapped Answer action or tapped notification banner
           const callPayload = {
             callId: data.callId,
             callerId: data.callerId,
@@ -117,7 +119,7 @@ function RootLayoutNav() {
             scannerId: data.scannerId,
           };
 
-          if (isLoading || !isAuthenticated) {
+          if (curLoading || !curAuthed) {
             pendingCallActionRef.current = {
               payload: callPayload,
               action: actionId === 'ANSWER' ? 'ANSWER' : 'RING'
@@ -130,22 +132,20 @@ function RootLayoutNav() {
               setCallAccepted(true);
               setCallState('connecting');
               api.post('/calls/answer', { callId: data.callId, callerId: data.callerId }).catch(() => {});
-              if (socket) {
-                socket.emit('call-answered', { callerId: data.callerId, callId: data.callId });
-                socket.emit('rejoin-call', { callId: data.callId, role: 'recipient' });
+              if (curSocket) {
+                curSocket.emit('call-answered', { callerId: data.callerId, callId: data.callId });
+                curSocket.emit('rejoin-call', { callId: data.callId, role: 'recipient' });
               }
             } else {
-              // Opened by tapping banner -> show in-app call screen ringing
               setCallAccepted(false);
               setCallState('ringing');
-              if (socket) {
-                socket.emit('rejoin-call', { callId: data.callId, role: 'recipient' });
+              if (curSocket) {
+                curSocket.emit('rejoin-call', { callId: data.callId, role: 'recipient' });
               }
             }
           }
         } else if (data.type === 'MESSAGE') {
-          // User tapped message notification -> route to inbox only if logged in
-          if (isAuthenticated) {
+          if (curAuthed) {
             if (data.conversationId || data.tagId) {
               router.push({
                 pathname: '/(app)/inbox',
@@ -164,13 +164,13 @@ function RootLayoutNav() {
       }
     };
 
-    // 1. Cold boot from notification tap
+    // 1. Cold boot from notification tap (processed strictly once per notification ID)
     Notifications.getLastNotificationResponseAsync().then((response) => {
       if (!isMounted || !response) return;
       try {
         const id = response.notification?.request?.identifier;
-        if (id && !handledResponses.has(id)) {
-          handledResponses.add(id);
+        if (id && !handledResponsesRef.current.has(id)) {
+          handledResponsesRef.current.add(id);
           processNotificationResponse(response);
         }
       } catch (err) {
@@ -185,8 +185,8 @@ function RootLayoutNav() {
       if (!isMounted || !response) return;
       try {
         const id = response.notification?.request?.identifier;
-        if (id && !handledResponses.has(id)) {
-          handledResponses.add(id);
+        if (id && !handledResponsesRef.current.has(id)) {
+          handledResponsesRef.current.add(id);
           processNotificationResponse(response);
         }
       } catch (err) {
@@ -196,10 +196,11 @@ function RootLayoutNav() {
 
     // 3. Notification received while app is running
     const receivedSub = Notifications.addNotificationReceivedListener((notification) => {
+      const { callState: curCallState, incomingCall: curIncoming } = latestPushStateRef.current;
       const data = (notification.request.content.data || {}) as Record<string, any>;
       if (data.type === 'CALL') {
         wakeDeviceScreen();
-        if (callState === 'idle') {
+        if (curCallState === 'idle') {
           setIncomingCall({
             callId: data.callId,
             callerId: data.callerId,
@@ -213,12 +214,14 @@ function RootLayoutNav() {
         }
       } else if (data.type === 'CALL_ENDED' || data.type === 'CALL_CANCELLED') {
         Notifications.dismissAllNotificationsAsync().catch(() => {});
-        if (incomingCall?.callId === data.callId || !data.callId) {
+        if (curIncoming?.callId === data.callId || !data.callId) {
           setCallState('ended');
           setTimeout(() => {
-            setIncomingCall(null);
-            setCallAccepted(false);
-            setCallState('idle');
+            if (latestPushStateRef.current.callState === 'ended') {
+              setIncomingCall(null);
+              setCallAccepted(false);
+              setCallState('idle');
+            }
           }, 1200);
         }
       }
@@ -229,7 +232,7 @@ function RootLayoutNav() {
       responseSub.remove();
       receivedSub.remove();
     };
-  }, [socket, callState, incomingCall]);
+  }, []);
 
   useEffect(() => {
     if (isLoading) return;
@@ -321,8 +324,7 @@ function RootLayoutNav() {
         <TouchableOpacity 
           style={{ backgroundColor: '#334155', paddingHorizontal: 24, paddingVertical: 12, borderRadius: 8, width: '100%', alignItems: 'center' }}
           onPress={async () => {
-             await SecureStore.deleteItemAsync('userToken');
-             await SecureStore.deleteItemAsync('refreshToken');
+             await logout();
              setIsBlocked(false);
              router.replace('/(auth)/login');
           }}>

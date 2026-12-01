@@ -84,6 +84,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     incomingCallRef.current = incomingCall;
   }, [incomingCall]);
+  const callStateRef = useRef(callState);
+  callStateRef.current = callState;
+  const callResetTimerRef = useRef<any>(null);
+
+  const clearPendingCallReset = useCallback(() => {
+    if (callResetTimerRef.current) {
+      clearTimeout(callResetTimerRef.current);
+      callResetTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleCallReset = useCallback((delayMs = 1200) => {
+    clearPendingCallReset();
+    callResetTimerRef.current = setTimeout(() => {
+      callResetTimerRef.current = null;
+      setIncomingCall(null);
+      setCallAccepted(false);
+      setCallState('idle');
+    }, delayMs);
+  }, [clearPendingCallReset]);
+
   useEffect(() => {
     setAppCallActiveState(callState !== 'idle');
   }, [callState]);
@@ -102,9 +123,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       reconnectionAttempts: Infinity,
       reconnectionDelay: 1000,
     });
-    s.on('connect', () => {
-      console.log('Socket connected, joining room:', userId);
-      s.emit('join-owner-room', { userId, token });
+    const joinWithLatestToken = async () => {
+      const latestToken = (await SecureStore.getItemAsync('userToken')) || token;
+      if (latestToken) {
+        s.emit('join-owner-room', { userId, token: latestToken });
+      }
       const curToken = getCurrentPushToken();
       if (curToken) {
         s.emit('register-push-token', { userId, pushToken: curToken });
@@ -114,19 +137,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         console.log('[Socket] Rejoining active call on connect:', active.callId);
         s.emit('rejoin-call', { callId: active.callId, role: 'recipient' });
       }
+    };
+    s.on('connect', () => {
+      console.log('Socket connected, joining room:', userId);
+      joinWithLatestToken().catch(() => {});
     });
-    s.on('reconnect', () => {
-      console.log('Socket reconnected, joining room:', userId);
-      s.emit('join-owner-room', { userId, token });
-      const curToken = getCurrentPushToken();
-      if (curToken) {
-        s.emit('register-push-token', { userId, pushToken: curToken });
-      }
-      const active = incomingCallRef.current;
-      if (active?.callId) {
-        console.log('[Socket] Rejoining active call on reconnect:', active.callId);
-        s.emit('rejoin-call', { callId: active.callId, role: 'recipient' });
-      }
+    s.io.on('reconnect', () => {
+      console.log('Socket manager reconnected, joining room:', userId);
+      joinWithLatestToken().catch(() => {});
     });
     s.on(`user-${userId}-new-message`, (msg: any) => {
       setMessages((prev) => {
@@ -136,8 +154,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
     });
 
-    // Instant pre-alert from scanner
+    // Instant pre-alert from scanner (never disrupt an already connecting/connected call)
     s.on('incoming-call-alert', (data: any) => {
+      if (callStateRef.current === 'connecting' || callStateRef.current === 'connected') {
+        console.log('[VoIP RN] Ignoring incoming-call-alert while another call is active');
+        return;
+      }
+      clearPendingCallReset();
       console.log('Incoming call pre-alert received in mobile app:', data);
       setIncomingCall((prev: any) => ({
         ...prev,
@@ -149,6 +172,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     // Full offer signal arrived
     s.on('incoming-call', (data: any) => {
+      const curState = callStateRef.current;
+      const curCall = incomingCallRef.current;
+      if ((curState === 'connecting' || curState === 'connected') && curCall?.callId && data?.callId && curCall.callId !== data.callId) {
+        console.log('[VoIP RN] Ignoring incoming-call for different callId while active');
+        return;
+      }
+      clearPendingCallReset();
       console.log('Incoming call offer received in mobile app:', data);
       setIncomingCall((prev: any) => ({
         ...prev,
@@ -166,11 +196,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       setCallState('ended');
-      setTimeout(() => {
-        setIncomingCall(null);
-        setCallAccepted(false);
-        setCallState('idle');
-      }, 1200);
+      scheduleCallReset(1200);
     });
 
     s.on('call-rejected', (data?: any) => {
@@ -182,11 +208,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       setCallState('ended');
-      setTimeout(() => {
-        setIncomingCall(null);
-        setCallAccepted(false);
-        setCallState('idle');
-      }, 1200);
+      scheduleCallReset(1200);
     });
 
     socketRef.current = s;
@@ -194,9 +216,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const acceptCall = useCallback(() => {
+    clearPendingCallReset();
     setCallAccepted(true);
     setCallState('connecting');
-  }, []);
+  }, [clearPendingCallReset]);
 
   const rejectCall = useCallback(() => {
     const active = incomingCallRef.current;
@@ -214,12 +237,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     Notifications.dismissAllNotificationsAsync().catch(() => {});
     setCallState('ended');
-    setTimeout(() => {
-      setIncomingCall(null);
-      setCallAccepted(false);
-      setCallState('idle');
-    }, 1000);
-  }, []);
+    scheduleCallReset(1000);
+  }, [scheduleCallReset]);
 
   const endCall = useCallback(() => {
     const active = incomingCallRef.current;
@@ -238,12 +257,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     Notifications.dismissAllNotificationsAsync().catch(() => {});
     setCallState('ended');
-    setTimeout(() => {
-      setIncomingCall(null);
-      setCallAccepted(false);
-      setCallState('idle');
-    }, 1200);
-  }, []);
+    scheduleCallReset(1200);
+  }, [scheduleCallReset]);
 
   const fetchTagsAndMessages = useCallback(async (userId: string) => {
     try {
@@ -271,17 +286,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           connectSocket(res.data.id, token);
           registerForPushNotificationsAsync().catch(() => {});
         }
-      } catch {
-        await SecureStore.deleteItemAsync('userToken');
-        await SecureStore.deleteItemAsync('refreshToken');
-        setUser(null);
-        setIsAuthenticated(false);
+      } catch (err: any) {
+        const status = err?.response?.status;
+        if (status === 401 || status === 403) {
+          await SecureStore.deleteItemAsync('userToken');
+          await SecureStore.deleteItemAsync('refreshToken');
+          setUser(null);
+          setIsAuthenticated(false);
+        } else {
+          console.warn('[Auth] Session check failed due to network error; preserving stored tokens.');
+        }
       } finally {
         setIsLoading(false);
       }
     };
     checkSession();
     const sessionSub = DeviceEventEmitter.addListener('session-expired', () => {
+      clearPendingCallReset();
+      if (socketRef.current) {
+        socketRef.current.emit('leave-owner-room', { userId: userRef.current?.id });
+        socketRef.current.disconnect();
+        socketRef.current = null;
+      }
+      setSocketState(null);
+      setIncomingCall(null);
+      setCallAccepted(false);
+      setCallState('idle');
       setUser(null);
       setIsAuthenticated(false);
       setTags([]);
@@ -391,16 +421,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [fetchTagsAndMessages]);
 
   const logout = useCallback(async () => {
-    try { await api.post('/auth/logout'); } catch {}
+    clearPendingCallReset();
+    const prevUserId = userRef.current?.id;
+    const refreshToken = await SecureStore.getItemAsync('refreshToken').catch(() => null);
+    try { await api.post('/auth/logout', { refreshToken }); } catch {}
     await unregisterPushTokenAsync().catch(() => {});
     await SecureStore.deleteItemAsync('userToken');
     await SecureStore.deleteItemAsync('refreshToken');
-    socketRef.current?.disconnect();
+    if (socketRef.current) {
+      if (prevUserId) socketRef.current.emit('leave-owner-room', { userId: prevUserId });
+      socketRef.current.disconnect();
+      socketRef.current = null;
+    }
+    setSocketState(null);
+    setIncomingCall(null);
+    setCallAccepted(false);
+    setCallState('idle');
     setUser(null);
     setTags([]);
     setMessages([]);
     setIsAuthenticated(false);
-  }, []);
+  }, [clearPendingCallReset]);
 
   const refreshUserData = useCallback(async () => {
     const currentUser = userRef.current;

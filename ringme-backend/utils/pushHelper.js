@@ -68,11 +68,19 @@ async function sendAppleVoIPPush(voipToken, payload) {
     const bundleId = process.env.APNS_BUNDLE_ID || 'com.getnotifye.app';
 
     return new Promise((resolve) => {
+        let settled = false;
+        const finish = (ok, client) => {
+            if (settled) return;
+            settled = true;
+            try { client?.close(); } catch {}
+            resolve(ok);
+        };
+
         try {
             const client = http2.connect(host);
             client.on('error', (err) => {
                 console.warn('[APNs VoIP] HTTP/2 client error:', err.message);
-                resolve(false);
+                finish(false, client);
             });
 
             const req = client.request({
@@ -85,34 +93,41 @@ async function sendAppleVoIPPush(voipToken, payload) {
                 'apns-expiration': '0'
             });
 
+            let status = 0;
+            req.on('response', (headers) => {
+                status = Number(headers[':status']) || 0;
+            });
+
             req.setEncoding('utf8');
             let data = '';
             req.on('data', (chunk) => { data += chunk; });
             req.on('end', async () => {
-                const status = req.headers[':status'];
-                client.close();
-                if (status === 200) {
-                    console.log(`[APNs VoIP] VoIP push delivered successfully to token ${voipToken.substring(0, 10)}...`);
-                    resolve(true);
-                } else {
-                    console.warn(`[APNs VoIP] APNs responded with status ${status}:`, data);
-                    if (status === 410 || status === 400) {
-                        await prisma.pushSubscription.deleteMany({ where: { endpoint: voipToken } }).catch(() => {});
+                try {
+                    if (status === 200) {
+                        console.log(`[APNs VoIP] VoIP push delivered successfully to token ${voipToken.substring(0, 10)}...`);
+                        finish(true, client);
+                    } else {
+                        console.warn(`[APNs VoIP] APNs responded with status ${status}:`, data);
+                        if (status === 410 || status === 400) {
+                            await prisma.pushSubscription.deleteMany({ where: { endpoint: voipToken } }).catch(() => {});
+                        }
+                        finish(false, client);
                     }
-                    resolve(false);
+                } catch (e) {
+                    console.warn('[APNs VoIP] Response handling error:', e.message);
+                    finish(false, client);
                 }
             });
             req.on('error', (err) => {
-                client.close();
                 console.warn('[APNs VoIP] Request error:', err.message);
-                resolve(false);
+                finish(false, client);
             });
 
             req.write(JSON.stringify(payload));
             req.end();
         } catch (e) {
             console.error('[APNs VoIP] Dispatch exception:', e.message);
-            resolve(false);
+            finish(false, null);
         }
     });
 }

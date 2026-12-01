@@ -228,7 +228,7 @@ router.get('/active', verifyToken, async (req, res) => {
             orderBy: { createdAt: 'desc' }
         });
 
-        const isUserPremium = !!user.isPremium || !!user.subscriptionId;
+        const isUserPremium = Boolean(user.isPremium && (!user.premiumExpiresAt || new Date(user.premiumExpiresAt) >= new Date()));
 
         // Filter by audience
         let validAnnouncements = [];

@@ -133,28 +133,17 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
   const WEB_APP_URL = import.meta.env.VITE_WEB_APP_URL || 'https://notifyme-web-portal.vercel.app';
 
   const handleUpgradeClick = async (plan: any) => {
-      // If opened inside the mobile app, redirect to the web browser for payment
-      if (isFromApp) {
-          try {
-              const token = localStorage.getItem('userToken') || '';
-              // Generate a secure short-lived handoff token so the web app can auto-login
-              const res = await axios.post(`${API_BASE}/auth/web-handoff`, {}, {
-                  headers: { Authorization: `Bearer ${token}` }
-              });
-              const handoffToken = res.data.handoffToken;
-              const url = `${WEB_APP_URL}?handoff=${encodeURIComponent(handoffToken)}&tab=subscriptions`;
-              window.open(url, '_blank');
-          } catch {
-              // Fallback: open subscriptions page without auto-login
-              window.open(`${WEB_APP_URL}?tab=subscriptions`, '_blank');
+      // Prevent opening Razorpay checkout for free Basic plan
+      const isBasicPlan = !plan.price || plan.price <= 0 || plan.name.toLowerCase() === 'basic';
+      if (isBasicPlan) {
+          if (profileData?.isPremium) {
+              alert('You currently have an active paid subscription. Your account will automatically revert to the Basic Plan once your current billing period expires.');
           }
           return;
       }
 
-      // Prevent manual switch back to basic plan while on an active paid subscription
-      const isBasicPlan = plan.price === 0 || plan.name.toLowerCase() === 'basic';
-      if (profileData?.isPremium && isBasicPlan) {
-          alert('You currently have an active paid subscription. Your account will automatically revert to the Basic Plan once your current billing period expires.');
+      if (typeof (window as any).Razorpay === 'undefined') {
+          alert('Razorpay checkout SDK is still loading or blocked. Please refresh the page and try again.');
           return;
       }
 
@@ -216,7 +205,7 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
                       );
 
                       setIsProcessing(false);
-                      if (verifyRes.data?.success || verifyRes.status === 200) {
+                      if (verifyRes.data?.success === true) {
                         if (verifyRes.data?.requiresAddress) {
                           setShowAddressModal(true);
                           return;
@@ -437,8 +426,8 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
               const currentPrice = isPaidActive ? (currentPlan?.price ?? 0) : 0;
 
               const isHigherPlan = plan.price > currentPrice;
-              // If user is currently on an active paid plan, disable manually reverting to Basic
-              const isBasicLocked = isPaidActive && isBasic;
+              // Basic plan is free and automatic when not on a paid plan
+              const isBasicLocked = isBasic;
               const isBtnDisabled = isCurrent || isProcessing || isBasicLocked;
 
               let buttonLabel = '';
@@ -608,7 +597,8 @@ export default function Subscriptions({ profileData, onSubscriptionUpdate }: { p
       {showAddressModal && (
         <DeliveryAddressModal
           isOpen={showAddressModal}
-          isMandatory={true}
+          isMandatory={false}
+          onClose={() => setShowAddressModal(false)}
           initialData={profileData}
           onSuccess={() => {
             setShowAddressModal(false);

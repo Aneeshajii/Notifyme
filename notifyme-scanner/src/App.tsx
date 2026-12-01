@@ -179,7 +179,11 @@ function ScannerProfile() {
       let interval: any;
       if (uuid && showMsgInput) {
           fetchMessages();
-          interval = setInterval(fetchMessages, 2000);
+          interval = setInterval(() => {
+              if (!socket.connected) {
+                  fetchMessages();
+              }
+          }, 3000);
       }
       return () => clearInterval(interval);
   }, [uuid, showMsgInput]);
@@ -215,10 +219,70 @@ function ScannerProfile() {
   const statsIntervalRef = useRef<any>(null);
   const iceRestartTimerRef = useRef<any>(null);
   const lastIceRestartRef = useRef<number>(0);
+  const isCallingRef = useRef<boolean>(false);
+  const callAttemptIdRef = useRef<number>(0);
+  const terminationTimerRef = useRef<any>(null);
+  const isEndingCallRef = useRef<boolean>(false);
+  const iceServersPromiseRef = useRef<Promise<void> | null>(null);
+  const isRecordingStartingRef = useRef<boolean>(false);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+  const typingTimeoutRef = useRef<any>(null);
+
+  const scheduleCallReset = (delayMs: number) => {
+    if (terminationTimerRef.current) {
+      clearTimeout(terminationTimerRef.current);
+      terminationTimerRef.current = null;
+    }
+    terminationTimerRef.current = setTimeout(() => {
+      terminationTimerRef.current = null;
+      isEndingCallRef.current = false;
+      isCallingRef.current = false;
+      setIsCalling(false);
+      setIsConnecting(false);
+      setCallAccepted(false);
+      setIsRingingConfirmed(false);
+      setCallDuration(0);
+      setCallTerminationState('none');
+    }, delayMs);
+  };
 
   useEffect(() => {
     tagDataRef.current = tagData;
   }, [tagData]);
+
+  useEffect(() => {
+    isCallingRef.current = isCalling;
+  }, [isCalling]);
+
+  useEffect(() => {
+    if (!showMsgInput && isRecording) {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try { mediaRecorderRef.current.stop(); } catch {}
+      }
+      if (recordingStreamRef.current) {
+        recordingStreamRef.current.getTracks().forEach(t => t.stop());
+        recordingStreamRef.current = null;
+      }
+      setIsRecording(false);
+      setRecordingTime(0);
+    }
+  }, [showMsgInput, isRecording]);
+
+  useEffect(() => {
+    return () => {
+      callAttemptIdRef.current++;
+      if (terminationTimerRef.current) clearTimeout(terminationTimerRef.current);
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try { mediaRecorderRef.current.stop(); } catch {}
+      }
+      if (recordingStreamRef.current) {
+        recordingStreamRef.current.getTracks().forEach(t => t.stop());
+        recordingStreamRef.current = null;
+      }
+      cleanupCallResources();
+    };
+  }, []);
 
   const cleanupCallResources = () => {
     if (statsIntervalRef.current) {
@@ -377,7 +441,7 @@ function ScannerProfile() {
   };
 
   useEffect(() => {
-    axios.get(`${API_BASE}/calls/ice-servers`).then((res) => {
+    iceServersPromiseRef.current = axios.get(`${API_BASE}/calls/ice-servers`).then((res) => {
       if (Array.isArray(res.data?.iceServers) && res.data.iceServers.length > 0) {
         iceServersRef.current = res.data.iceServers;
         try {
@@ -437,6 +501,8 @@ function ScannerProfile() {
     };
 
     const handleCallAccepted = (signal: any) => {
+      if (!isCallingRef.current) return;
+      if (signal?.callId && currentCallIdRef.current && signal.callId !== currentCallIdRef.current) return;
       console.log('[VoIP Scanner] Received call-accepted event from server:', signal);
       if (signal?.callId) currentCallIdRef.current = signal.callId;
       setIsConnecting(true);
@@ -450,6 +516,8 @@ function ScannerProfile() {
     };
 
     const handleRecipientAnswered = (data?: any) => {
+      if (!isCallingRef.current) return;
+      if (data?.callId && currentCallIdRef.current && data.callId !== currentCallIdRef.current) return;
       console.log('[VoIP Scanner] Recipient answered call notification! Transitioning to connecting...', data);
       if (data?.callId) currentCallIdRef.current = data.callId;
       if (data?.recipientSocketId) {
@@ -460,6 +528,7 @@ function ScannerProfile() {
     };
 
     const handleRinging = (data?: any) => {
+      if (!isCallingRef.current) return;
       console.log('[VoIP Scanner] Ringing confirmed by server:', data);
       if (data?.callId) {
         currentCallIdRef.current = data.callId;
@@ -489,7 +558,8 @@ function ScannerProfile() {
     };
 
     const handleIceCandidate = (data: any) => {
-      if (!data) return;
+      if (!data || !isCallingRef.current) return;
+      if (data.callId && currentCallIdRef.current && data.callId !== currentCallIdRef.current) return;
       const cand = data.candidate || data;
       if (!cand) return;
       console.log('[VoIP Scanner] Received incoming remote ICE candidate:', cand);
@@ -497,6 +567,8 @@ function ScannerProfile() {
     };
 
     const handleRenegotiateAnswer = async (data: any) => {
+      if (!isCallingRef.current) return;
+      if (data?.callId && currentCallIdRef.current && data.callId !== currentCallIdRef.current) return;
       let s = data?.signalData || data?.signal || data;
       if (typeof s === 'string') {
         try { s = JSON.parse(s); } catch {}
@@ -519,57 +591,52 @@ function ScannerProfile() {
       }
     };
 
-    const handleOwnerOffline = () => {
+    const handleOwnerOffline = (data?: any) => {
+      if (!isCallingRef.current) return;
+      if (data?.callId && currentCallIdRef.current && data.callId !== currentCallIdRef.current) return;
       console.log('[VoIP Scanner] Owner offline');
+      callAttemptIdRef.current++;
+      isEndingCallRef.current = true;
+      callAcceptedRef.current = false;
       currentCallIdRef.current = null;
       setCallTerminationState('failed');
       cleanupCallResources();
       fetchMessages();
-      setTimeout(() => {
-        setIsCalling(false);
-        setIsConnecting(false);
-        setCallAccepted(false);
-        setIsRingingConfirmed(false);
-        setCallTerminationState('none');
-      }, 1500);
+      scheduleCallReset(1500);
     };
 
     const handleCallRejected = (data?: any) => {
+      if (!isCallingRef.current) return;
       console.log('[VoIP Scanner] Owner declined call:', data);
       if (data?.callId && currentCallIdRef.current && data.callId !== currentCallIdRef.current) {
         console.log('[VoIP Scanner] Ignoring stale call-rejected event');
         return;
       }
+      callAttemptIdRef.current++;
+      isEndingCallRef.current = true;
+      callAcceptedRef.current = false;
       currentCallIdRef.current = null;
       setCallTerminationState('declined');
       cleanupCallResources();
       fetchMessages();
-      setTimeout(() => {
-        setIsCalling(false);
-        setIsConnecting(false);
-        setCallAccepted(false);
-        setIsRingingConfirmed(false);
-        setCallTerminationState('none');
-      }, 1200);
+      scheduleCallReset(1200);
     };
 
     const handleCallEnded = (data?: any) => {
+      if (!isCallingRef.current) return;
       console.log('[VoIP Scanner] Remote ended the call:', data);
       if (data?.callId && currentCallIdRef.current && data.callId !== currentCallIdRef.current) {
         console.log('[VoIP Scanner] Ignoring stale call-ended event');
         return;
       }
+      callAttemptIdRef.current++;
+      isEndingCallRef.current = true;
+      callAcceptedRef.current = false;
       currentCallIdRef.current = null;
       setCallTerminationState('ended');
       cleanupCallResources();
       fetchMessages();
-      setTimeout(() => {
-        setIsCalling(false);
-        setIsConnecting(false);
-        setCallAccepted(false);
-        setIsRingingConfirmed(false);
-        setCallTerminationState('none');
-      }, 1200);
+      scheduleCallReset(1200);
     };
 
     socket.on('connect', handleSocketReconnect);
@@ -597,7 +664,7 @@ function ScannerProfile() {
     };
   }, []);
 
-  // Poll call session while connecting/ringing as resilient fallback for missed socket answers or ICE candidates
+  // Poll call session while connecting/ringing as resilient fallback for missed socket answers or terminal events
   useEffect(() => {
     if (!isCalling || callAccepted) return;
     const pollId = setInterval(async () => {
@@ -606,6 +673,17 @@ function ScannerProfile() {
       try {
         const res = await axios.get(`${API_BASE}/calls/session/${cId}`);
         const s = res.data;
+        if (s && s.active === false) {
+          callAttemptIdRef.current++;
+          isEndingCallRef.current = true;
+          callAcceptedRef.current = false;
+          currentCallIdRef.current = null;
+          setCallTerminationState('ended');
+          cleanupCallResources();
+          fetchMessages();
+          scheduleCallReset(1200);
+          return;
+        }
         if (!s?.active) return;
         if (s.answerSignal && !answerAppliedRef.current && connectionRef.current) {
           let ans = s.answerSignal;
@@ -635,47 +713,80 @@ function ScannerProfile() {
     return () => clearInterval(pollId);
   }, [isCalling, callAccepted]);
 
+  const activeConversationId = chatMessages.length > 0 ? chatMessages[0].conversationId : null;
+
   useEffect(() => {
     const handleScannerMsg = (msg: any) => {
+      const currentTagId = tagDataRef.current?.id;
+      if (currentTagId && msg?.tagId && msg.tagId !== currentTagId) return;
       setChatMessages(prev => {
         if (prev.find(m => m.id === msg.id)) return prev;
         return [...prev, msg];
       });
     };
-    socket.on(`scanner-${scannerId.current}-new-message`, handleScannerMsg);
+    const handleConversationEvent = (data: any) => {
+      if (data.action === 'status_changed') {
+        setChatStatus(data.status);
+      } else if (data.id) {
+        setChatMessages(prev => {
+          if (prev.find((m: any) => m.id === data.id)) return prev;
+          return [...prev, data];
+        });
+      }
+    };
+    const handleTyping = (data: any) => {
+      const currentTagId = tagDataRef.current?.id;
+      if (data?.tagId && currentTagId && data.tagId !== currentTagId) return;
+      if (data?.from !== socket.id) {
+        setOwnerIsTyping(true);
+        if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+        typingTimeoutRef.current = setTimeout(() => setOwnerIsTyping(false), 4000);
+      }
+    };
+    const handleStopTyping = (data: any) => {
+      const currentTagId = tagDataRef.current?.id;
+      if (data?.tagId && currentTagId && data.tagId !== currentTagId) return;
+      if (data?.from !== socket.id) {
+        if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+        setOwnerIsTyping(false);
+      }
+    };
 
-    if (chatMessages.length > 0 && chatMessages[0].conversationId) {
-      socket.on(`conversation-${chatMessages[0].conversationId}`, (data: any) => {
-        if (data.action === 'status_changed') {
-          setChatStatus(data.status);
-        } else if (data.id) {
-          setChatMessages(prev => {
-            if (prev.find((m: any) => m.id === data.id)) return prev;
-            return [...prev, data];
-          });
-        }
-      });
+    const scannerEvent = `scanner-${scannerId.current}-new-message`;
+    socket.on(scannerEvent, handleScannerMsg);
+    if (activeConversationId) {
+      socket.on(`conversation-${activeConversationId}`, handleConversationEvent);
     }
-    socket.on('typing', (data: any) => {
-      if (data.from !== socket.id) setOwnerIsTyping(true);
-    });
-    socket.on('stop-typing', (data: any) => {
-      if (data.from !== socket.id) setOwnerIsTyping(false);
-    });
+    socket.on('typing', handleTyping);
+    socket.on('stop-typing', handleStopTyping);
 
     return () => {
-      socket.off(`scanner-${scannerId.current}-new-message`, handleScannerMsg);
-      if (chatMessages.length > 0) socket.off(`conversation-${chatMessages[0].conversationId}`);
-      socket.off('typing');
-      socket.off('stop-typing');
+      socket.off(scannerEvent, handleScannerMsg);
+      if (activeConversationId) {
+        socket.off(`conversation-${activeConversationId}`, handleConversationEvent);
+      }
+      socket.off('typing', handleTyping);
+      socket.off('stop-typing', handleStopTyping);
     };
-  }, [chatMessages]);
+  }, [activeConversationId, tagData?.id]);
 
-  const initiateCall = () => {
-    if (isCalling) {
+  const initiateCall = async () => {
+    if (isCalling || isCallingRef.current) {
       console.log('Call already in progress');
       return;
     }
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      alert('Voice calling requires a secure HTTPS browser with microphone support.');
+      return;
+    }
+
+    if (terminationTimerRef.current) {
+      clearTimeout(terminationTimerRef.current);
+      terminationTimerRef.current = null;
+    }
+    const myAttemptId = ++callAttemptIdRef.current;
+    isEndingCallRef.current = false;
+    isCallingRef.current = true;
     currentCallIdRef.current = null;
     recipientTargetRef.current = null;
     pendingAnswerRef.current = null;
@@ -708,15 +819,26 @@ function ScannerProfile() {
       });
     }
 
+    // Ensure TURN/ICE servers finished loading on first-time visits (capped at 1.2s)
+    if (iceServersPromiseRef.current) {
+      await Promise.race([
+        iceServersPromiseRef.current,
+        new Promise<void>((r) => setTimeout(r, 1200))
+      ]).catch(() => {});
+    }
+
     navigator.mediaDevices.getUserMedia({
       video: false,
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
-        autoGainControl: true,
-        channelCount: 1
+        autoGainControl: true
       }
     }).then((currentStream) => {
+      if (callAttemptIdRef.current !== myAttemptId || !isCallingRef.current) {
+        currentStream.getTracks().forEach(t => t.stop());
+        return;
+      }
       setStream(currentStream);
       streamRef.current = currentStream;
 
@@ -778,18 +900,17 @@ function ScannerProfile() {
         const triggerIceRestart = async () => {
           const now = Date.now();
           if (now - lastIceRestartRef.current < 6000) return;
-          if (!currentCallIdRef.current || pc.signalingState !== 'stable') return;
+          if (!socket.connected || !currentCallIdRef.current || pc.signalingState !== 'stable') return;
           lastIceRestartRef.current = now;
           try {
             if (typeof pc.restartIce === 'function') pc.restartIce();
             const offer = await pc.createOffer({ iceRestart: true });
+            if (!socket.connected || pc.signalingState !== 'stable') return;
             await pc.setLocalDescription(offer);
-            if (socket.connected) {
-              socket.emit('call-renegotiate', {
-                callId: currentCallIdRef.current,
-                signalData: pc.localDescription
-              });
-            }
+            socket.emit('call-renegotiate', {
+              callId: currentCallIdRef.current,
+              signalData: pc.localDescription
+            });
           } catch (e) {
             console.warn('[VoIP Scanner] ICE restart failed:', e);
           }
@@ -864,7 +985,8 @@ function ScannerProfile() {
           } catch {}
         }, 5000);
 
-        pc.onconnectionstatechange = () => {
+        pc.addEventListener('connectionstatechange', () => {
+          if (callAttemptIdRef.current !== myAttemptId) return;
           console.log('[VoIP Scanner] Underlying peer connectionState:', pc.connectionState);
           if (pc.connectionState === 'connected') {
             if (iceRestartTimerRef.current) {
@@ -881,7 +1003,7 @@ function ScannerProfile() {
             if (!iceRestartTimerRef.current) {
               iceRestartTimerRef.current = setTimeout(() => {
                 iceRestartTimerRef.current = null;
-                if (pc.connectionState === 'disconnected' || pc.iceConnectionState === 'disconnected') {
+                if (callAttemptIdRef.current === myAttemptId && (pc.connectionState === 'disconnected' || pc.iceConnectionState === 'disconnected')) {
                   triggerIceRestart();
                 }
               }, 3000);
@@ -892,11 +1014,15 @@ function ScannerProfile() {
               triggerIceRestart();
             } else {
               setCallTerminationState('failed');
-              setTimeout(() => endCall(), 1500);
+              if (terminationTimerRef.current) clearTimeout(terminationTimerRef.current);
+              terminationTimerRef.current = setTimeout(() => {
+                if (callAttemptIdRef.current === myAttemptId) endCall();
+              }, 1500);
             }
           }
-        };
-        pc.oniceconnectionstatechange = () => {
+        });
+        pc.addEventListener('iceconnectionstatechange', () => {
+          if (callAttemptIdRef.current !== myAttemptId) return;
           console.log('[VoIP Scanner] Underlying peer iceConnectionState:', pc.iceConnectionState);
           if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
             if (iceRestartTimerRef.current) {
@@ -913,7 +1039,7 @@ function ScannerProfile() {
           } else if (pc.iceConnectionState === 'failed') {
             triggerIceRestart();
           }
-        };
+        });
       }
 
       peer.on('signal', (data: any) => {
@@ -980,14 +1106,9 @@ function ScannerProfile() {
           setIsConnecting(false);
         }
 
-        // Attach once cleanly to HTML5 audio element (avoid Web Audio API hijacking hardware AEC/voice audio)
-        if (!remoteStreamAttachedRef.current && ownerAudio.current) {
+        // Attach cleanly to HTML5 audio element without breaking iOS Safari autoplay unlock
+        if (ownerAudio.current && ownerAudio.current.srcObject !== remoteStream) {
           remoteStreamAttachedRef.current = true;
-          try {
-            ownerAudio.current.pause();
-            ownerAudio.current.removeAttribute('src');
-            ownerAudio.current.load();
-          } catch (e) {}
           ownerAudio.current.srcObject = remoteStream;
           ownerAudio.current.muted = false;
           ownerAudio.current.volume = isSpeakerOnRef.current ? 1.0 : 0.22;
@@ -1029,12 +1150,13 @@ function ScannerProfile() {
 
       peer.on('close', () => {
         console.log('[VoIP Scanner] WebRTC peer connection closed');
-        if (callAcceptedRef.current) {
+        if (callAcceptedRef.current && !isEndingCallRef.current) {
           endCall();
         }
       });
     }).catch(err => {
       console.error('[VoIP Scanner] Microphone access denied:', err);
+      isCallingRef.current = false;
       setIsCalling(false);
       setIsConnecting(false);
       setIsRingingConfirmed(false);
@@ -1043,23 +1165,24 @@ function ScannerProfile() {
   };
 
   const endCall = () => {
+    if (isEndingCallRef.current) return;
+    isEndingCallRef.current = true;
+    callAttemptIdRef.current++;
+    callAcceptedRef.current = false;
     console.log('[VoIP Scanner] endCall releasing resources');
     const cId = currentCallIdRef.current;
     currentCallIdRef.current = null;
     setCallTerminationState('ended');
     cleanupCallResources();
-    if (tagData?.ownerId) {
-      socket.emit('end-call', { to: tagData.ownerId, callerId: socket.id, callId: cId });
+    if (tagData?.ownerId || cId) {
+      if (socket.connected) {
+        socket.emit('end-call', { to: tagData?.ownerId, callerId: socket.id, callId: cId });
+      } else {
+        axios.post(`${API_BASE}/calls/end`, { callerId: socket.id, callId: cId }).catch(() => {});
+      }
     }
     fetchMessages();
-    setTimeout(() => {
-      setIsCalling(false);
-      setIsConnecting(false);
-      setCallAccepted(false);
-      setIsRingingConfirmed(false);
-      setCallDuration(0);
-      setCallTerminationState('none');
-    }, 1000);
+    scheduleCallReset(1000);
   };
 
   const handleInitiateCellularCall = async () => {
@@ -1133,14 +1256,20 @@ function ScannerProfile() {
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-      if (e.target.files && e.target.files[0]) {
-          const file = e.target.files[0];
+      const inputEl = e.target;
+      if (inputEl.files && inputEl.files[0]) {
+          const file = inputEl.files[0];
+          const isAudio = file.type.startsWith('audio/');
           setIsSendingMsg(true);
-          const url = await uploadMedia(file, file.name.split('.').pop() || 'jpg');
-          if (url) {
-              await handleSendMessage('', 'image', url);
+          try {
+              const url = await uploadMedia(file, file.name.split('.').pop() || (isAudio ? 'mp3' : 'jpg'));
+              if (url) {
+                  await handleSendMessage(isAudio ? 'Voice Message' : '', isAudio ? 'audio' : 'image', url);
+              }
+          } finally {
+              setIsSendingMsg(false);
+              inputEl.value = '';
           }
-          setIsSendingMsg(false);
       }
   };
 
@@ -1167,14 +1296,18 @@ function ScannerProfile() {
           setIsRecording(false);
           setRecordingTime(0);
       } else {
+          if (isRecordingStartingRef.current) return;
+          isRecordingStartingRef.current = true;
+          let recStream: MediaStream | null = null;
           try {
-              const stream = await navigator.mediaDevices.getUserMedia({
+              recStream = await navigator.mediaDevices.getUserMedia({
                   audio: {
                       echoCancellation: false,
                       noiseSuppression: false,
                       autoGainControl: true
                   }
               });
+              recordingStreamRef.current = recStream;
 
               // Select best supported mime type for current device browser (iOS vs Android)
               let mimeType = '';
@@ -1190,7 +1323,7 @@ function ScannerProfile() {
                   }
               }
 
-              const mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+              const mediaRecorder = mimeType ? new MediaRecorder(recStream, { mimeType }) : new MediaRecorder(recStream);
               mediaRecorderRef.current = mediaRecorder;
               audioChunksRef.current = [];
               
@@ -1208,7 +1341,8 @@ function ScannerProfile() {
                   }
                   
                   const audioBlob = new Blob(audioChunksRef.current, { type: finalMime });
-                  stream.getTracks().forEach(t => t.stop());
+                  recStream?.getTracks().forEach(t => t.stop());
+                  recordingStreamRef.current = null;
                   
                   if (audioBlob.size < 100) {
                       alert("Audio recording was too short or failed. Please try again.");
@@ -1226,7 +1360,11 @@ function ScannerProfile() {
               setIsRecording(true);
               setRecordingTime(0);
           } catch (err) {
+              recStream?.getTracks().forEach(t => t.stop());
+              recordingStreamRef.current = null;
               alert('Microphone access denied.');
+          } finally {
+              isRecordingStartingRef.current = false;
           }
       }
   };
@@ -1502,7 +1640,7 @@ function ScannerProfile() {
               )}
 
               {/* Direct Cellular Phone Call Feature (Number Masked via Exotel) */}
-              {tagData.isPremium && tagData.allowAudioCalls !== false && (
+              {tagData.isPremium && tagData.allowAudioCalls !== false && tagData.hasCellularCall !== false && (
                 <button 
                   onClick={() => {
                     setShowCellularModal(true);
@@ -1671,10 +1809,10 @@ function ScannerProfile() {
                                         value={message} 
                                         onChange={e => {
                                             setMessage(e.target.value);
-                                            socket.emit('typing', { to: tagData?.ownerId, from: socket.id });
+                                            socket.emit('typing', { to: tagData?.ownerId, from: socket.id, tagId: tagData?.id });
                                         }} 
-                                        onBlur={() => socket.emit('stop-typing', { to: tagData?.ownerId, from: socket.id })}
-                                        onKeyDown={e => e.key === 'Enter' && handleSendMessage(message)}
+                                        onBlur={() => socket.emit('stop-typing', { to: tagData?.ownerId, from: socket.id, tagId: tagData?.id })}
+                                        onKeyDown={e => { if (e.key === 'Enter' && !isSendingMsg) handleSendMessage(message); }}
                                         placeholder="Type a message..." 
                                         style={{ flex: 1, padding: '12px 16px', borderRadius: '100px', border: '1px solid #e2e8f0', outline: 'none', fontSize: '15px', background: '#f8fafc' }} 
                                     />
@@ -1722,15 +1860,16 @@ function Home() {
             );
             
             scanner.render((decodedText) => {
-                scanner.clear();
                 setIsScanning(false);
-                if (decodedText.includes('/scan/')) {
+                try {
                     const url = new URL(decodedText);
-                    window.location.href = url.pathname + url.search;
-                } else {
-                    alert('Invalid GetNotifye QR Code');
-                }
-            }, (error) => {});
+                    if ((url.protocol === 'https:' || url.protocol === 'http:') && /^\/scan\/[A-Za-z0-9_-]+$/.test(url.pathname)) {
+                        window.location.href = url.pathname + url.search;
+                        return;
+                    }
+                } catch {}
+                alert('Invalid GetNotifye QR Code');
+            }, () => {});
             
             return () => { scanner.clear().catch(e => console.error(e)); };
         }

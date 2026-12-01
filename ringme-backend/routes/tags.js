@@ -90,6 +90,25 @@ router.post('/create', verifyToken, async (req, res) => {
   }
 });
 
+// GET /api/tags/scans
+// Get scan history for the current user's tags (MUST be declared before /:uuid)
+router.get('/scans', verifyToken, async (req, res) => {
+    try {
+        const userTags = await prisma.tag.findMany({ where: { ownerId: req.user.id } });
+        const tagIds = userTags.map(t => t.id);
+
+        const scans = await prisma.scanHistory.findMany({
+            where: { tagId: { in: tagIds } },
+            include: { tag: true },
+            orderBy: { scannedAt: 'desc' },
+            take: 100
+        });
+        res.json(scans);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 // GET /api/tags/:uuid
 router.get('/:uuid', qrScanLimiter, async (req, res) => {
   try {
@@ -182,8 +201,12 @@ router.get('/:uuid', qrScanLimiter, async (req, res) => {
 });
 
 // GET /api/tags/user/:ownerId
-router.get('/user/:ownerId', async (req, res) => {
+router.get('/user/:ownerId', verifyToken, async (req, res) => {
   try {
+    const isAdmin = req.user.role === 'MASTER_ADMIN' || req.user.role === 'ADMIN' || req.user.role === 'MODERATOR';
+    if (req.user.id !== req.params.ownerId && !isAdmin) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
     const tags = await prisma.tag.findMany({
       where: { ownerId: req.params.ownerId }
     });
@@ -196,11 +219,23 @@ router.get('/user/:ownerId', async (req, res) => {
 });
 
 // GET /api/tags/admin/all
-router.get('/admin/all', async (req, res) => {
+router.get('/admin/all', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'MODERATOR'), async (req, res) => {
   try {
     const tags = await prisma.tag.findMany({
       include: { 
-          owner: true,
+          owner: {
+              select: {
+                  id: true,
+                  email: true,
+                  name: true,
+                  lastName: true,
+                  phone: true,
+                  role: true,
+                  isPremium: true,
+                  isBlocked: true,
+                  createdAt: true
+              }
+          },
           _count: {
               select: { scans: true }
           }
@@ -254,7 +289,7 @@ router.post('/admin/:tagId/status', verifyToken, requireRole('MASTER_ADMIN'), as
 });
 
 // POST /api/tags/admin/:tagId/placeholder
-router.post('/admin/:tagId/placeholder', async (req, res) => {
+router.post('/admin/:tagId/placeholder', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
   try {
     const { placeholderMessage } = req.body;
     const tag = await prisma.tag.update({
@@ -377,9 +412,11 @@ router.delete('/:id', verifyToken, async (req, res) => {
             return res.status(403).json({ error: 'Unauthorized to delete this tag.' });
         }
 
-        // Delete associated messages and logs first if any exist (SQLite constraint)
+        // Delete associated messages, logs, and conversations first (FK constraints)
         await prisma.message.deleteMany({ where: { tagId: tag.id } });
         await prisma.scanHistory.deleteMany({ where: { tagId: tag.id } });
+        await prisma.callLog.deleteMany({ where: { tagId: tag.id } });
+        await prisma.conversation.deleteMany({ where: { tagId: tag.id } });
         
         await prisma.tag.delete({
             where: { id: tag.id }
@@ -406,25 +443,6 @@ router.delete('/:id', verifyToken, async (req, res) => {
 router.get('/admin/scans', verifyToken, requireRole('MASTER_ADMIN'), async (req, res) => {
     try {
         const scans = await prisma.scanHistory.findMany({
-            include: { tag: true },
-            orderBy: { scannedAt: 'desc' },
-            take: 100
-        });
-        res.json(scans);
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
-});
-
-// GET /api/tags/scans
-// Get scan history for the current user's tags
-router.get('/scans', verifyToken, async (req, res) => {
-    try {
-        const userTags = await prisma.tag.findMany({ where: { ownerId: req.user.id } });
-        const tagIds = userTags.map(t => t.id);
-
-        const scans = await prisma.scanHistory.findMany({
-            where: { tagId: { in: tagIds } },
             include: { tag: true },
             orderBy: { scannedAt: 'desc' },
             take: 100

@@ -31,7 +31,7 @@ export default function ScannerScreen() {
           {
             text: 'Open',
             onPress: () => {
-              Linking.openURL(data);
+              Linking.openURL(data).catch(() => Alert.alert('Error', 'Cannot open this link'));
               setScanned(false);
             }
           }

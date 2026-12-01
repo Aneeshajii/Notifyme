@@ -14,6 +14,13 @@ const { JWT_SECRET, verifyToken, requireRole } = require('../middleware/auth');
 const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccountDeletionEmail } = require('../utils/email');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
+const appleSignin = require('apple-signin-auth');
+
+const sanitizeUser = (user) => {
+    if (!user || typeof user !== 'object') return user;
+    const { password, mfaSecret, ...safe } = user;
+    return safe;
+};
 
 const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
@@ -177,14 +184,27 @@ router.post('/web-handoff/exchange', async (req, res) => {
 
         let user = await prisma.user.findUnique({ 
             where: { id: decoded.id },
-            include: { subscription: true }
+            include: { subscription: true, tags: true }
         });
         
         if (!user) return res.status(404).json({ message: 'User not found' });
+        if (user.isBlocked && user.role !== 'MASTER_ADMIN') {
+            return res.status(403).json({ message: 'Account suspended. Contact support.' });
+        }
 
         user = await normalizeExpiredUser(user);
         const tokens = generateTokens(user);
-        res.json({ user, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
+        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+        await prisma.session.create({
+            data: {
+                userId: user.id,
+                token: tokens.refreshToken,
+                deviceInfo: req.headers['user-agent'] || 'Web Handoff',
+                ipAddress: req.ip || req.socket.remoteAddress,
+                expiresAt
+            }
+        });
+        res.json({ user: sanitizeUser(user), accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
     } catch (e) {
         res.status(401).json({ message: 'Invalid or expired handoff token' });
     }
@@ -194,54 +214,23 @@ router.post('/web-handoff/exchange', async (req, res) => {
 // Registers a new user
 router.post('/register', authLimiter, async (req, res) => {
     try {
-      const { email, password, name, lastName, googleId, phone } = req.body;
+      const { email, password, name, lastName, phone } = req.body;
+      const normalizedEmail = (email || '').toLowerCase().trim();
+      if (!normalizedEmail) {
+          return res.status(400).json({ message: 'Email is required' });
+      }
       
-      // Check if user exists
-      let user = await prisma.user.findUnique({ 
-          where: { email },
+      // Check if user exists (case-insensitive)
+      let user = await prisma.user.findFirst({ 
+          where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
           include: { subscription: true, tags: true }
       });
       
       if (user) {
-        if (googleId) {
-            // Already exists, just log them in if google
-            user = await normalizeExpiredUser(user);
-        const tokens = generateTokens(user);
-            return res.json({ message: 'User already exists', user, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
-        }
         return res.status(400).json({ message: 'User already exists' });
       }
 
-      // If it's a Google Signup, verify and create immediately
-      if (googleId) {
-          let basicPlan = await prisma.subscriptionPlan.findFirst({
-              where: { name: { contains: 'Basic' }, isActive: true }
-          });
-          if (!basicPlan) {
-              basicPlan = await prisma.subscriptionPlan.findFirst({
-                  where: { isActive: true },
-                  orderBy: { price: 'asc' }
-              });
-          }
-
-          const newUser = await prisma.user.create({
-              data: {
-                  email,
-                  name,
-                  lastName,
-                  googleId,
-                  phone,
-                  emailVerified: true,
-                  isPremium: false,
-                  subscriptionId: basicPlan?.id || null
-              },
-              include: { subscription: true, tags: true }
-          });
-          const tokens = generateTokens(newUser);
-          return res.json({ message: 'Registration successful', user: newUser, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
-      }
-
-      // If manual signup (email/password), initiate OTP flow
+      // Manual signup (email/password): initiate OTP flow
       if (!password) {
           return res.status(400).json({ message: 'Password is required' });
       }
@@ -252,14 +241,14 @@ router.post('/register', authLimiter, async (req, res) => {
       const otp = Math.floor(100000 + Math.random() * 900000).toString();
       
       // Send OTP to email
-      const emailSent = await sendOTPEmail(email, otp);
+      const emailSent = await sendOTPEmail(normalizedEmail, otp);
       if (!emailSent) {
           return res.status(500).json({ message: 'Failed to send OTP email. Please try again.' });
       }
 
       // Create a temporary JWT holding the registration data
       const registrationToken = jwt.sign(
-          { email, passwordHash: hashedPassword, name, lastName, phone, otp },
+          { email: normalizedEmail, passwordHash: hashedPassword, name, lastName, phone, otp },
           JWT_SECRET,
           { expiresIn: '15m' }
       );
@@ -292,14 +281,17 @@ router.post('/verify-registration', authLimiter, async (req, res) => {
             return res.status(400).json({ message: 'Registration session expired or invalid. Please sign up again.' });
         }
 
-        if (decoded.otp !== otp) {
+        if (decoded.otp !== String(otp).trim()) {
             return res.status(400).json({ message: 'Invalid OTP code. Please check your email and try again.' });
         }
 
         // OTP is valid! Create the user in the database
         const { email, passwordHash, name, lastName, phone } = decoded;
+        const normalizedEmail = (email || '').toLowerCase().trim();
 
-        let user = await prisma.user.findUnique({ where: { email } });
+        let user = await prisma.user.findFirst({
+            where: { email: { equals: normalizedEmail, mode: 'insensitive' } }
+        });
         if (user) {
             return res.status(400).json({ message: 'User already exists' });
         }
@@ -316,7 +308,7 @@ router.post('/verify-registration', authLimiter, async (req, res) => {
 
         const newUser = await prisma.user.create({
             data: {
-                email,
+                email: normalizedEmail,
                 password: passwordHash,
                 name,
                 lastName: lastName || undefined,
@@ -329,7 +321,17 @@ router.post('/verify-registration', authLimiter, async (req, res) => {
         });
 
         const tokens = generateTokens(newUser);
-        return res.json({ message: 'Registration verified successfully', user: newUser, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
+        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+        await prisma.session.create({
+            data: {
+                userId: newUser.id,
+                token: tokens.refreshToken,
+                deviceInfo: req.headers['user-agent'] || 'Unknown Device',
+                ipAddress: req.ip || req.socket.remoteAddress,
+                expiresAt
+            }
+        });
+        return res.json({ message: 'Registration verified successfully', user: sanitizeUser(newUser), accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
 
     } catch (error) {
         console.error(error);
@@ -360,8 +362,12 @@ router.post('/login', loginLimiter, async (req, res) => {
             });
         }
         
-        let user = await prisma.user.findUnique({ 
-            where: { email: normalizedEmail },
+        if (!normalizedEmail || !password || typeof password !== 'string') {
+            return res.status(400).json({ message: 'Email and password are required' });
+        }
+
+        let user = await prisma.user.findFirst({ 
+            where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
             include: { subscription: true, tags: true }
         });
         if (!user) {
@@ -376,81 +382,78 @@ router.post('/login', loginLimiter, async (req, res) => {
         if (user.isBlocked && user.role !== 'MASTER_ADMIN') {
             return res.status(403).json({ message: 'Account suspended. Contact support.' });
         }
-        if (password) {
-            if (!user.password) {
-                return res.status(401).json({ message: 'Please sign in with Google or reset password.' });
-            }
-            const isValid = await argon2.verify(user.password, password);
-            if (!isValid) {
-                // Brute-force tracking per account
-                const record = accountFailedAttempts.get(normalizedEmail) || { count: 0 };
-                record.count += 1;
-                record.lastAttempt = Date.now();
 
-                const MAX_FAILED_ATTEMPTS = 5;
-                if (record.count >= MAX_FAILED_ATTEMPTS) {
-                    record.lockedUntil = Date.now() + 15 * 60 * 1000; // 15-minute lockout
-                    accountFailedAttempts.set(normalizedEmail, record);
+        if (!user.password) {
+            return res.status(401).json({ message: 'Please sign in with Google or reset password.' });
+        }
+        const isValid = await argon2.verify(user.password, password);
+        if (!isValid) {
+            // Brute-force tracking per account
+            const record = accountFailedAttempts.get(normalizedEmail) || { count: 0 };
+            record.count += 1;
+            record.lastAttempt = Date.now();
 
-                    // Create High/Critical Security Alert in database
-                    try {
-                        await prisma.securityAlert.create({
-                            data: {
-                                userId: user.id,
-                                riskLevel: user.role === 'MASTER_ADMIN' ? 'CRITICAL' : 'HIGH',
-                                reason: 'BRUTE_FORCE_PASSWORD_ATTACK',
-                                explanation: `Security Alert: 5 consecutive failed password attempts detected for ${user.email} from IP ${clientIp}. Account automatically locked for 15 minutes.`,
-                                status: 'new'
-                            }
-                        });
-                        await prisma.auditLog.create({
-                            data: {
-                                adminId: user.id,
-                                action: 'BRUTE_FORCE_LOCKOUT',
-                                entityId: user.id,
-                                details: JSON.stringify({ ip: clientIp, attempts: record.count, userAgent: req.headers['user-agent'] }),
-                                ipAddress: clientIp
-                            }
-                        });
-                    } catch (alertErr) {
-                        console.error('Failed to record brute force alert:', alertErr);
-                    }
+            const MAX_FAILED_ATTEMPTS = 5;
+            if (record.count >= MAX_FAILED_ATTEMPTS) {
+                record.lockedUntil = Date.now() + 15 * 60 * 1000; // 15-minute lockout
+                accountFailedAttempts.set(normalizedEmail, record);
 
-                    return res.status(429).json({
-                        message: 'Account locked for 15 minutes due to multiple failed password attempts. A security alert has been registered.',
-                        locked: true,
-                        retryAfterMinutes: 15
+                // Create High/Critical Security Alert in database
+                try {
+                    await prisma.securityAlert.create({
+                        data: {
+                            userId: user.id,
+                            riskLevel: user.role === 'MASTER_ADMIN' ? 'CRITICAL' : 'HIGH',
+                            reason: 'BRUTE_FORCE_PASSWORD_ATTACK',
+                            explanation: `Security Alert: 5 consecutive failed password attempts detected for ${user.email} from IP ${clientIp}. Account automatically locked for 15 minutes.`,
+                            status: 'new'
+                        }
                     });
-                } else {
-                    accountFailedAttempts.set(normalizedEmail, record);
-                    const remaining = MAX_FAILED_ATTEMPTS - record.count;
-                    return res.status(401).json({
-                        message: `Invalid credentials. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining before account lockout.`
+                    await prisma.auditLog.create({
+                        data: {
+                            adminId: user.id,
+                            action: 'BRUTE_FORCE_LOCKOUT',
+                            entityId: user.id,
+                            details: JSON.stringify({ ip: clientIp, attempts: record.count, userAgent: req.headers['user-agent'] }),
+                            ipAddress: clientIp
+                        }
                     });
+                } catch (alertErr) {
+                    console.error('Failed to record brute force alert:', alertErr);
                 }
-            }
 
-            // Successful password verification: clear failed attempts
-            accountFailedAttempts.delete(normalizedEmail);
-
-            if (user.isBlocked && user.role !== 'MASTER_ADMIN') return res.status(403).json({ message: 'Account is blocked' });
-
-            // Check if MFA is enabled (specifically for Admin Portal login)
-            if (user.mfaEnabled && role === 'MASTER_ADMIN') {
-                // Generate a temporary JWT for the MFA verification step
-                const mfaTempToken = jwt.sign(
-                    { id: user.id, role: user.role, mfaPending: true },
-                    JWT_SECRET,
-                    { expiresIn: '5m' }
-                );
-                return res.status(200).json({
-                    message: 'MFA required',
-                    mfaRequired: true,
-                    mfaTempToken
+                return res.status(429).json({
+                    message: 'Account locked for 15 minutes due to multiple failed password attempts. A security alert has been registered.',
+                    locked: true,
+                    retryAfterMinutes: 15
+                });
+            } else {
+                accountFailedAttempts.set(normalizedEmail, record);
+                const remaining = MAX_FAILED_ATTEMPTS - record.count;
+                return res.status(401).json({
+                    message: `Invalid credentials. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining before account lockout.`
                 });
             }
-        } else {
-             // Future: Apple/Google Login validation can go here
+        }
+
+        // Successful password verification: clear failed attempts
+        accountFailedAttempts.delete(normalizedEmail);
+
+        if (user.isBlocked && user.role !== 'MASTER_ADMIN') return res.status(403).json({ message: 'Account is blocked' });
+
+        // Check if MFA is enabled (specifically for Admin Portal login)
+        if (user.mfaEnabled && role === 'MASTER_ADMIN') {
+            // Generate a temporary JWT for the MFA verification step
+            const mfaTempToken = jwt.sign(
+                { id: user.id, role: user.role, mfaPending: true },
+                JWT_SECRET,
+                { expiresIn: '5m' }
+            );
+            return res.status(200).json({
+                message: 'MFA required',
+                mfaRequired: true,
+                mfaTempToken
+            });
         }
 
         const { accessToken, refreshToken } = generateTokens(user);
@@ -533,12 +536,15 @@ router.post('/onboard', verifyToken, async (req, res) => {
 });
 
 // POST /api/auth/forgot-password
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', authLimiter, async (req, res) => {
     try {
         const { email } = req.body;
-        if (!email) return res.status(400).json({ error: 'Email is required' });
+        const normalizedEmail = (email || '').toLowerCase().trim();
+        if (!normalizedEmail) return res.status(400).json({ error: 'Email is required' });
 
-        let user = await prisma.user.findUnique({ where: { email } });
+        let user = await prisma.user.findFirst({
+            where: { email: { equals: normalizedEmail, mode: 'insensitive' } }
+        });
         if (!user) {
             // Return success even if user not found for security reasons
             return res.json({ message: 'If that email is registered, a reset code has been sent.' });
@@ -550,13 +556,13 @@ router.post('/forgot-password', async (req, res) => {
 
         // Invalidate old OTPs for this user
         await prisma.otpVerification.deleteMany({
-            where: { userId: user.id, phone: email }
+            where: { userId: user.id, phone: normalizedEmail }
         });
 
         await prisma.otpVerification.create({
             data: {
                 userId: user.id,
-                phone: email, // Reusing phone field for email reset flow
+                phone: normalizedEmail, // Reusing phone field for email reset flow
                 otp: otp,
                 expiresAt
             }
@@ -565,8 +571,8 @@ router.post('/forgot-password', async (req, res) => {
         // Send password reset email via Resend
         let emailResult = { success: true };
         try {
-            emailResult = await sendPasswordResetEmail(email, otp);
-            console.log(`[Password Reset] Code sent to ${email}: ${otp}`);
+            emailResult = await sendPasswordResetEmail(user.email, otp);
+            console.log(`[Password Reset] Code sent to ${user.email}`);
         } catch (e) {
             console.error('[Password Reset] Failed to send email via Resend:', e);
         }
@@ -584,21 +590,24 @@ router.post('/forgot-password', async (req, res) => {
 });
 
 // POST /api/auth/reset-password
-router.post('/reset-password', async (req, res) => {
+router.post('/reset-password', loginLimiter, async (req, res) => {
     try {
         const { email, otp, newPassword } = req.body;
-        if (!email || !otp || !newPassword) {
+        const normalizedEmail = (email || '').toLowerCase().trim();
+        if (!normalizedEmail || !otp || !newPassword) {
             return res.status(400).json({ error: 'Email, OTP, and new password are required' });
         }
 
-        let user = await prisma.user.findUnique({ where: { email } });
+        let user = await prisma.user.findFirst({
+            where: { email: { equals: normalizedEmail, mode: 'insensitive' } }
+        });
         if (!user) return res.status(400).json({ error: 'Invalid request' });
 
         const cleanOtp = otp.toString().trim();
         const otpRecord = await prisma.otpVerification.findFirst({
             where: {
                 userId: user.id,
-                phone: email,
+                phone: { equals: normalizedEmail, mode: 'insensitive' },
                 otp: cleanOtp,
                 expiresAt: { gt: new Date() }
             }
@@ -619,11 +628,11 @@ router.post('/reset-password', async (req, res) => {
 
         // Delete used OTP
         await prisma.otpVerification.deleteMany({
-            where: { userId: user.id, phone: email }
+            where: { userId: user.id, phone: { equals: normalizedEmail, mode: 'insensitive' } }
         });
 
         // Clear brute-force lockout for this account
-        accountFailedAttempts.delete(email.toLowerCase().trim());
+        accountFailedAttempts.delete(normalizedEmail);
 
         res.json({ message: 'Password has been successfully reset' });
     } catch (error) {
@@ -699,7 +708,7 @@ router.post('/mfa/disable', verifyToken, async (req, res) => {
             const verifyResult = await otplib.verify({ token: String(token).trim(), secret: user.mfaSecret });
             if (verifyResult && verifyResult.valid) verified = true;
         }
-        if (!verified && password) {
+        if (!verified && password && user.password) {
             const isMatch = await argon2.verify(user.password, password);
             if (isMatch) verified = true;
         }
@@ -720,7 +729,7 @@ router.post('/mfa/disable', verifyToken, async (req, res) => {
 });
 
 // POST /api/auth/login/verify-mfa
-router.post('/login/verify-mfa', async (req, res) => {
+router.post('/login/verify-mfa', loginLimiter, async (req, res) => {
     try {
         const { mfaTempToken, token } = req.body;
         if (!mfaTempToken || !token) return res.status(400).json({ message: 'Missing token or temp token' });
@@ -799,39 +808,41 @@ router.post('/google/verify', async (req, res) => {
         const { token } = req.body;
         if (!token) return res.status(400).json({ message: 'Missing token' });
 
-        // Support both Google ID Token (JWT) and Google OAuth Access Token
+        // Support both Google ID Token (JWT) and Google OAuth Access Token (always verified with Google)
         let email, name, googleId;
         if (token.includes('.') && token.split('.').length === 3) {
             try {
-                const tokenInfoRes = await axios.get(`https://oauth2.googleapis.com/tokeninfo?id_token=${token}`);
+                const tokenInfoRes = await axios.get(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(token)}`);
+                if (tokenInfoRes.data.email_verified === 'false' || tokenInfoRes.data.email_verified === false) {
+                    return res.status(401).json({ message: 'Google email is not verified' });
+                }
                 email = tokenInfoRes.data.email;
                 name = tokenInfoRes.data.name;
                 googleId = tokenInfoRes.data.sub;
             } catch (jwtErr) {
-                const base64Url = token.split('.')[1];
-                const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-                const jsonPayload = Buffer.from(base64, 'base64').toString('utf8');
-                const parsed = JSON.parse(jsonPayload);
-                email = parsed.email;
-                name = parsed.name;
-                googleId = parsed.sub;
+                return res.status(401).json({ message: 'Invalid or expired Google ID token' });
             }
         } else {
-            const googleRes = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
-                headers: { Authorization: `Bearer ${token}` }
-            });
-            email = googleRes.data.email;
-            name = googleRes.data.name;
-            googleId = googleRes.data.sub;
+            try {
+                const googleRes = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
+                    headers: { Authorization: `Bearer ${token}` }
+                });
+                email = googleRes.data.email;
+                name = googleRes.data.name;
+                googleId = googleRes.data.sub;
+            } catch (oauthErr) {
+                return res.status(401).json({ message: 'Invalid or expired Google access token' });
+            }
         }
 
+        email = (email || '').toLowerCase().trim();
         if (!email) {
             return res.status(400).json({ message: 'Invalid Google token' });
         }
 
-        // Check if user exists
-        let user = await prisma.user.findUnique({
-            where: { email },
+        // Check if user exists (case-insensitive)
+        let user = await prisma.user.findFirst({
+            where: { email: { equals: email, mode: 'insensitive' } },
             include: { subscription: true, tags: true }
         });
 
@@ -862,7 +873,7 @@ router.post('/google/verify', async (req, res) => {
         } else if (!user.googleId) {
             // Link google account to existing user
             user = await prisma.user.update({
-                where: { email },
+                where: { id: user.id },
                 data: { googleId },
                 include: { subscription: true, tags: true }
             });
@@ -900,7 +911,7 @@ router.post('/google/verify', async (req, res) => {
             }
         });
 
-        res.json({ message: 'Google login successful', user, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
+        res.json({ message: 'Google login successful', user: sanitizeUser(user), accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
     } catch (error) {
         console.error("Google Auth Error:", error);
         res.status(500).json({ error: error.message || 'Google authentication failed' });
@@ -917,25 +928,31 @@ router.post('/apple/verify', async (req, res) => {
         const { identityToken, fullName, user: appleUserId } = req.body;
         if (!identityToken) return res.status(400).json({ message: 'Missing Apple identity token' });
 
-        // Decode the Apple JWT identity token
+        // Cryptographically verify Apple JWT identity token against Apple's official JWKS keys
         let email, appleSub;
         try {
-            const base64Url = identityToken.split('.')[1];
-            const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-            const jsonPayload = Buffer.from(base64, 'base64').toString('utf8');
-            const parsed = JSON.parse(jsonPayload);
-            email = parsed.email;
-            appleSub = parsed.sub;
-        } catch (decodeErr) {
-            return res.status(400).json({ message: 'Invalid Apple identity token format' });
+            const allowedAudiences = [
+                process.env.APPLE_CLIENT_ID,
+                'com.getnotifye.app',
+                'host.exp.Exponent'
+            ].filter(Boolean);
+            const verifiedPayload = await appleSignin.verifyIdToken(identityToken, {
+                audience: allowedAudiences,
+                ignoreExpiration: false
+            });
+            email = verifiedPayload.email ? verifiedPayload.email.toLowerCase().trim() : undefined;
+            appleSub = verifiedPayload.sub;
+        } catch (verifyErr) {
+            console.warn('[Apple Auth] Token verification failed:', verifyErr?.message || verifyErr);
+            return res.status(401).json({ message: 'Invalid or expired Apple identity token' });
         }
 
-        const resolvedAppleId = appleSub || appleUserId;
+        const resolvedAppleId = appleSub;
         if (!resolvedAppleId && !email) {
             return res.status(400).json({ message: 'Unable to extract identity from Apple token' });
         }
 
-        const lookupEmail = email || `${resolvedAppleId}@privaterelay.appleid.com`;
+        const lookupEmail = (email || `${resolvedAppleId}@privaterelay.appleid.com`).toLowerCase().trim();
         const displayName = fullName && (fullName.givenName || fullName.familyName)
             ? `${fullName.givenName || ''} ${fullName.familyName || ''}`.trim()
             : (email ? email.split('@')[0] : 'Apple User');
@@ -1005,7 +1022,7 @@ router.post('/apple/verify', async (req, res) => {
             }
         });
 
-        res.json({ message: 'Apple login successful', user, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
+        res.json({ message: 'Apple login successful', user: sanitizeUser(user), accessToken: tokens.accessToken, refreshToken: tokens.refreshToken });
     } catch (error) {
         console.error('Apple Auth Error:', error);
         res.status(500).json({ error: error.message || 'Apple authentication failed' });
@@ -1031,6 +1048,12 @@ router.post('/phone/verify-otp', (req, res) => {
 // POST /api/auth/logout
 router.post('/logout', verifyToken, async (req, res) => {
     try {
+        const refreshToken = req.body?.refreshToken;
+        if (refreshToken) {
+            await prisma.session.deleteMany({
+                where: { userId: req.user.id, token: refreshToken }
+            }).catch(() => {});
+        }
         await prisma.auditLog.create({
             data: {
                 adminId: req.user.id,
@@ -1076,7 +1099,7 @@ router.get('/me', verifyToken, async (req, res) => {
         });
 
         res.json({
-            ...user,
+            ...sanitizeUser(user),
             requiresPhoneVerification: !!pendingPayment,
             requiresDeliveryAddress: Boolean(user.isPremium && isPhysicalStickerPlan(user.subscription) && (!user.physicalStickerAddressCompleted || !user.address || !user.pincode || !user.city))
         });
@@ -1098,6 +1121,10 @@ router.post('/refresh', async (req, res) => {
         const session = await prisma.session.findUnique({ where: { token: refreshToken }, include: { user: true } });
         if (!session || session.expiresAt < new Date()) {
             return res.status(401).json({ message: 'Session expired or invalid' });
+        }
+        if (session.user?.isBlocked && session.user.role !== 'MASTER_ADMIN') {
+            await prisma.session.delete({ where: { id: session.id } }).catch(() => {});
+            return res.status(403).json({ message: 'Account suspended. Contact support.' });
         }
 
         // Token Rotation: Issue new tokens and delete the old session
@@ -1140,6 +1167,16 @@ router.get('/sessions', verifyToken, async (req, res) => {
     }
 });
 
+// DELETE /api/auth/sessions/all
+router.delete('/sessions/all', verifyToken, async (req, res) => {
+    try {
+        await prisma.session.deleteMany({ where: { userId: req.user.id } });
+        res.json({ message: 'All sessions terminated' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 // DELETE /api/auth/sessions/:sessionId
 router.delete('/sessions/:sessionId', verifyToken, async (req, res) => {
     try {
@@ -1150,18 +1187,6 @@ router.delete('/sessions/:sessionId', verifyToken, async (req, res) => {
         }
         await prisma.session.delete({ where: { id: sessionId } });
         res.json({ message: 'Session terminated' });
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
-});
-
-// DELETE /api/auth/sessions/all
-router.delete('/sessions/all', verifyToken, async (req, res) => {
-    try {
-        // Delete all except the current one? The prompt says "revoke all sessions" or log out everywhere.
-        // If we want to keep current, we need the token. For now, delete all.
-        await prisma.session.deleteMany({ where: { userId: req.user.id } });
-        res.json({ message: 'All sessions terminated' });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -1213,7 +1238,7 @@ router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (r
     });
     const planById = new Map(allPlans.map((pl) => [pl.id, pl]));
     const enrichedUsers = users.map((u) => ({
-      ...u,
+      ...sanitizeUser(u),
       payments: Array.isArray(u.payments)
         ? u.payments.map((pay) => ({
             ...pay,
@@ -1230,12 +1255,29 @@ router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (r
 
 // PUT /api/auth/profile/:id
 // Update user profile fields
-router.put('/profile/:id', async (req, res) => {
+router.put('/profile/:id', verifyToken, async (req, res) => {
   try {
+    const isAdmin = req.user.role === 'MASTER_ADMIN' || req.user.role === 'ADMIN';
+    if (req.user.id !== req.params.id && !isAdmin) {
+      return res.status(403).json({ message: 'Forbidden: Cannot update another user profile.' });
+    }
     const { name, lastName, email, phone, address, pincode, city, state } = req.body;
+    const updatePayload = {};
+    if (name !== undefined) updatePayload.name = name;
+    if (lastName !== undefined) updatePayload.lastName = lastName;
+    if (email !== undefined && email !== null && String(email).trim() !== '') {
+      updatePayload.email = String(email).toLowerCase().trim();
+    }
+    if (phone !== undefined) updatePayload.phone = phone;
+    if (address !== undefined) updatePayload.address = address;
+    if (pincode !== undefined) updatePayload.pincode = pincode;
+    if (city !== undefined) updatePayload.city = city;
+    if (state !== undefined) updatePayload.state = state;
+
     const updatedUser = await prisma.user.update({
       where: { id: req.params.id },
-      data: { name, lastName, email, phone, address, pincode, city, state }
+      data: updatePayload,
+      include: { subscription: true, tags: true }
     });
     
     const io = req.app.get('io');
@@ -1243,14 +1285,14 @@ router.put('/profile/:id', async (req, res) => {
 
     await prisma.auditLog.create({
         data: {
-            adminId: req.params.id,
+            adminId: req.user.id,
             action: 'PROFILE_UPDATED',
             entityId: req.params.id,
             ipAddress: req.ip || req.socket.remoteAddress
         }
     });
 
-    res.json({ message: 'Profile updated successfully', user: updatedUser });
+    res.json({ message: 'Profile updated successfully', user: sanitizeUser(updatedUser) });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1323,7 +1365,7 @@ router.post('/send-otp', verifyToken, async (req, res) => {
 });
 
 // POST /api/auth/verify-otp
-router.post('/verify-otp', verifyToken, async (req, res) => {
+router.post('/verify-otp', verifyToken, loginLimiter, async (req, res) => {
   try {
     const { phone, otp } = req.body;
     
@@ -1369,11 +1411,16 @@ router.post('/verify-otp', verifyToken, async (req, res) => {
       include: { subscription: true, tags: true }
     });
 
+    // Consume verified OTPs so they cannot be replayed
+    await prisma.otpVerification.deleteMany({
+      where: { userId: req.user.id, phone: formattedPhone }
+    }).catch(() => {});
+
     // Notify user room of update
     const io = req.app.get('io');
     if (io) io.to(`user-room-${req.user.id}`).emit('account-updated');
 
-    res.json({ message: 'Phone verified and subscription activated successfully', user: updatedUser });
+    res.json({ message: 'Phone verified and subscription activated successfully', user: sanitizeUser(updatedUser) });
   } catch (error) {
     console.error("Verify OTP Error:", error);
     res.status(500).json({ error: error.message });
@@ -1381,14 +1428,14 @@ router.post('/verify-otp', verifyToken, async (req, res) => {
 });
 
 // POST /api/auth/upgrade
-router.post('/upgrade', async (req, res) => {
+router.post('/upgrade', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
   try {
     const { userId } = req.body;
     const updatedUser = await prisma.user.update({
       where: { id: userId },
       data: { isPremium: true }
     });
-    res.json({ message: 'Upgraded to Premium', user: updatedUser });
+    res.json({ message: 'Upgraded to Premium', user: sanitizeUser(updatedUser) });
   } catch (error) {
     console.error("Upgrade Error:", error);
     res.status(500).json({ error: error.message });
@@ -1507,6 +1554,7 @@ router.delete('/users/:id/terminate', verifyToken, requireRole('MASTER_ADMIN'), 
     await prisma.otpVerification.deleteMany({ where: { userId } });
     await prisma.blockedScanner.deleteMany({ where: { ownerId: userId } });
     await prisma.session.deleteMany({ where: { userId } });
+    await prisma.physicalStickerOrder.deleteMany({ where: { userId } });
     await prisma.payment.deleteMany({ where: { userId } });
     await prisma.pushSubscription.deleteMany({ where: { userId } });
     await prisma.securityAlert.deleteMany({ where: { userId } });
@@ -1616,6 +1664,7 @@ router.delete('/me', verifyToken, async (req, res) => {
     await prisma.otpVerification.deleteMany({ where: { userId } });
     await prisma.blockedScanner.deleteMany({ where: { ownerId: userId } });
     await prisma.session.deleteMany({ where: { userId } });
+    await prisma.physicalStickerOrder.deleteMany({ where: { userId } });
     await prisma.payment.deleteMany({ where: { userId } });
     await prisma.pushSubscription.deleteMany({ where: { userId } });
     await prisma.securityAlert.deleteMany({ where: { userId } });

@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store';
 import { API_BASE } from '../constants/config';
 
 const api = axios.create({ baseURL: API_BASE });
+let activeRefreshPromise: Promise<string | null> | null = null;
 
 api.interceptors.request.use(async (config) => {
   const token = await SecureStore.getItemAsync('userToken');
@@ -21,22 +22,31 @@ api.interceptors.response.use(
   (res) => res,
   async (error) => {
     const originalRequest = error.config;
-    if (error.response?.status === 401 && originalRequest && !originalRequest._retry) {
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry && !String(originalRequest.url || '').includes('/auth/refresh')) {
       originalRequest._retry = true;
       try {
-        const refreshToken = await SecureStore.getItemAsync('refreshToken');
-        if (!refreshToken) throw new Error('No refresh token');
-        const res = await axios.post(`${API_BASE}/auth/refresh`, { refreshToken });
-        if (res.data?.accessToken) {
-          await SecureStore.setItemAsync('userToken', res.data.accessToken);
-          if (res.data.refreshToken) {
-            await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
-          }
+        if (!activeRefreshPromise) {
+          activeRefreshPromise = (async () => {
+            const refreshToken = await SecureStore.getItemAsync('refreshToken');
+            if (!refreshToken) throw new Error('No refresh token');
+            const res = await axios.post(`${API_BASE}/auth/refresh`, { refreshToken });
+            if (!res.data?.accessToken) throw new Error('Refresh returned no access token');
+            await SecureStore.setItemAsync('userToken', res.data.accessToken);
+            if (res.data.refreshToken) {
+              await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
+            }
+            return res.data.accessToken as string;
+          })().finally(() => {
+            activeRefreshPromise = null;
+          });
+        }
+        const newAccessToken = await activeRefreshPromise;
+        if (newAccessToken) {
           if (originalRequest.headers) {
             if (typeof originalRequest.headers.set === 'function') {
-              originalRequest.headers.set('Authorization', `Bearer ${res.data.accessToken}`);
+              originalRequest.headers.set('Authorization', `Bearer ${newAccessToken}`);
             } else {
-              originalRequest.headers.Authorization = `Bearer ${res.data.accessToken}`;
+              originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
             }
           }
           return api(originalRequest);
@@ -44,6 +54,7 @@ api.interceptors.response.use(
       } catch {
         await SecureStore.deleteItemAsync('userToken');
         await SecureStore.deleteItemAsync('refreshToken');
+        DeviceEventEmitter.emit('session-expired');
       }
     }
     if (error.response?.status === 403) {

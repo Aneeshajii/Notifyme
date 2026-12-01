@@ -58,8 +58,8 @@ export async function setupGooglePlayBilling(
     return false;
   }
 
-  onPurchaseSuccessCallback = onSuccess || null;
-  onPurchaseErrorCallback = onError || null;
+  if (onSuccess !== undefined) onPurchaseSuccessCallback = onSuccess;
+  if (onError !== undefined) onPurchaseErrorCallback = onError;
 
   try {
     if (!isConnected) {
@@ -74,17 +74,20 @@ export async function setupGooglePlayBilling(
         console.log('[IAP] Purchase updated listener received:', purchase.productId);
         try {
           const targetPlan = currentPendingPlan;
+          const purchaseToken = (purchase as any).purchaseToken || '';
           const storeTransactionId =
-            purchase.id || (purchase as any).purchaseToken || `gp_${Date.now()}`;
+            purchase.id || purchaseToken || `gp_${Date.now()}`;
 
-          // Send verification to backend
+          // Send verification to backend (includes productId fallback for deferred purchases after restart)
           await api.post('/subscriptions/in-app-purchase', {
             planId: targetPlan?.id,
+            productId: purchase.productId,
+            purchaseToken,
             storeTransactionId,
-            storePlatform: 'Google Play',
+            storePlatform: 'GOOGLE_PLAY',
             purchaseData: {
               productId: purchase.productId,
-              purchaseToken: (purchase as any).purchaseToken,
+              purchaseToken,
               packageName: (purchase as any).packageNameAndroid,
             },
           });
@@ -99,6 +102,9 @@ export async function setupGooglePlayBilling(
           }
         } catch (verifErr: any) {
           console.error('[IAP] Error verifying Google Play purchase on backend:', verifErr);
+          if (onPurchaseErrorCallback) {
+            onPurchaseErrorCallback(verifErr?.response?.data?.error || 'Activation failed');
+          }
           Alert.alert(
             'Activation Pending',
             'Your purchase was completed on Google Play, but we encountered an issue syncing it to your account. Please tap Refresh or contact support with transaction ID: ' +
@@ -114,11 +120,9 @@ export async function setupGooglePlayBilling(
       purchaseErrorSub = purchaseErrorListener((error: any) => {
         console.warn('[IAP] Purchase error listener:', error.message, error.code);
         currentPendingPlan = null;
-        if (error.code !== ErrorCode.UserCancelled && (error.code as string) !== 'E_USER_CANCELLED') {
-          const errorMsg = error.message || 'Payment cancelled or unavailable.';
-          if (onPurchaseErrorCallback) {
-            onPurchaseErrorCallback(errorMsg);
-          }
+        const isCancelled = error.code === ErrorCode.UserCancelled || (error.code as string) === 'E_USER_CANCELLED';
+        if (onPurchaseErrorCallback) {
+          onPurchaseErrorCallback(isCancelled ? 'cancelled' : (error.message || 'Payment unavailable.'));
         }
       });
     }
@@ -183,9 +187,12 @@ export async function purchaseViaGooglePlay(
         const available = await fetchProducts({ skus: [sku], type: 'subs' });
         if (available && available.length > 0) {
           const product = available[0] as any;
-          const offers = product.subscriptionOfferDetailsAndroid || [];
-          if (offers.length > 0) {
-            offerToken = offers[0].offerToken;
+          const v6Offers = product.subscriptionOffers || [];
+          const legacyOffers = product.subscriptionOfferDetailsAndroid || [];
+          if (v6Offers.length > 0) {
+            offerToken = v6Offers[0].offerTokenAndroid || v6Offers[0].offerToken;
+          } else if (legacyOffers.length > 0) {
+            offerToken = legacyOffers[0].offerToken;
           }
         }
       } catch (queryErr) {

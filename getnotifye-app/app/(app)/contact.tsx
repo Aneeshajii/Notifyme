@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, Alert, ActivityIndicator, Platform, BackHandler } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, TextInput, Alert, ActivityIndicator, Platform, BackHandler, Modal, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import api from '../../services/api';
 import { ApplePressable } from '../../components/AppleMotion';
 
@@ -20,6 +20,7 @@ export default function ContactScreen() {
   const [issueType, setIssueType] = useState('General Inquiry');
   const [description, setDescription] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showIssuePicker, setShowIssuePicker] = useState(false);
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -31,27 +32,17 @@ export default function ContactScreen() {
     }
   };
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
     const backAction = () => {
       handleBack();
       return true;
     };
     const backHandler = BackHandler.addEventListener('hardwareBackPress', backAction);
     return () => backHandler.remove();
-  }, [params.from]);
+  }, [params.from]));
 
   const handleSelectIssue = () => {
-    Alert.alert(
-      'Select Issue Type',
-      'What do you need assistance with?',
-      [
-        ...ISSUE_OPTIONS.map(opt => ({
-          text: opt,
-          onPress: () => setIssueType(opt)
-        })),
-        { text: 'Cancel', style: 'cancel' }
-      ]
-    );
+    setShowIssuePicker(true);
   };
 
   const handleSubmit = async () => {
@@ -122,6 +113,26 @@ export default function ContactScreen() {
         </View>
 
       </ScrollView>
+
+      <Modal visible={showIssuePicker} transparent animationType="fade" onRequestClose={() => setShowIssuePicker(false)}>
+        <TouchableOpacity activeOpacity={1} onPress={() => setShowIssuePicker(false)} style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.55)', justifyContent: 'center', padding: 24 }}>
+          <View style={{ backgroundColor: '#ffffff', borderRadius: 20, padding: 20 }}>
+            <Text style={{ fontSize: 18, fontWeight: '700', color: '#0f172a', marginBottom: 12 }}>Select Issue Type</Text>
+            {ISSUE_OPTIONS.map((opt) => (
+              <TouchableOpacity
+                key={opt}
+                onPress={() => { setIssueType(opt); setShowIssuePicker(false); }}
+                style={{ paddingVertical: 14, paddingHorizontal: 12, borderRadius: 12, backgroundColor: issueType === opt ? '#eef2ff' : 'transparent', marginBottom: 4 }}
+              >
+                <Text style={{ fontSize: 15, fontWeight: issueType === opt ? '700' : '500', color: issueType === opt ? '#4f46e5' : '#0f172a' }}>{opt}</Text>
+              </TouchableOpacity>
+            ))}
+            <TouchableOpacity onPress={() => setShowIssuePicker(false)} style={{ marginTop: 8, paddingVertical: 12, alignItems: 'center', backgroundColor: '#f1f5f9', borderRadius: 12 }}>
+              <Text style={{ fontSize: 15, fontWeight: '600', color: '#64748b' }}>Cancel</Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </Modal>
     </SafeAreaView>
   );
 }

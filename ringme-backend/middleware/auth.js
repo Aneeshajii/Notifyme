@@ -1,10 +1,11 @@
 const jwt = require('jsonwebtoken');
+const prisma = require('../prismaClient');
 
 // Ensure this matches your .env
 const JWT_SECRET = process.env.JWT_SECRET || 'super-secure-production-secret-replace-me';
 
 // Middleware to verify JWT Access Token
-const verifyToken = (req, res, next) => {
+const verifyToken = async (req, res, next) => {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
         return res.status(401).json({ message: 'Access Denied. No token provided.' });
@@ -14,7 +15,21 @@ const verifyToken = (req, res, next) => {
 
     try {
         const decoded = jwt.verify(token, JWT_SECRET);
-        req.user = decoded; // { id, role, iat, exp }
+        if (decoded?.id) {
+            const dbUser = await prisma.user.findUnique({
+                where: { id: decoded.id },
+                select: { id: true, role: true, isBlocked: true }
+            });
+            if (!dbUser) {
+                return res.status(401).json({ message: 'User not found' });
+            }
+            if (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN') {
+                return res.status(403).json({ message: 'Account suspended. Contact support.', code: 'ACCOUNT_BLOCKED' });
+            }
+            req.user = { ...decoded, role: dbUser.role };
+        } else {
+            req.user = decoded; // { id, role, iat, exp }
+        }
         next();
     } catch (error) {
         if (error.name === 'TokenExpiredError') {
@@ -37,17 +52,16 @@ const requireRole = (...allowedRoles) => {
     };
 };
 
-
-
 const requireVerifiedEmail = async (req, res, next) => {
     try {
         if (!req.user || !req.user.id) {
             return res.status(401).json({ message: 'Unauthorized' });
         }
-        const { PrismaClient } = require('@prisma/client');
-        const prisma = new PrismaClient();
-        const user = await prisma.user.findUnique({ where: { id: req.user.id } });
-        
+        const user = await prisma.user.findUnique({
+            where: { id: req.user.id },
+            select: { emailVerified: true }
+        });
+
         if (!user || !user.emailVerified) {
             return res.status(403).json({ message: 'Email verification required', code: 'EMAIL_UNVERIFIED' });
         }
