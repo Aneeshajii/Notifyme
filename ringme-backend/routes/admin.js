@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const prisma = require('../prismaClient');
 const { verifyToken, requireRole } = require('../middleware/auth');
-const { isPhysicalStickerPlan } = require('../utils/physicalStickerHelper');
+const { isPhysicalStickerPlan, ensurePhysicalStickerOrder } = require('../utils/physicalStickerHelper');
 
 const verifyMasterAdmin = [verifyToken, requireRole('MASTER_ADMIN', 'ADMIN')];
 
@@ -154,33 +154,17 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
 
         for (const u of physicalUsers) {
             if (isPhysicalStickerPlan(u.subscription) && !existingUserOrderMap.has(u.id)) {
-                const hasAddr = Boolean(u.address && u.pincode && u.city);
-                const orderNumber = `STK-${u.id.substring(0, 4).toUpperCase()}-${Date.now().toString().slice(-4)}`;
-                const primaryTag = u.tags && u.tags[0];
                 const payment = u.payments && u.payments[0];
-
-                if (hasAddr) {
-                    try {
-                        const newOrder = await prisma.physicalStickerOrder.create({
-                            data: {
-                                orderNumber,
-                                userId: u.id,
-                                subscriptionPlanId: u.subscriptionId,
-                                paymentId: payment ? payment.id : null,
-                                fullName: `${u.name || ''} ${u.lastName || ''}`.trim() || 'Valued Customer',
-                                phone: u.phone || 'N/A',
-                                houseFlatBuilding: u.address.split(',')[0]?.trim() || u.address,
-                                streetLocality: u.address.split(',').slice(1).join(',').trim() || 'Main Road',
-                                city: u.city || 'N/A',
-                                district: u.district || u.city || 'N/A',
-                                state: u.state || 'N/A',
-                                country: u.country || 'India',
-                                pincode: u.pincode || '000000',
-                                tagId: primaryTag ? primaryTag.tagId : null,
-                                tagName: primaryTag ? primaryTag.name : null,
-                                status: 'pending',
-                                isSent: false
-                            },
+                try {
+                    const ensured = await ensurePhysicalStickerOrder(prisma, {
+                        user: u,
+                        plan: u.subscription,
+                        paymentId: payment ? payment.id : null,
+                        source: 'admin_auto_provision'
+                    });
+                    if (ensured && ensured.order) {
+                        const hydratedOrder = await prisma.physicalStickerOrder.findUnique({
+                            where: { id: ensured.order.id },
                             include: {
                                 user: {
                                     select: {
@@ -197,11 +181,13 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
                                 payment: true
                             }
                         });
-                        orders.unshift(newOrder);
-                        existingUserOrderMap.add(u.id);
-                    } catch (e) {
-                        console.warn('Auto-provisioning order error:', e.message);
+                        if (hydratedOrder) {
+                            orders.unshift(hydratedOrder);
+                            existingUserOrderMap.add(u.id);
+                        }
                     }
+                } catch (e) {
+                    console.warn('Auto-provisioning order error:', e.message);
                 }
             }
         }
@@ -212,11 +198,29 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
             return true;
         });
 
+        // Compute chronological subscription/renewal count per user BEFORE applying filters
+        const orderSeqById = new Map();
+        const ordersByUser = new Map();
+        for (const o of orders) {
+            const uid = o.userId || o.user?.id;
+            if (!uid) continue;
+            if (!ordersByUser.has(uid)) ordersByUser.set(uid, []);
+            ordersByUser.get(uid).push(o);
+        }
+        for (const [, userOrders] of ordersByUser.entries()) {
+            const chronological = [...userOrders].sort(
+                (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+            );
+            chronological.forEach((ord, idx) => {
+                orderSeqById.set(ord.id, idx + 1);
+            });
+        }
+
         // 4. Apply status filter if provided
         if (status === 'sent' || status === 'dispatched') {
-            orders = orders.filter(o => o.isSent === true || o.status === 'dispatched');
+            orders = orders.filter(o => o.isSent === true || o.status === 'dispatched' || o.status === 'skipped');
         } else if (status === 'pending' || status === 'not_sent') {
-            orders = orders.filter(o => o.isSent === false && o.status !== 'dispatched');
+            orders = orders.filter(o => o.isSent === false && o.status !== 'dispatched' && o.status !== 'skipped');
         }
 
         // Apply specific delivery status filter (Address Pending, Order Processing, Ready for Dispatch, Dispatched, In Transit, Out for Delivery, Delivered)
@@ -270,12 +274,19 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
             const courierName = o.courierCompany || o.courierPartner || '';
             const trackingNum = o.trackingNumber || '';
             const trackingUrl = o.trackingUrl || resolveTrackingUrl(courierName, trackingNum);
-            const actualDeliveryStatus = o.deliveryStatus || (o.isSent || o.status === 'dispatched' ? 'Dispatched' : 'Order Processing');
+            const isSkipped = o.status === 'skipped';
+            const isSentFlag = Boolean(o.isSent || o.status === 'dispatched' || isSkipped);
+            const actualDeliveryStatus = o.deliveryStatus || (isSkipped ? 'No Sticker Needed' : (isSentFlag ? 'Dispatched' : 'Order Processing'));
             const dispDate = o.dispatchDate || o.dispatchedAt || null;
+            const subscriptionCount = orderSeqById.get(o.id) || 1;
 
             return {
                 id: o.id,
                 orderNumber: o.orderNumber,
+                status: o.status || 'pending',
+                subscriptionCount,
+                isRenewal: subscriptionCount >= 2,
+                isSkipped,
                 user: {
                     id: o.user?.id || o.userId,
                     name: customerName,
@@ -303,6 +314,7 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
                     district: o.district,
                     state: o.state,
                     country: o.country || 'India',
+                    pincode: o.pincode,
                     fullAddress
                 },
                 pincode: o.pincode,
@@ -319,7 +331,7 @@ router.get('/physical-sticker-orders', verifyMasterAdmin, async (req, res) => {
                 dispatchedAt: o.dispatchedAt || dispDate,
                 deliveredAt: o.deliveredAt || null,
                 deliveryStatus: actualDeliveryStatus,
-                isSent: Boolean(o.isSent || o.status === 'dispatched'),
+                isSent: isSentFlag,
                 isUntracked: Boolean(o.isUntracked),
                 dispatchedBy: o.dispatchedBy,
                 dispatchedByAdminId: o.dispatchedByAdminId,
@@ -608,6 +620,59 @@ router.post('/physical-sticker-orders/:id/revert', verifyMasterAdmin, async (req
         });
     } catch (error) {
         res.status(500).json({ error: error.message || 'Failed to revert order' });
+    }
+});
+
+// POST /api/admin/physical-sticker-orders/:id/skip
+// Action for renewals when customer confirms they do not need another physical QR sticker
+router.post('/physical-sticker-orders/:id/skip', verifyMasterAdmin, async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { notes } = req.body || {};
+
+        const order = await prisma.physicalStickerOrder.findUnique({ where: { id } });
+        if (!order) {
+            return res.status(404).json({ error: 'Order not found' });
+        }
+
+        const adminName = req.user.name || req.user.email || 'Master Admin';
+        const updated = await prisma.physicalStickerOrder.update({
+            where: { id },
+            data: {
+                status: 'skipped',
+                deliveryStatus: 'No Sticker Needed',
+                isSent: true,
+                dispatchedAt: new Date(),
+                dispatchedBy: adminName,
+                dispatchedByAdminId: req.user.id,
+                notes: (typeof notes === 'string' && notes.trim())
+                    ? notes.trim()
+                    : (order.notes || 'Customer confirmed no new physical QR sticker needed for renewal')
+            }
+        });
+
+        await prisma.auditLog.create({
+            data: {
+                adminId: req.user.id,
+                action: 'PHYSICAL_QR_STICKER_RENEWAL_SKIPPED',
+                entityId: id,
+                details: JSON.stringify({
+                    orderNumber: order.orderNumber,
+                    adminName,
+                    notes: updated.notes
+                }),
+                ipAddress: req.ip || req.socket?.remoteAddress
+            }
+        });
+
+        res.json({
+            success: true,
+            message: `Order #${order.orderNumber} marked as No Sticker Needed.`,
+            order: updated
+        });
+    } catch (error) {
+        console.error('Error skipping physical sticker order:', error);
+        res.status(500).json({ error: error.message || 'Failed to mark order as no sticker needed' });
     }
 });
 

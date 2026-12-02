@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const prisma = require('../prismaClient');
 const { verifyToken } = require('../middleware/auth');
 const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
-const { isPhysicalStickerPlan, hasPriorPhysicalStickerFulfillment } = require('../utils/physicalStickerHelper');
+const { isPhysicalStickerPlan, hasPriorPhysicalStickerFulfillment, ensurePhysicalStickerOrder } = require('../utils/physicalStickerHelper');
 
 const safeSigEqual = (expected, actual) => {
   if (!expected || !actual || typeof expected !== 'string' || typeof actual !== 'string') return false;
@@ -367,7 +367,7 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], verifyToken, a
         }
       }
 
-      await prisma.user.update({
+      const updatedPaidUser = await prisma.user.update({
         where: { id: payment.userId },
         data: {
           isPremium: true,
@@ -377,7 +377,17 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], verifyToken, a
           role: isMasterOrAdmin ? existingUser.role : 'PREMIUM_USER',
           ...(isPhysical && requiresAddress ? { physicalStickerAddressCompleted: false } : {}),
         },
+        include: { tags: true }
       });
+
+      if (isPhysical && plan) {
+        await ensurePhysicalStickerOrder(prisma, {
+          user: updatedPaidUser,
+          plan,
+          paymentId: payment.id,
+          source: isSubscription ? 'autopay' : 'payment'
+        }).catch((err) => console.warn('[VerifyPayment] Physical sticker order sync skipped:', err.message));
+      }
 
       // Automatically unpause any tags that were previously paused due to plan limits
       try {
@@ -514,7 +524,7 @@ router.post(['/payment/webhook', '/webhook/razorpay', '/subscriptions/webhook'],
           }
 
           // Record renewal payment in Payment table for bookkeeping
-          await prisma.payment.create({
+          const renewalPayment = await prisma.payment.create({
             data: {
               userId: targetUser.id,
               amount: amount || plan?.price || 0,
@@ -525,6 +535,15 @@ router.post(['/payment/webhook', '/webhook/razorpay', '/subscriptions/webhook'],
               subscriptionPlanId: plan?.id || targetUser.subscriptionId,
             }
           });
+
+          if (plan && isPhysicalStickerPlan(plan)) {
+            await ensurePhysicalStickerOrder(prisma, {
+              user: targetUser,
+              plan,
+              paymentId: renewalPayment.id,
+              source: 'autopay_renewal'
+            }).catch((err) => console.warn('[AutopayRenewal] Physical sticker order sync skipped:', err.message));
+          }
 
           // Send notification to user
           await prisma.notification.create({

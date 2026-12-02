@@ -21,8 +21,22 @@ import {
   FileText,
   Navigation,
   Edit,
-  ChevronDown
+  ChevronDown,
+  MessageSquare,
+  SkipForward,
+  Send
 } from 'lucide-react';
+
+const formatOrdinal = (n: number) => {
+  const num = Number(n) || 1;
+  const mod100 = num % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${num}th`;
+  const mod10 = num % 10;
+  if (mod10 === 1) return `${num}st`;
+  if (mod10 === 2) return `${num}nd`;
+  if (mod10 === 3) return `${num}rd`;
+  return `${num}th`;
+};
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
@@ -41,6 +55,10 @@ export type DeliveryStatusType = typeof DELIVERY_STATUSES[number];
 export interface PhysicalOrder {
   id: string;
   orderNumber: string;
+  status?: string;
+  subscriptionCount?: number;
+  isRenewal?: boolean;
+  isSkipped?: boolean;
   user: {
     id: string;
     name: string;
@@ -102,6 +120,7 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
   const [orders, setOrders] = useState<PhysicalOrder[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState(initialSearch || '');
+  const [queueTab, setQueueTab] = useState<'pending' | 'sent' | 'all'>('pending');
   const [deliveryStatusFilter, setDeliveryStatusFilter] = useState<string>('all');
   const [sortOrder, setSortOrder] = useState<'oldest' | 'newest'>('oldest');
   const [selectedOrder, setSelectedOrder] = useState<PhysicalOrder | null>(null);
@@ -110,6 +129,11 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
   const [showDispatchModal, setShowDispatchModal] = useState(false);
   const [showStatusModal, setShowStatusModal] = useState(false);
   const [showDetailModal, setShowDetailModal] = useState(false);
+  const [showMessageModal, setShowMessageModal] = useState(false);
+  const [messageOrder, setMessageOrder] = useState<PhysicalOrder | null>(null);
+  const [messageText, setMessageText] = useState('');
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [messageFeedback, setMessageFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   // Dispatch Form State
   const [courierCompany, setCourierCompany] = useState('India Post Speed Post');
@@ -295,21 +319,83 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
     }
   };
 
+  const handleSkipRenewalSticker = async (order: PhysicalOrder) => {
+    if (
+      !window.confirm(
+        `Mark ${order.user.name}'s order (#${order.orderNumber}) as "No Sticker Needed"? This will remove it from the Pending to Send list.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await axios.post(`${API_BASE}/admin/physical-sticker-orders/${order.id}/skip`, {
+        notes: `Customer renewing (${formatOrdinal(order.subscriptionCount || 2)} time) - confirmed no new QR sticker needed`
+      });
+      if (res.data?.success) {
+        await fetchOrders();
+      } else {
+        alert(res.data?.error || 'Failed to mark as No Sticker Needed');
+      }
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Failed to mark order as No Sticker Needed');
+    }
+  };
+
+  const openMessageModal = (order: PhysicalOrder) => {
+    const countLabel = formatOrdinal(order.subscriptionCount || 2);
+    setMessageOrder(order);
+    setMessageFeedback(null);
+    setMessageText(
+      `Hi ${order.user.name}, thank you for renewing your ${order.subscription.name} plan (${countLabel} time)! Since we already sent you a physical QR sticker earlier, please let us know if you would like us to send a new physical QR sticker again or if your existing sticker is still good.`
+    );
+    setShowMessageModal(true);
+  };
+
+  const handleSendRenewalMessage = async () => {
+    if (!messageOrder || !messageText.trim()) return;
+    setSendingMessage(true);
+    setMessageFeedback(null);
+    try {
+      await axios.post(`${API_BASE}/messages/admin/direct`, {
+        userId: messageOrder.user.id,
+        content: messageText.trim()
+      });
+      setMessageFeedback({
+        type: 'success',
+        text: `In-app message sent to ${messageOrder.user.name}'s GetNotifye inbox!`
+      });
+    } catch (err: any) {
+      const errMsg = err.response?.data?.message || err.response?.data?.error || 'Failed to send in-app message';
+      setMessageFeedback({
+        type: 'error',
+        text: `${errMsg}. You can still message them via WhatsApp or Email below.`
+      });
+    } finally {
+      setSendingMessage(false);
+    }
+  };
+
   // Metrics
   const totalOrders = orders.length;
-  const pendingOrders = useMemo(() => orders.filter(o => !o.isSent).length, [orders]);
-  const dispatchedOrders = useMemo(() => orders.filter(o => o.isSent && o.deliveryStatus !== 'Delivered').length, [orders]);
+  const pendingOrders = useMemo(() => orders.filter(o => !o.isSent && !o.isSkipped).length, [orders]);
+  const sentOrSkippedOrders = useMemo(() => orders.filter(o => o.isSent || o.isSkipped).length, [orders]);
+  const dispatchedOrders = useMemo(() => orders.filter(o => o.isSent && !o.isSkipped && o.deliveryStatus !== 'Delivered').length, [orders]);
   const deliveredOrders = useMemo(() => orders.filter(o => o.deliveryStatus === 'Delivered').length, [orders]);
 
   const displayedOrders = useMemo(() => {
-    const list = [...orders];
+    let list = [...orders];
+    if (queueTab === 'pending') {
+      list = list.filter(o => !o.isSent && !o.isSkipped);
+    } else if (queueTab === 'sent') {
+      list = list.filter(o => o.isSent || o.isSkipped);
+    }
     list.sort((a, b) => {
       const timeA = new Date(a.purchaseDate || a.createdAt).getTime();
       const timeB = new Date(b.purchaseDate || b.createdAt).getTime();
       return sortOrder === 'oldest' ? timeA - timeB : timeB - timeA;
     });
     return list;
-  }, [orders, sortOrder]);
+  }, [orders, queueTab, sortOrder]);
 
   const formatDate = (dateStr?: string) => {
     if (!dateStr) return '—';
@@ -375,6 +461,12 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
         textColor = '#047857';
         borderColor = '#6ee7b7';
         icon = <CheckCircle2 size={12} color="#059669" />;
+        break;
+      case 'No Sticker Needed':
+        bgColor = '#f0fdfa';
+        textColor = '#0f766e';
+        borderColor = '#99f6e4';
+        icon = <CheckCircle2 size={12} color="#0d9488" />;
         break;
       default:
         break;
@@ -484,6 +576,75 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
         </div>
       </div>
 
+      {/* Queue Tabs: Pending to Send (Default) | Sent & History | All Orders */}
+      <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+        <button
+          type="button"
+          onClick={() => setQueueTab('pending')}
+          style={{
+            padding: '10px 18px',
+            borderRadius: '10px',
+            border: queueTab === 'pending' ? '1px solid #ea580c' : '1px solid #e2e8f0',
+            backgroundColor: queueTab === 'pending' ? '#fff7ed' : '#ffffff',
+            color: queueTab === 'pending' ? '#c2410c' : '#475569',
+            fontWeight: 700,
+            fontSize: '13px',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            boxShadow: queueTab === 'pending' ? '0 1px 3px rgba(234,88,12,0.15)' : 'none'
+          }}
+        >
+          <Clock size={15} />
+          Pending to Send ({pendingOrders})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setQueueTab('sent')}
+          style={{
+            padding: '10px 18px',
+            borderRadius: '10px',
+            border: queueTab === 'sent' ? '1px solid #16a34a' : '1px solid #e2e8f0',
+            backgroundColor: queueTab === 'sent' ? '#f0fdf4' : '#ffffff',
+            color: queueTab === 'sent' ? '#15803d' : '#475569',
+            fontWeight: 700,
+            fontSize: '13px',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            boxShadow: queueTab === 'sent' ? '0 1px 3px rgba(22,163,74,0.15)' : 'none'
+          }}
+        >
+          <CheckCircle2 size={15} />
+          Sent & Completed ({sentOrSkippedOrders})
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setQueueTab('all')}
+          style={{
+            padding: '10px 18px',
+            borderRadius: '10px',
+            border: queueTab === 'all' ? '1px solid #4f46e5' : '1px solid #e2e8f0',
+            backgroundColor: queueTab === 'all' ? '#eef2ff' : '#ffffff',
+            color: queueTab === 'all' ? '#4338ca' : '#475569',
+            fontWeight: 700,
+            fontSize: '13px',
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            boxShadow: queueTab === 'all' ? '0 1px 3px rgba(79,70,229,0.15)' : 'none'
+          }}
+        >
+          <Package size={15} />
+          All Orders ({totalOrders})
+        </button>
+      </div>
+
       {/* Filter and Search Bar */}
       <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', padding: '16px', border: '1px solid #e2e8f0', display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', justifyContent: 'space-between' }}>
         <form onSubmit={handleSearchSubmit} style={{ display: 'flex', flex: 1, minWidth: '280px', gap: '8px' }}>
@@ -548,7 +709,13 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
           <span style={{ fontSize: '13px', color: '#64748b', fontWeight: 500 }}>Delivery Status:</span>
           <select
             value={deliveryStatusFilter}
-            onChange={(e: any) => setDeliveryStatusFilter(e.target.value)}
+            onChange={(e: any) => {
+              const val = e.target.value;
+              setDeliveryStatusFilter(val);
+              if (val !== 'all' && ['Dispatched', 'In Transit', 'Out for Delivery', 'Delivered', 'No Sticker Needed'].includes(val)) {
+                setQueueTab('all');
+              }
+            }}
             style={{
               padding: '9px 14px',
               borderRadius: '8px',
@@ -564,6 +731,7 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
             {DELIVERY_STATUSES.map(s => (
               <option key={s} value={s}>{s}</option>
             ))}
+            <option value="No Sticker Needed">No Sticker Needed</option>
           </select>
         </div>
       </div>
@@ -609,7 +777,9 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
                 </tr>
               ) : (
                 displayedOrders.map((order, index) => {
-                  const isSent = order.isSent;
+                  const isSent = Boolean(order.isSent || order.isSkipped);
+                  const isRenewalOrder = Boolean(order.isRenewal || (order.subscriptionCount || 1) >= 2);
+                  const renewalCount = order.subscriptionCount || 2;
                   const hasTracking = Boolean(order.trackingNumber && order.trackingNumber !== 'N/A' && !order.isUntracked);
 
                   return (
@@ -618,10 +788,10 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
                       style={{
                         borderBottom: '1px solid #f1f5f9',
                         transition: 'background-color 0.15s',
-                        backgroundColor: '#ffffff'
+                        backgroundColor: isRenewalOrder && !isSent ? '#fffbeb' : '#ffffff'
                       }}
-                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#f8fafc')}
-                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = '#ffffff')}
+                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = isRenewalOrder && !isSent ? '#fef3c7' : '#f8fafc')}
+                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = isRenewalOrder && !isSent ? '#fffbeb' : '#ffffff')}
                     >
                       {/* Queue # */}
                       <td style={{ padding: '12px 14px', fontWeight: 700, color: '#64748b', fontSize: '12px' }}>
@@ -634,21 +804,47 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
                             width: '32px',
                             height: '32px',
                             borderRadius: '50%',
-                            backgroundColor: '#e0e7ff',
-                            color: '#4338ca',
+                            backgroundColor: isRenewalOrder ? '#fef3c7' : '#e0e7ff',
+                            color: isRenewalOrder ? '#b45309' : '#4338ca',
                             display: 'flex',
                             alignItems: 'center',
                             justifyContent: 'center',
                             fontWeight: 600,
-                            fontSize: '12px'
+                            fontSize: '12px',
+                            flexShrink: 0
                           }}>
                             {order.user.name?.charAt(0)?.toUpperCase() || 'U'}
                           </div>
                           <div>
-                            <div style={{ fontWeight: 600, color: '#0f172a', fontSize: '13px' }}>
-                              {order.user.name}
+                            <div style={{ fontWeight: 600, color: '#0f172a', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <span>{order.user.name}</span>
                             </div>
-                            <span style={{ fontSize: '11px', color: '#4f46e5', cursor: 'pointer' }} onClick={() => { setSelectedOrder(order); setShowDetailModal(true); }}>
+                            {isRenewalOrder && (
+                              <div style={{ marginTop: '3px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                                <span style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  padding: '2px 7px',
+                                  borderRadius: '100px',
+                                  backgroundColor: '#fef3c7',
+                                  color: '#b45309',
+                                  border: '1px solid #fcd34d',
+                                  fontSize: '10px',
+                                  fontWeight: 700,
+                                  width: 'fit-content',
+                                  whiteSpace: 'nowrap'
+                                }}>
+                                  🔄 Renewing ({formatOrdinal(renewalCount)} Time)
+                                </span>
+                                {!isSent && (
+                                  <span style={{ fontSize: '10px', color: '#92400e', fontWeight: 500 }}>
+                                    Ask user if they want QR sticker again
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                            <span style={{ fontSize: '11px', color: '#4f46e5', cursor: 'pointer', display: 'inline-block', marginTop: '2px' }} onClick={() => { setSelectedOrder(order); setShowDetailModal(true); }}>
                               View Order #{order.orderNumber}
                             </span>
                           </div>
@@ -742,7 +938,7 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
                           fontSize: '11px',
                           fontFamily: 'monospace'
                         }}>
-                          {order.address.pincode}
+                          {order.address.pincode || order.pincode}
                         </span>
                       </td>
 
@@ -844,27 +1040,76 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
                       {/* Actions */}
                       <td style={{ padding: '12px 14px', textAlign: 'center' }}>
                         {!isSent ? (
-                          <button
-                            onClick={() => openDispatchModal(order)}
-                            style={{
-                              padding: '6px 12px',
-                              backgroundColor: '#16a34a',
-                              color: '#ffffff',
-                              border: 'none',
-                              borderRadius: '6px',
-                              fontSize: '12px',
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '5px',
-                              boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
-                              whiteSpace: 'nowrap'
-                            }}
-                          >
-                            <Truck size={13} />
-                            Mark as Sent
-                          </button>
+                          <div style={{ display: 'inline-flex', flexDirection: 'column', gap: '6px', alignItems: 'stretch' }}>
+                            <button
+                              onClick={() => openDispatchModal(order)}
+                              style={{
+                                padding: '6px 12px',
+                                backgroundColor: '#16a34a',
+                                color: '#ffffff',
+                                border: 'none',
+                                borderRadius: '6px',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '5px',
+                                boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
+                                whiteSpace: 'nowrap'
+                              }}
+                            >
+                              <Truck size={13} />
+                              Mark as Sent
+                            </button>
+                            {isRenewalOrder && (
+                              <div style={{ display: 'inline-flex', gap: '5px', justifyContent: 'center' }}>
+                                <button
+                                  onClick={() => openMessageModal(order)}
+                                  title="Message user to ask if they want a new physical QR sticker"
+                                  style={{
+                                    padding: '5px 8px',
+                                    backgroundColor: '#eef2ff',
+                                    color: '#4338ca',
+                                    border: '1px solid #c7d2fe',
+                                    borderRadius: '6px',
+                                    fontSize: '11px',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '4px',
+                                    whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  <MessageSquare size={11} />
+                                  Message
+                                </button>
+                                <button
+                                  onClick={() => handleSkipRenewalSticker(order)}
+                                  title="User does not need a new QR sticker — remove from Pending list"
+                                  style={{
+                                    padding: '5px 8px',
+                                    backgroundColor: '#f0fdfa',
+                                    color: '#0f766e',
+                                    border: '1px solid #99f6e4',
+                                    borderRadius: '6px',
+                                    fontSize: '11px',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '3px',
+                                    whiteSpace: 'nowrap'
+                                  }}
+                                >
+                                  <SkipForward size={11} />
+                                  No Sticker
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <div style={{ display: 'inline-flex', gap: '6px', alignItems: 'center' }}>
                             <button
@@ -1568,7 +1813,7 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
                 <div style={{ marginTop: '6px', fontSize: '13px', color: '#1e293b', lineHeight: '1.4' }}>
                   <div><strong>Recipient:</strong> {selectedOrder.user.name} ({selectedOrder.user.phone})</div>
                   <div><strong>Address:</strong> {selectedOrder.address.fullAddress}</div>
-                  <div><strong>PIN Code:</strong> <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>{selectedOrder.address.pincode}</span></div>
+                  <div><strong>PIN Code:</strong> <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>{selectedOrder.address.pincode || selectedOrder.pincode}</span></div>
                 </div>
               </div>
             </div>
@@ -1614,6 +1859,191 @@ export default function PhysicalOrdersTab({ initialSearch }: PhysicalOrdersTabPr
                 }}
               >
                 Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Renewal Message Modal */}
+      {showMessageModal && messageOrder && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          backgroundColor: 'rgba(15, 23, 42, 0.55)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 1000,
+          padding: '16px'
+        }}>
+          <div style={{
+            backgroundColor: '#ffffff',
+            borderRadius: '14px',
+            maxWidth: '520px',
+            width: '100%',
+            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)',
+            overflow: 'hidden'
+          }}>
+            <div style={{
+              padding: '16px 22px',
+              backgroundColor: '#fffbeb',
+              borderBottom: '1px solid #fde68a',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center'
+            }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: '#92400e', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <MessageSquare size={18} color="#d97706" />
+                  Ask Renewal Customer About QR Sticker
+                </h3>
+                <p style={{ margin: '3px 0 0', fontSize: '12px', color: '#b45309' }}>
+                  {messageOrder.user.name} · Renewing ({formatOrdinal(messageOrder.subscriptionCount || 2)} Time)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMessageModal(false)}
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#92400e' }}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div style={{ padding: '18px 22px', display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div style={{ fontSize: '12px', color: '#475569', display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
+                <span><strong>Phone:</strong> {messageOrder.user.phone || 'N/A'}</span>
+                <span><strong>Email:</strong> {messageOrder.user.email || 'N/A'}</span>
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: '#334155', marginBottom: '6px' }}>
+                  Message to Customer
+                </label>
+                <textarea
+                  rows={5}
+                  value={messageText}
+                  onChange={(e) => setMessageText(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    fontSize: '13px',
+                    lineHeight: '1.5',
+                    fontFamily: 'inherit',
+                    boxSizing: 'border-box',
+                    resize: 'vertical'
+                  }}
+                />
+              </div>
+
+              {messageFeedback && (
+                <div style={{
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  backgroundColor: messageFeedback.type === 'success' ? '#ecfdf5' : '#fef2f2',
+                  color: messageFeedback.type === 'success' ? '#047857' : '#b91c1c',
+                  border: `1px solid ${messageFeedback.type === 'success' ? '#a7f3d0' : '#fecaca'}`
+                }}>
+                  {messageFeedback.text}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', paddingTop: '4px' }}>
+                {messageOrder.user.phone && messageOrder.user.phone !== 'N/A' && (
+                  <a
+                    href={`https://wa.me/${messageOrder.user.phone.replace(/\D/g, '').length === 10 ? '91' + messageOrder.user.phone.replace(/\D/g, '') : messageOrder.user.phone.replace(/\D/g, '')}?text=${encodeURIComponent(messageText)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      padding: '7px 12px',
+                      borderRadius: '7px',
+                      backgroundColor: '#ecfdf5',
+                      color: '#047857',
+                      border: '1px solid #a7f3d0',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      textDecoration: 'none',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px'
+                    }}
+                  >
+                    <ExternalLink size={12} /> Open in WhatsApp
+                  </a>
+                )}
+                {messageOrder.user.email && messageOrder.user.email !== 'N/A' && (
+                  <a
+                    href={`mailto:${encodeURIComponent(messageOrder.user.email)}?subject=${encodeURIComponent('GetNotifye Subscription Renewal - Physical QR Sticker')}&body=${encodeURIComponent(messageText)}`}
+                    style={{
+                      padding: '7px 12px',
+                      borderRadius: '7px',
+                      backgroundColor: '#f8fafc',
+                      color: '#334155',
+                      border: '1px solid #cbd5e1',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      textDecoration: 'none',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '5px'
+                    }}
+                  >
+                    <Mail size={12} /> Open Email
+                  </a>
+                )}
+              </div>
+            </div>
+
+            <div style={{
+              padding: '14px 22px',
+              backgroundColor: '#f8fafc',
+              borderTop: '1px solid #e2e8f0',
+              display: 'flex',
+              justifyContent: 'flex-end',
+              gap: '10px'
+            }}>
+              <button
+                type="button"
+                onClick={() => setShowMessageModal(false)}
+                style={{
+                  padding: '8px 16px',
+                  backgroundColor: '#ffffff',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '8px',
+                  fontSize: '13px',
+                  fontWeight: 500,
+                  color: '#475569',
+                  cursor: 'pointer'
+                }}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={handleSendRenewalMessage}
+                disabled={sendingMessage || !messageText.trim()}
+                style={{
+                  padding: '8px 16px',
+                  backgroundColor: '#4f46e5',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: sendingMessage ? 'not-allowed' : 'pointer',
+                  opacity: sendingMessage ? 0.7 : 1,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px'
+                }}
+              >
+                <Send size={13} />
+                {sendingMessage ? 'Sending...' : 'Send In-App Message'}
               </button>
             </div>
           </div>

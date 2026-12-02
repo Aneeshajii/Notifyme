@@ -17,6 +17,17 @@ import {
   X
 } from 'lucide-react';
 
+function formatOrdinal(n: number) {
+  const num = Number(n) || 1;
+  const mod100 = num % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${num}th`;
+  const mod10 = num % 10;
+  if (mod10 === 1) return `${num}st`;
+  if (mod10 === 2) return `${num}nd`;
+  if (mod10 === 3) return `${num}rd`;
+  return `${num}th`;
+}
+
 export interface UserType {
   id: string;
   name: string;
@@ -183,19 +194,27 @@ export function deriveUserSubscriptionInfo(
   );
 
   const hasSentStickerOrder = physicalOrders.some(
-    (o: any) => Boolean(o.isSent) || o.status === 'dispatched'
+    (o: any) => Boolean(o.isSent) || o.status === 'dispatched' || o.status === 'skipped'
   );
   const hasUnsentStickerOrder = physicalOrders.some(
-    (o: any) => !o.isSent && o.status !== 'dispatched'
+    (o: any) => !o.isSent && o.status !== 'dispatched' && o.status !== 'skipped'
+  );
+  const hasRealOrderAddress = physicalOrders.some(
+    (o: any) =>
+      o.houseFlatBuilding &&
+      o.houseFlatBuilding !== 'Address Pending' &&
+      o.pincode &&
+      o.pincode !== 'Pending' &&
+      o.pincode !== '000000'
   );
   const hasAddressOnFile = Boolean(
     user.physicalStickerAddressCompleted ||
       (user.address && user.pincode && user.city) ||
-      physicalOrders.length > 0
+      hasRealOrderAddress
   );
 
   let subscriptionType: 'New' | 'Renewed' | 'Granted' | 'None' = 'None';
-  if (completedPayments.length > 1) {
+  if (completedPayments.length > 1 || physicalOrders.length > 1) {
     subscriptionType = 'Renewed';
   } else if (completedPayments.length === 1) {
     subscriptionType = 'New';
@@ -206,15 +225,20 @@ export function deriveUserSubscriptionInfo(
   const hasTakenSubscription =
     status === 'Active' || status === 'Expired' || completedPayments.length > 0 || isPremium;
 
-  // Exclude physical renewals and previously dispatched stickers from "Need to Send Physical QR"
-  const isPhysicalRenewal =
-    isCurrentPlanPhysical && (physicalCompletedPayments.length > 1 || hasSentStickerOrder);
+  const physicalSubscriptionCount = Math.max(
+    physicalOrders.length,
+    physicalCompletedPayments.length,
+    isCurrentPlanPhysical ? 1 : 0
+  );
+  const isPhysicalRenewal = isCurrentPlanPhysical && physicalSubscriptionCount >= 2;
 
+  // Show active physical users who either have an open unsent order (1st time OR renewal) or no order created yet
   const needsPhysicalStickerToSend =
     status === 'Active' &&
     isCurrentPlanPhysical &&
-    physicalCompletedPayments.length <= 1 &&
-    !hasSentStickerOrder;
+    (hasUnsentStickerOrder || physicalOrders.length === 0);
+
+  const isPendingPhysicalRenewal = needsPhysicalStickerToSend && physicalSubscriptionCount >= 2;
 
   return {
     isPremium,
@@ -234,6 +258,8 @@ export function deriveUserSubscriptionInfo(
     isRenewal,
     isCurrentPlanPhysical,
     isPhysicalRenewal,
+    physicalSubscriptionCount,
+    isPendingPhysicalRenewal,
     hasSentStickerOrder,
     hasUnsentStickerOrder,
     hasAddressOnFile,
@@ -421,14 +447,16 @@ export default function SubscriptionListTab({
       const stickerLabel = !info.isCurrentPlanPhysical
         ? 'Digital / N/A'
         : info.needsPhysicalStickerToSend
-          ? info.hasAddressOnFile
-            ? 'Need to Send Physical QR'
-            : 'Need to Send (Address Pending)'
-          : info.isPhysicalRenewal
-            ? 'Renewal (No Sticker Needed)'
-            : info.hasSentStickerOrder
-              ? 'Sticker Sent'
-              : 'N/A';
+          ? info.isPendingPhysicalRenewal
+            ? `Renewing (${formatOrdinal(info.physicalSubscriptionCount)} Time) - Ask User`
+            : info.hasAddressOnFile
+              ? 'Need to Send Physical QR'
+              : 'Need to Send (Address Pending)'
+          : info.hasSentStickerOrder
+            ? info.isPhysicalRenewal
+              ? 'Renewal · Sticker Handled'
+              : 'Sticker Sent'
+            : 'N/A';
 
       return [
         `"${user.id}"`,
@@ -938,31 +966,23 @@ export default function SubscriptionListTab({
                                     gap: '3px'
                                   }}>
                                     <Package size={11} />
-                                    {info.hasAddressOnFile ? 'Physical QR · To Send' : 'Address Pending'}
-                                  </span>
-                                ) : info.isPhysicalRenewal ? (
-                                  <span style={{
-                                    background: '#f0fdfa',
-                                    color: '#0f766e',
-                                    border: '1px solid #99f6e4',
-                                    padding: '2px 8px',
-                                    borderRadius: '100px',
-                                    fontSize: '11px',
-                                    fontWeight: '600'
-                                  }}>
-                                    Renewal · No Sticker Needed
+                                    {info.isPendingPhysicalRenewal
+                                      ? `🔄 Renewing (${formatOrdinal(info.physicalSubscriptionCount)} Time) · Ask User`
+                                      : info.hasAddressOnFile
+                                        ? 'Physical QR · To Send'
+                                        : 'Address Pending'}
                                   </span>
                                 ) : info.hasSentStickerOrder ? (
                                   <span style={{
-                                    background: '#f1f5f9',
-                                    color: '#475569',
-                                    border: '1px solid #cbd5e1',
+                                    background: info.isPhysicalRenewal ? '#f0fdfa' : '#f1f5f9',
+                                    color: info.isPhysicalRenewal ? '#0f766e' : '#475569',
+                                    border: `1px solid ${info.isPhysicalRenewal ? '#99f6e4' : '#cbd5e1'}`,
                                     padding: '2px 8px',
                                     borderRadius: '100px',
                                     fontSize: '11px',
                                     fontWeight: '600'
                                   }}>
-                                    Sticker Sent
+                                    {info.isPhysicalRenewal ? 'Renewal · Sticker Handled' : 'Sticker Sent'}
                                   </span>
                                 ) : null
                               )}

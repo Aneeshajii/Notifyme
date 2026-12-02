@@ -3,7 +3,7 @@ const axios = require('axios');
 const router = express.Router();
 const prisma = require('../prismaClient');
 const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
-const { isPhysicalStickerPlan } = require('../utils/physicalStickerHelper');
+const { isPhysicalStickerPlan, ensurePhysicalStickerOrder } = require('../utils/physicalStickerHelper');
 const argon2 = require('argon2');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
@@ -1737,16 +1737,33 @@ router.post('/users/:id/grant-premium', verifyToken, requireRole('MASTER_ADMIN')
       const isPremium = !!plan || existingUser.isPremium || true;
       const effectiveGrantType = grantType || (plan ? plan.name : 'Admin Comp');
       
+      const effectivePlan = plan || existingUser.subscription;
+      const isPhysical = isPhysicalStickerPlan(effectivePlan);
+      const hasAddrOnFile = Boolean(
+        existingUser.physicalStickerAddressCompleted ||
+        (existingUser.address && existingUser.pincode && existingUser.city)
+      );
+
       const updatedUser = await prisma.user.update({
         where: { id: req.params.id },
         data: { 
             isPremium: isPremium, 
             subscriptionId: plan ? plan.id : existingUser.subscriptionId,
             premiumGrantType: effectiveGrantType, 
-            premiumExpiresAt: expiresDate 
+            premiumExpiresAt: expiresDate,
+            ...(isPhysical && !hasAddrOnFile ? { physicalStickerAddressCompleted: false } : {})
         },
         include: { subscription: true, tags: true }
       });
+
+      // Ensure physical QR sticker dispatch queue entry is created (for both 1st-time grants & renewals)
+      if (isPhysical) {
+        await ensurePhysicalStickerOrder(prisma, {
+          user: updatedUser,
+          plan: effectivePlan,
+          source: 'admin_grant'
+        }).catch((err) => console.warn('[GrantPremium] Physical sticker order sync skipped:', err.message));
+      }
 
       // Automatically unpause any tags if the new/extended plan allows more tags
       await cleanupExcessTags(req.params.id).catch(() => {});

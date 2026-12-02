@@ -5,7 +5,7 @@ const { verifyToken, requireRole, requireVerifiedEmail } = require('../middlewar
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
-const { isPhysicalStickerPlan, hasPriorPhysicalStickerFulfillment } = require('../utils/physicalStickerHelper');
+const { isPhysicalStickerPlan, hasPriorPhysicalStickerFulfillment, ensurePhysicalStickerOrder } = require('../utils/physicalStickerHelper');
 
 const DEFAULT_KEY_ID = 'rzp_live_TqH9sW94JjVoux';
 const DEFAULT_KEY_SECRET = 'bnaQKx8K7a0O6PYbZoZ3vpQN';
@@ -184,6 +184,19 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
             }
         });
 
+        if (isPhysical) {
+            try {
+                await ensurePhysicalStickerOrder(prisma, {
+                    user: updatedUser,
+                    plan,
+                    paymentId: payment.id,
+                    source: 'razorpay_subscription_verify'
+                });
+            } catch (orderErr) {
+                console.warn('Could not auto-create physical sticker order on verify-payment:', orderErr.message);
+            }
+        }
+
         await prisma.auditLog.create({
             data: {
                 adminId: req.user.id,
@@ -276,7 +289,7 @@ router.post('/in-app-purchase', verifyToken, async (req, res) => {
             include: { subscription: true }
         });
 
-        await prisma.payment.create({
+        const iapPayment = await prisma.payment.create({
             data: {
                 userId: req.user.id,
                 amount: plan.price,
@@ -286,6 +299,19 @@ router.post('/in-app-purchase', verifyToken, async (req, res) => {
                 subscriptionPlanId: plan.id
             }
         });
+
+        if (isPhysical) {
+            try {
+                await ensurePhysicalStickerOrder(prisma, {
+                    user: updatedUser,
+                    plan,
+                    paymentId: iapPayment.id,
+                    source: 'iap'
+                });
+            } catch (orderErr) {
+                console.warn('Could not auto-create physical sticker order on IAP:', orderErr.message);
+            }
+        }
 
         await prisma.auditLog.create({
             data: {
@@ -826,6 +852,8 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
         const shouldUpdateExisting = Boolean(
             order &&
             !order.isSent &&
+            order.status !== 'dispatched' &&
+            order.status !== 'skipped' &&
             (!payment || !order.paymentId || order.paymentId === payment.id)
         );
         const skipDuplicateRenewalOrder = Boolean(order && priorState.isRenewal);
@@ -848,10 +876,10 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
                     tagId: primaryTag ? primaryTag.tagId : order.tagId,
                     tagName: primaryTag ? primaryTag.name : order.tagName,
                     subscriptionPlanId: updatedUser.subscriptionId || order.subscriptionPlanId,
-                    ...(skipDuplicateRenewalOrder ? {} : {
+                    ...(shouldUpdateExisting ? {
                         paymentId: payment ? payment.id : order.paymentId,
                         deliveryStatus: order.deliveryStatus === 'Address Pending' ? 'Order Processing' : (order.deliveryStatus || 'Order Processing')
-                    })
+                    } : {})
                 }
             });
         } else {
