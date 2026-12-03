@@ -1736,6 +1736,16 @@ router.post('/users/:id/grant-premium', verifyToken, requireRole('MASTER_ADMIN')
 
       const isPremium = !!plan || existingUser.isPremium || true;
       const effectiveGrantType = grantType || (plan ? plan.name : 'Admin Comp');
+      const priorCompletedPayments = await prisma.payment.count({
+        where: { userId: req.params.id, status: 'completed' }
+      }).catch(() => 0);
+      const isRenewalAction = Boolean(
+        extendExisting ||
+        existingUser.isPremium ||
+        existingUser.premiumExpiresAt ||
+        (existingUser.subscriptionId && (existingUser.subscription?.price || 0) > 0) ||
+        priorCompletedPayments > 0
+      );
       
       const effectivePlan = plan || existingUser.subscription;
       const isPhysical = isPhysicalStickerPlan(effectivePlan);
@@ -1784,6 +1794,9 @@ router.post('/users/:id/grant-premium', verifyToken, requireRole('MASTER_ADMIN')
                   newExpiry: expiresDate,
                   grantType: effectiveGrantType,
                   extended: Boolean(extendExisting),
+                  isRenewal: isRenewalAction,
+                  actedBy: 'ADMIN',
+                  adminName: req.user.name || req.user.email || 'Master Admin',
                   adminEmail: req.user.email
               }),
               ipAddress: req.ip || req.socket.remoteAddress
@@ -1799,6 +1812,10 @@ router.post('/users/:id/grant-premium', verifyToken, requireRole('MASTER_ADMIN')
 // POST /api/auth/users/:id/revoke-premium
 router.post('/users/:id/revoke-premium', verifyToken, requireRole('MASTER_ADMIN'), async (req, res) => {
     try {
+      const existingUser = await prisma.user.findUnique({
+        where: { id: req.params.id },
+        include: { subscription: true }
+      });
       const updatedUser = await prisma.user.update({
         where: { id: req.params.id },
         data: { isPremium: false, subscriptionId: null, premiumGrantType: null, premiumExpiresAt: null },
@@ -1816,6 +1833,12 @@ router.post('/users/:id/revoke-premium', verifyToken, requireRole('MASTER_ADMIN'
               adminId: req.user.id,
               action: 'REVOKE_PREMIUM',
               entityId: req.params.id,
+              details: JSON.stringify({
+                  planName: existingUser?.subscription?.name || existingUser?.premiumGrantType || null,
+                  actedBy: 'ADMIN',
+                  adminName: req.user.name || req.user.email || 'Master Admin',
+                  adminEmail: req.user.email
+              }),
               ipAddress: req.ip || req.socket.remoteAddress
           }
       });
@@ -1826,19 +1849,75 @@ router.post('/users/:id/revoke-premium', verifyToken, requireRole('MASTER_ADMIN'
     }
 });
 
+// Helper to enrich audit logs with actor user details (name, email, role)
+async function enrichAuditLogsWithActors(logs) {
+    if (!Array.isArray(logs) || logs.length === 0) return [];
+    const actorIds = [...new Set(logs.map(l => l.adminId).filter(id => id && id !== 'SYSTEM'))];
+    const actorUsers = actorIds.length > 0
+        ? await prisma.user.findMany({
+            where: { id: { in: actorIds } },
+            select: { id: true, name: true, lastName: true, email: true, role: true }
+          })
+        : [];
+    const actorById = new Map(actorUsers.map(u => [u.id, u]));
+    return logs.map(log => {
+        const actor = log.adminId ? actorById.get(log.adminId) : null;
+        return {
+            ...log,
+            actorUser: actor
+                ? {
+                    id: actor.id,
+                    name: `${actor.name || ''} ${actor.lastName || ''}`.trim() || actor.email,
+                    email: actor.email,
+                    role: actor.role
+                  }
+                : null
+        };
+    });
+}
+
 // GET /api/auth/users/:id/audit-logs
 router.get('/users/:id/audit-logs', verifyToken, requireRole('MASTER_ADMIN'), async (req, res) => {
     try {
+        const targetId = req.params.id;
+        const userTags = await prisma.tag.findMany({
+            where: { ownerId: targetId },
+            select: { id: true, tagId: true }
+        });
+        const tagEntityIds = [...new Set(userTags.flatMap(t => [t.id, t.tagId]).filter(Boolean))];
+
+        const adminTargetOnlyActions = [
+            'GRANT_PREMIUM',
+            'REVOKE_PREMIUM',
+            'BLOCK_USER',
+            'UNBLOCK_USER',
+            'DELETE_USER',
+            'ANNOUNCEMENT_CREATED',
+            'ANNOUNCEMENT_DELETED',
+            'PHYSICAL_QR_STICKER_DISPATCHED',
+            'PHYSICAL_QR_STICKER_STATUS_UPDATED',
+            'PHYSICAL_QR_STICKER_DISPATCH_REVERTED',
+            'PHYSICAL_QR_STICKER_RENEWAL_SKIPPED'
+        ];
+
         const logs = await prisma.auditLog.findMany({
             where: {
                 OR: [
-                    { entityId: req.params.id },
-                    { adminId: req.params.id }
+                    { entityId: targetId },
+                    ...(tagEntityIds.length > 0 ? [{ entityId: { in: tagEntityIds } }] : []),
+                    {
+                        AND: [
+                            { adminId: targetId },
+                            { action: { notIn: adminTargetOnlyActions } }
+                        ]
+                    }
                 ]
             },
-            orderBy: { createdAt: 'desc' }
+            orderBy: { createdAt: 'desc' },
+            take: 250
         });
-        res.json(logs);
+        const enriched = await enrichAuditLogsWithActors(logs);
+        res.json(enriched);
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
@@ -1864,7 +1943,8 @@ router.get('/audit-logs', verifyToken, requireRole('MASTER_ADMIN'), async (req, 
             orderBy: { createdAt: 'desc' },
             take: 100 // Limit to last 100 logs
         });
-        res.json(logs);
+        const enriched = await enrichAuditLogsWithActors(logs);
+        res.json(enriched);
     } catch (error) {
         res.status(500).json({ error: error.message });
     }

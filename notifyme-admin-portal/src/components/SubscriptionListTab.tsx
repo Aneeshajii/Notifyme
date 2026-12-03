@@ -143,7 +143,6 @@ export function deriveUserSubscriptionInfo(
     null;
 
   const effectivePlan = plan || latestPaidPlan;
-  const planName = effectivePlan?.name || user.premiumGrantType || (isPremium ? 'Premium' : 'Not Subscribed');
   const currentSubscriptionPrice = latestCompletedPayment
     ? (effectivePlan?.id &&
         latestCompletedPayment.subscriptionPlanId &&
@@ -227,6 +226,10 @@ export function deriveUserSubscriptionInfo(
   const hasTakenSubscription =
     status === 'Active' || status === 'Expired' || completedPayments.length > 0 || isPremium;
 
+  const planName = hasTakenSubscription
+    ? (effectivePlan?.name || user.premiumGrantType || 'Premium').trim()
+    : 'Not Subscribed';
+
   const physicalSubscriptionCount = Math.max(
     physicalOrders.length,
     physicalCompletedPayments.length,
@@ -288,24 +291,24 @@ export default function SubscriptionListTab({
 
   // Dynamic filter lists
   const availablePlanNames = useMemo(() => {
-    const set = new Set<string>();
-    subscriptions.forEach(s => {
-      if (s.name) set.add(s.name);
-    });
-    // Also include any custom grant types or historical paid plans present on users
+    const map = new Map<string, string>();
+    const addPlan = (raw?: string | null) => {
+      if (!raw || typeof raw !== 'string') return;
+      const trimmed = raw.trim();
+      if (!trimmed || trimmed.toLowerCase() === 'not subscribed') return;
+      const key = trimmed.toLowerCase();
+      if (!map.has(key)) map.set(key, trimmed);
+    };
+
+    subscriptions.forEach(s => addPlan(s.name));
+    // Also include every subscribed user's actual resolved plan name
     users.forEach(u => {
-      if (u.premiumGrantType && !['Friend', 'Family'].includes(u.premiumGrantType)) {
-        set.add(u.premiumGrantType);
-      }
-      if (Array.isArray(u.payments)) {
-        u.payments.forEach((p: any) => {
-          if (p.status === 'completed' && p.subscriptionPlan?.name) {
-            set.add(p.subscriptionPlan.name);
-          }
-        });
+      const info = deriveUserSubscriptionInfo(u, subscriptions);
+      if (info.hasTakenSubscription) {
+        addPlan(info.planName);
       }
     });
-    return Array.from(set).sort();
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
   }, [subscriptions, users]);
 
   // Overall counts for summary cards and quick sorting pills
@@ -376,8 +379,8 @@ export default function SubscriptionListTab({
         if (selectedPlan === 'NOT_SUBSCRIBED') {
           if (info.status !== 'Not Subscribed') return false;
         } else {
-          // Match by plan name
-          if (info.planName.toLowerCase() !== selectedPlan.toLowerCase()) {
+          // Match by resolved plan name (case-insensitive, trimmed)
+          if (!info.hasTakenSubscription || info.planName.trim().toLowerCase() !== selectedPlan.trim().toLowerCase()) {
             return false;
           }
         }
@@ -663,7 +666,7 @@ export default function SubscriptionListTab({
             alignItems: 'center',
             gap: '8px'
           }}
-          title="Only newly subscribed Physical QR Sticker users awaiting first-time dispatch (renewals excluded)"
+          title="Active Physical QR Sticker subscriptions (first-time & renewals) awaiting dispatch or renewal confirmation"
         >
           <Package size={15} />
           Need to Send Physical QR ({stats.needPhysicalStickerCount})
@@ -671,7 +674,7 @@ export default function SubscriptionListTab({
 
         {quickFilter === 'physical_to_send' && (
           <span style={{ fontSize: '12px', color: '#92400e', fontWeight: '500' }}>
-            Showing only first-time Physical QR subscriptions awaiting dispatch (renewals excluded)
+            Showing Physical QR subscriptions awaiting dispatch (including renewals to confirm with user)
           </span>
         )}
       </div>
@@ -748,7 +751,7 @@ export default function SubscriptionListTab({
             {availablePlanNames.map(planName => {
               const count = users.filter(u => {
                 const info = getUserSubscriptionInfo(u);
-                return info.planName.toLowerCase() === planName.toLowerCase();
+                return info.hasTakenSubscription && info.planName.trim().toLowerCase() === planName.trim().toLowerCase();
               }).length;
               return (
                 <option key={planName} value={planName}>

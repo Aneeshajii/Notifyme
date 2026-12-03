@@ -411,6 +411,32 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], verifyToken, a
 
       const io = req.app.get('io');
       if (io) io.to(`user-room-${payment.userId}`).emit('account-updated');
+
+      try {
+        const priorCompletedCount = await prisma.payment.count({
+          where: { userId: payment.userId, status: 'completed', id: { not: payment.id } }
+        });
+        const isRenewalPayment = priorCompletedCount > 0 || Boolean(existingUser?.premiumExpiresAt);
+        await prisma.auditLog.create({
+          data: {
+            adminId: payment.userId,
+            action: isRenewalPayment ? 'USER_RENEWED_SUBSCRIPTION' : 'USER_SUBSCRIBED',
+            entityId: payment.userId,
+            details: JSON.stringify({
+              planId: plan?.id || payment.subscriptionPlanId,
+              planName: plan?.name || 'Subscription',
+              amount: payment.amount,
+              method: isSubscription ? 'Razorpay Autopay' : 'Razorpay',
+              newExpiry: expiresAt,
+              isRenewal: isRenewalPayment,
+              actedBy: 'USER'
+            }),
+            ipAddress: req.ip || req.socket?.remoteAddress
+          }
+        });
+      } catch (auditErr) {
+        console.warn('[VerifyPayment] AuditLog write skipped:', auditErr.message);
+      }
     }
 
     return res.status(200).json({
@@ -557,6 +583,24 @@ router.post(['/payment/webhook', '/webhook/razorpay', '/subscriptions/webhook'],
 
           const io = req.app.get('io');
           if (io) io.to(`user-room-${targetUser.id}`).emit('account-updated');
+
+          await prisma.auditLog.create({
+            data: {
+              adminId: targetUser.id,
+              action: 'USER_RENEWED_SUBSCRIPTION',
+              entityId: targetUser.id,
+              details: JSON.stringify({
+                planId: plan?.id || targetUser.subscriptionId,
+                planName: plan?.name || 'Subscription',
+                amount: renewalPayment.amount,
+                method: 'Razorpay Autopay',
+                newExpiry: newExpiry,
+                isRenewal: true,
+                actedBy: 'USER'
+              }),
+              ipAddress: req.ip || req.socket?.remoteAddress
+            }
+          }).catch(() => {});
 
           console.log(`[Autopay Renewal Successful] User ${targetUser.email} extended to ${newExpiry.toISOString()}`);
         }

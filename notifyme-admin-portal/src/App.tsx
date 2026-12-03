@@ -57,29 +57,95 @@ interface TagType {
   createdAt: string;
 }
 
+const ADMIN_ONLY_AUDIT_ACTIONS = new Set([
+    'GRANT_PREMIUM',
+    'REVOKE_PREMIUM',
+    'BLOCK_USER',
+    'UNBLOCK_USER',
+    'DELETE_USER',
+    'ANNOUNCEMENT_CREATED',
+    'ANNOUNCEMENT_DELETED',
+    'PHYSICAL_QR_STICKER_DISPATCHED',
+    'PHYSICAL_QR_STICKER_STATUS_UPDATED',
+    'PHYSICAL_QR_STICKER_DISPATCH_REVERTED',
+    'PHYSICAL_QR_STICKER_RENEWAL_SKIPPED',
+    'TICKET_STATUS_UPDATED'
+]);
+
 const formatAuditLogMessage = (log: any) => {
-    let actor = 'System';
-    if (log.adminId && log.adminId !== 'SYSTEM') {
-        actor = log.adminId.length > 20 ? 'User' : `Admin (${log.adminId.substring(0, 8)})`;
-    }
-    
     let detailsObj: any = {};
     try {
-        if (log.details && log.details.startsWith('{')) detailsObj = JSON.parse(log.details);
+        if (log.details && typeof log.details === 'string' && log.details.trim().startsWith('{')) {
+            detailsObj = JSON.parse(log.details);
+        }
     } catch (e) {}
 
-    let humanAction = log.action.replace(/_/g, ' ');
-    const nameStr = detailsObj.name ? ` (${detailsObj.name})` : '';
-    
-    if (log.action === 'QR_ACTIVATED') humanAction = `Activated tag ${detailsObj.tagId || ''}${nameStr}`;
-    if (log.action === 'QR_PAUSED') humanAction = `Paused tag ${detailsObj.tagId || ''}${nameStr}`;
-    if (log.action === 'QR_DELETED') humanAction = `Deleted tag ${detailsObj.tagId || ''}${nameStr}`;
-    if (log.action === 'QR_CREATED') humanAction = `Created new tag "${detailsObj.name || ''}" (${detailsObj.tagId || ''})`;
-    if (log.action === 'QR_SCANNED') {
+    const action = String(log.action || '');
+    const actorUser = log.actorUser || null;
+    const isAdminAction =
+        detailsObj.actedBy === 'ADMIN' ||
+        ADMIN_ONLY_AUDIT_ACTIONS.has(action) ||
+        Boolean(detailsObj.adminEmail && !action.startsWith('USER_'));
+
+    let actor = 'System';
+    if (action === 'QR_SCANNED') {
         actor = 'Anonymous Scanner';
-        humanAction = `Scanned a tag (Device: ${detailsObj.userAgent ? detailsObj.userAgent.split(' ')[0] : 'Unknown'})`;
+    } else if (log.adminId === 'SYSTEM' || (!log.adminId && !isAdminAction)) {
+        actor = 'System';
+    } else if (isAdminAction) {
+        const adminLabel = detailsObj.adminName || detailsObj.adminEmail || actorUser?.name || actorUser?.email;
+        actor = adminLabel ? `Master Admin (${adminLabel})` : 'Master Admin';
+    } else if (detailsObj.method === 'Razorpay Autopay') {
+        const userLabel = actorUser?.name || actorUser?.email;
+        actor = userLabel ? `User · Autopay (${userLabel})` : 'User (Autopay)';
+    } else {
+        const userLabel = actorUser?.name || actorUser?.email;
+        actor = userLabel ? `User (${userLabel})` : 'User';
     }
-    if (log.action === 'QR_RENAMED') {
+
+    let humanAction = action.replace(/_/g, ' ');
+    const nameStr = detailsObj.name ? ` (${detailsObj.name})` : '';
+    const planLabel = detailsObj.planName || detailsObj.grantType || '';
+    const expiryLabel = detailsObj.newExpiry
+        ? ` · Expires ${new Date(detailsObj.newExpiry).toLocaleDateString()}`
+        : '';
+
+    if (action === 'GRANT_PREMIUM') {
+        if (detailsObj.isRenewal || detailsObj.extended) {
+            humanAction = `Renewed subscription${planLabel ? ` "${planLabel}"` : ''} by Admin${expiryLabel}`;
+        } else {
+            humanAction = `Assigned subscription${planLabel ? ` "${planLabel}"` : ''} by Admin${expiryLabel}`;
+        }
+    } else if (action === 'REVOKE_PREMIUM') {
+        humanAction = `Revoked subscription${planLabel ? ` "${planLabel}"` : ''} by Admin`;
+    } else if (action === 'USER_RENEWED_SUBSCRIPTION') {
+        const via = detailsObj.method ? ` via ${detailsObj.method}` : '';
+        humanAction = `Renewed subscription${planLabel ? ` "${planLabel}"` : ''} by User${via}${expiryLabel}`;
+    } else if (action === 'USER_SUBSCRIBED' || action === 'USER_IAP_SUBSCRIBED') {
+        const via = detailsObj.method ? ` via ${detailsObj.method}` : '';
+        humanAction = `Subscribed${planLabel ? ` to "${planLabel}"` : ''} by User${via}${expiryLabel}`;
+    } else if (action === 'DELIVERY_ADDRESS_UPDATED') {
+        const loc = [detailsObj.city, detailsObj.pincode].filter(Boolean).join(' - ');
+        humanAction = `Saved QR sticker delivery address${loc ? ` (${loc})` : ''}`;
+    } else if (action === 'PHYSICAL_QR_STICKER_DISPATCHED') {
+        humanAction = `Dispatched physical QR sticker${detailsObj.orderNumber ? ` (#${detailsObj.orderNumber})` : ''}`;
+    } else if (action === 'PHYSICAL_QR_STICKER_RENEWAL_SKIPPED') {
+        humanAction = `Marked renewal QR sticker as No Sticker Needed${detailsObj.orderNumber ? ` (#${detailsObj.orderNumber})` : ''}`;
+    } else if (action === 'PHYSICAL_QR_STICKER_STATUS_UPDATED') {
+        humanAction = `Updated sticker delivery status${detailsObj.newStatus ? ` to "${detailsObj.newStatus}"` : ''}`;
+    } else if (action === 'PHYSICAL_QR_STICKER_DISPATCH_REVERTED') {
+        humanAction = `Reverted QR sticker dispatch${detailsObj.orderNumber ? ` (#${detailsObj.orderNumber})` : ''}`;
+    } else if (action === 'QR_ACTIVATED') {
+        humanAction = `Activated tag ${detailsObj.tagId || ''}${nameStr}`;
+    } else if (action === 'QR_PAUSED') {
+        humanAction = `Paused tag ${detailsObj.tagId || ''}${nameStr}`;
+    } else if (action === 'QR_DELETED') {
+        humanAction = `Deleted tag ${detailsObj.tagId || ''}${nameStr}`;
+    } else if (action === 'QR_CREATED') {
+        humanAction = `Created new tag "${detailsObj.name || ''}" (${detailsObj.tagId || ''})`;
+    } else if (action === 'QR_SCANNED') {
+        humanAction = `Scanned a tag (Device: ${detailsObj.userAgent ? detailsObj.userAgent.split(' ')[0] : 'Unknown'})`;
+    } else if (action === 'QR_RENAMED') {
         if (detailsObj.status === 'paused') {
             humanAction = `Paused tag ${detailsObj.tagId || ''}${nameStr}`;
         } else if (detailsObj.status === 'active') {
@@ -89,12 +155,29 @@ const formatAuditLogMessage = (log: any) => {
         } else {
             humanAction = `Updated tag settings for ${detailsObj.tagId || ''}${nameStr}`;
         }
+    } else if (action === 'USER_LOGIN_GOOGLE') {
+        humanAction = 'Logged in via Google';
+    } else if (action === 'USER_LOGIN_APPLE') {
+        humanAction = 'Logged in via Apple';
+    } else if (action.includes('LOGIN')) {
+        humanAction = 'Logged in successfully';
+    } else if (action.includes('LOGOUT')) {
+        humanAction = 'Logged out';
+    } else if (action === 'ACCOUNT_CREATED') {
+        humanAction = 'Account was created';
+    } else if (action === 'PROFILE_UPDATED' || action === 'UPDATE_PROFILE') {
+        humanAction = 'Updated profile details';
+    } else if (action === 'PASSWORD_CHANGED' || action === 'PASSWORD_RESET') {
+        humanAction = 'Changed account password';
+    } else if (action === 'BLOCK_USER') {
+        humanAction = 'Blocked user account';
+    } else if (action === 'UNBLOCK_USER') {
+        humanAction = 'Unblocked user account';
+    } else if (action === 'ANNOUNCEMENT_CREATED') {
+        humanAction = `Created announcement "${detailsObj.title || ''}" (${detailsObj.targetAudience || 'ALL'})`;
+    } else if (action === 'ANNOUNCEMENT_DELETED') {
+        humanAction = `Deleted announcement (${detailsObj.title || detailsObj.id || ''})`;
     }
-    
-    if (log.action.includes('LOGIN')) humanAction = `Logged in successfully`;
-    if (log.action === 'ACCOUNT_CREATED') humanAction = `Account was created`;
-    if (log.action === 'ANNOUNCEMENT_CREATED') humanAction = `Created announcement "${detailsObj.title || ''}" (${detailsObj.targetAudience || 'ALL'})`;
-    if (log.action === 'ANNOUNCEMENT_DELETED') humanAction = `Deleted announcement (${detailsObj.title || detailsObj.id || ''})`;
 
     return { actor, humanAction };
 };
@@ -326,6 +409,9 @@ function App() {
         };
         setSelectedUser(updatedUser);
         setUsers(prev => prev.map(u => u.id === selectedUser.id ? updatedUser : u));
+        axios.get(`${API_BASE}/auth/users/${selectedUser.id}/audit-logs`)
+          .then(auditRes => setSelectedUserAuditLogs(Array.isArray(auditRes.data) ? auditRes.data : []))
+          .catch(() => {});
         alert(`Successfully assigned subscription to user.`);
     } catch (err: any) {
         console.error(err);
@@ -340,6 +426,9 @@ function App() {
           const updatedUser: UserType = { ...selectedUser, isPremium: false, subscriptionId: undefined, subscription: undefined, premiumGrantType: undefined, premiumExpiresAt: undefined };
           setSelectedUser(updatedUser);
           setUsers(prev => prev.map(u => u.id === selectedUser.id ? updatedUser : u));
+          axios.get(`${API_BASE}/auth/users/${selectedUser.id}/audit-logs`)
+            .then(auditRes => setSelectedUserAuditLogs(Array.isArray(auditRes.data) ? auditRes.data : []))
+            .catch(() => {});
           alert('Successfully revoked subscription.');
       } catch (err: any) {
           console.error(err);
@@ -427,6 +516,22 @@ function App() {
         delete axios.defaults.headers.common['Authorization'];
     }
   }, [token]);
+
+  const refreshUsersAndSubscriptions = async () => {
+    if (!token) return;
+    try {
+      const [userRes, subRes] = await Promise.allSettled([
+        axios.get(`${API_BASE}/auth/users`),
+        axios.get(`${API_BASE}/subscriptions/admin/all`)
+      ]);
+      if (userRes.status === 'fulfilled' && Array.isArray(userRes.value.data)) {
+        setUsers(userRes.value.data);
+      }
+      if (subRes.status === 'fulfilled' && Array.isArray(subRes.value.data)) {
+        setSubscriptions(subRes.value.data);
+      }
+    } catch {}
+  };
 
   const fetchData = async () => {
     if (!token) return;
@@ -676,7 +781,7 @@ const handleLogout = async () => {
           <button className={`nav-item ${activeTab === 'dashboard' ? 'active' : ''}`} onClick={() => { setActiveTab('dashboard'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'dashboard' ? '#4f46e5' : '#94a3b8' }}>
             <Activity size={20} /> Dashboard Overview
           </button>
-          <button className={`nav-item ${activeTab === 'users' ? 'active' : ''}`} onClick={() => { setActiveTab('users'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'users' ? '#4f46e5' : '#94a3b8' }}>
+          <button className={`nav-item ${activeTab === 'users' ? 'active' : ''}`} onClick={() => { setActiveTab('users'); setMobileMenuOpen(false); refreshUsersAndSubscriptions(); }} style={{ color: activeTab === 'users' ? '#4f46e5' : '#94a3b8' }}>
             <Users size={20} /> User Management
           </button>
           <button className={`nav-item ${activeTab === 'tags' ? 'active' : ''}`} onClick={() => { setActiveTab('tags'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'tags' ? '#4f46e5' : '#94a3b8' }}>
@@ -688,7 +793,7 @@ const handleLogout = async () => {
           <button className={`nav-item ${activeTab === 'subscriptions' ? 'active' : ''}`} onClick={() => { setActiveTab('subscriptions'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'subscriptions' ? '#4f46e5' : '#94a3b8' }}>
             <DollarSign size={20} /> Subscriptions
           </button>
-          <button className={`nav-item ${activeTab === 'subscription-list' ? 'active' : ''}`} onClick={() => { setActiveTab('subscription-list'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'subscription-list' ? '#4f46e5' : '#94a3b8' }}>
+          <button className={`nav-item ${activeTab === 'subscription-list' ? 'active' : ''}`} onClick={() => { setActiveTab('subscription-list'); setMobileMenuOpen(false); refreshUsersAndSubscriptions(); }} style={{ color: activeTab === 'subscription-list' ? '#4f46e5' : '#94a3b8' }}>
             <CreditCard size={20} /> Subscription List
           </button>
           <button className={`nav-item ${activeTab === 'physical-orders' ? 'active' : ''}`} onClick={() => { setPhysicalOrdersInitialSearch(''); setActiveTab('physical-orders'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'physical-orders' ? '#4f46e5' : '#94a3b8' }}>
@@ -1034,18 +1139,25 @@ const handleLogout = async () => {
                                                                   const p = subscriptions.find((sub: any) => sub.id === val);
                                                                   if (p) {
                                                                       const d = new Date();
-                                                                      const months = p.durationMonths !== undefined ? p.durationMonths : (p.billingPeriod === 'yearly' ? 12 : 1);
-                                                                      if (months > 0) {
-                                                                          d.setMonth(d.getMonth() + months);
+                                                                      if (p.durationMonths === -3 || p.billingPeriod === '3_days') {
+                                                                          d.setDate(d.getDate() + 3);
                                                                           setGrantPremiumExpiry(d.toISOString().split('T')[0]);
                                                                       } else {
-                                                                          setGrantPremiumExpiry('');
+                                                                          const months = p.durationMonths !== undefined ? p.durationMonths : (p.billingPeriod === 'yearly' ? 12 : 1);
+                                                                          if (months > 0) {
+                                                                              d.setMonth(d.getMonth() + months);
+                                                                              setGrantPremiumExpiry(d.toISOString().split('T')[0]);
+                                                                          } else {
+                                                                              setGrantPremiumExpiry('');
+                                                                          }
                                                                       }
                                                                   }
                                                               }} style={{ padding: '6px', borderRadius: '6px', border: '1px solid #cbd5e1', flex: 1, fontSize: '12px' }}>
                                                                   <option value="">-- Select Subscription Plan --</option>
                                                                   {subscriptions.map(p => {
-                                                                      const durationLabel = (p.durationMonths === 12 || p.billingPeriod === 'yearly') 
+                                                                      const durationLabel = (p.durationMonths === -3 || p.billingPeriod === '3_days')
+                                                                          ? '3 Days'
+                                                                          : (p.durationMonths === 12 || p.billingPeriod === 'yearly') 
                                                                           ? '1 Year' 
                                                                           : (p.durationMonths === 0 || p.billingPeriod === 'lifetime') 
                                                                           ? 'Lifetime' 
@@ -1450,10 +1562,10 @@ const handleLogout = async () => {
                                               
                                               switch(auditLogCategoryFilter) {
                                                   case 'Authentication': return actionLower.includes('login') || actionLower.includes('logout') || actionLower.includes('account');
-                                                  case 'Profile': return actionLower.includes('profile');
+                                                  case 'Profile': return actionLower.includes('profile') || actionLower.includes('delivery_address');
                                                   case 'QR Codes': return actionLower.includes('qr_');
-                                                  case 'Subscription': return actionLower.includes('subscrib');
-                                                  case 'Security': return actionLower.includes('password') || actionLower.includes('mfa') || actionLower.includes('block');
+                                                  case 'Subscription': return actionLower.includes('subscrib') || actionLower.includes('premium') || actionLower.includes('renew') || actionLower.includes('sticker') || actionLower.includes('delivery_address');
+                                                  case 'Security': return actionLower.includes('password') || actionLower.includes('mfa') || actionLower.includes('block') || actionLower.includes('session');
                                                   case 'Support': return actionLower.includes('ticket');
                                                   default: return true;
                                               }

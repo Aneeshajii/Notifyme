@@ -197,12 +197,25 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
             }
         }
 
+        const priorVerifyPayments = await prisma.payment.count({
+            where: { userId: req.user.id, status: 'completed', id: { not: payment.id } }
+        }).catch(() => 0);
+        const isVerifyRenewal = priorVerifyPayments > 0 || Boolean(existingUser?.premiumExpiresAt);
+
         await prisma.auditLog.create({
             data: {
                 adminId: req.user.id,
-                action: 'USER_SUBSCRIBED',
+                action: isVerifyRenewal ? 'USER_RENEWED_SUBSCRIPTION' : 'USER_SUBSCRIBED',
                 entityId: req.user.id,
-                details: JSON.stringify({ planId: payment.subscriptionPlanId }),
+                details: JSON.stringify({
+                    planId: payment.subscriptionPlanId,
+                    planName: plan?.name || 'Subscription',
+                    amount: payment.amount,
+                    method: 'Razorpay',
+                    newExpiry: expiresAt,
+                    isRenewal: isVerifyRenewal,
+                    actedBy: 'USER'
+                }),
                 ipAddress: req.ip || req.socket.remoteAddress
             }
         });
@@ -313,12 +326,25 @@ router.post('/in-app-purchase', verifyToken, async (req, res) => {
             }
         }
 
+        const priorIapPayments = await prisma.payment.count({
+            where: { userId: req.user.id, status: 'completed', id: { not: iapPayment.id } }
+        }).catch(() => 0);
+        const isIapRenewal = priorIapPayments > 0 || Boolean(existingUser?.premiumExpiresAt);
+
         await prisma.auditLog.create({
             data: {
                 adminId: req.user.id,
-                action: 'USER_IAP_SUBSCRIBED',
+                action: isIapRenewal ? 'USER_RENEWED_SUBSCRIPTION' : 'USER_IAP_SUBSCRIBED',
                 entityId: req.user.id,
-                details: JSON.stringify({ planId: plan.id, price: plan.price }),
+                details: JSON.stringify({
+                    planId: plan.id,
+                    planName: plan.name,
+                    price: plan.price,
+                    method: `In-App Purchase (${storePlatform || 'Mobile'})`,
+                    newExpiry: expiresAt,
+                    isRenewal: isIapRenewal,
+                    actedBy: 'USER'
+                }),
                 ipAddress: req.ip || req.socket.remoteAddress
             }
         });
@@ -369,12 +395,25 @@ router.post('/activate', verifyToken, async (req, res) => {
             data: { status: 'completed' }
         });
 
+        const priorVerifyPayments = await prisma.payment.count({
+            where: { userId: req.user.id, status: 'completed', id: { not: payment.id } }
+        }).catch(() => 0);
+        const isVerifyRenewal = priorVerifyPayments > 0 || Boolean(user?.premiumExpiresAt);
+
         await prisma.auditLog.create({
             data: {
                 adminId: req.user.id,
-                action: 'USER_SUBSCRIBED',
+                action: isVerifyRenewal ? 'USER_RENEWED_SUBSCRIPTION' : 'USER_SUBSCRIBED',
                 entityId: req.user.id,
-                details: JSON.stringify({ planId: payment.subscriptionPlanId }),
+                details: JSON.stringify({
+                    planId: payment.subscriptionPlanId,
+                    planName: plan?.name || 'Subscription',
+                    amount: payment.amount,
+                    method: 'Razorpay',
+                    newExpiry: expiresAt,
+                    isRenewal: isVerifyRenewal,
+                    actedBy: 'USER'
+                }),
                 ipAddress: req.ip || req.socket.remoteAddress
             }
         });
@@ -923,6 +962,21 @@ router.post('/delivery-address', verifyToken, async (req, res) => {
         } catch (notifErr) {
             console.warn('Could not create delivery address notification:', notifErr.message);
         }
+
+        await prisma.auditLog.create({
+            data: {
+                adminId: req.user.id,
+                action: 'DELIVERY_ADDRESS_UPDATED',
+                entityId: req.user.id,
+                details: JSON.stringify({
+                    city: trimmedCity,
+                    pincode: trimmedPincode,
+                    orderNumber: order?.orderNumber || null,
+                    actedBy: 'USER'
+                }),
+                ipAddress: req.ip || req.socket?.remoteAddress
+            }
+        }).catch(() => {});
 
         res.json({
             success: true,
