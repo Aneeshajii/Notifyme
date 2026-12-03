@@ -160,11 +160,52 @@ const authorizeUpload = async (req, res, next) => {
     }
 };
 
+// Inspect file header magic bytes to reject spoofed/renamed non-media payloads
+function hasValidMediaSignature(filePath) {
+    try {
+        const fd = fs.openSync(filePath, 'r');
+        const buf = Buffer.alloc(16);
+        const bytesRead = fs.readSync(fd, buf, 0, 16, 0);
+        fs.closeSync(fd);
+        if (bytesRead < 4) return false;
+
+        // JPEG: FF D8 FF
+        if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+        // PNG: 89 50 4E 47 0D 0A 1A 0A
+        if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true;
+        // GIF: GIF87a / GIF89a
+        if (buf.slice(0, 4).toString('ascii') === 'GIF8') return true;
+        // RIFF (WEBP / WAV)
+        if (buf.slice(0, 4).toString('ascii') === 'RIFF') return true;
+        // MP3 (ID3 tag or MPEG sync frame FF FB / FF F3 / FF F2)
+        if (buf.slice(0, 3).toString('ascii') === 'ID3') return true;
+        if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) return true;
+        // OGG (OggS)
+        if (buf.slice(0, 4).toString('ascii') === 'OggS') return true;
+        // WebM / Matroska (1A 45 DF A3)
+        if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return true;
+        // MP4 / M4A / HEIC / QuickTime ('ftyp' at offset 4)
+        if (bytesRead >= 8 && buf.slice(4, 8).toString('ascii') === 'ftyp') return true;
+        // FLAC (fLaC) / AMR (#!AMR)
+        if (buf.slice(0, 4).toString('ascii') === 'fLaC') return true;
+        if (bytesRead >= 5 && buf.slice(0, 5).toString('ascii') === '#!AMR') return true;
+
+        return false;
+    } catch {
+        return false;
+    }
+}
+
 // POST /api/messages/upload
 router.post('/upload', uploadRateLimiter, authorizeUpload, upload.single('media'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
+        }
+
+        if (!hasValidMediaSignature(req.file.path)) {
+            fs.unlink(req.file.path, () => {});
+            return res.status(400).json({ error: 'Invalid file signature. Uploaded file is not a supported image or audio format.' });
         }
         
         // Helper to upload to Cloudinary and delete local file

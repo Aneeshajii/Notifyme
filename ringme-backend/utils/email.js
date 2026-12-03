@@ -6,11 +6,11 @@ const sendVerificationEmail = async (user) => {
     const token = jwt.sign(
         { userId: user.id, email: user.email, type: 'email_verification' },
         JWT_SECRET,
-        { expiresIn: '24h' }
+        { expiresIn: '1h' }
     );
 
     const WEB_URL = process.env.WEB_URL && !process.env.WEB_URL.includes('localhost') ? process.env.WEB_URL : 'https://notifymehh.vercel.app';
-    const verificationUrl = `${WEB_URL}/verify-email?token=${token}`;
+    const verificationUrl = `${WEB_URL}/verify-email#token=${token}`;
 
     const htmlContent = `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">

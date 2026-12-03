@@ -198,26 +198,42 @@ const generateTokens = (user) => {
     return { accessToken, refreshToken };
 };
 
+// Single-use handoff token jti cache (prevents replay within the 60s window)
+const consumedHandoffJtis = new Map();
+function consumeHandoffJti(jti) {
+    const now = Date.now();
+    for (const [k, exp] of consumedHandoffJtis.entries()) {
+        if (exp <= now) consumedHandoffJtis.delete(k);
+    }
+    if (consumedHandoffJtis.has(jti)) return false;
+    consumedHandoffJtis.set(jti, now + 2 * 60 * 1000);
+    return true;
+}
+
 // POST /api/auth/web-handoff
 router.post('/web-handoff', verifyToken, async (req, res) => {
     try {
-        const payload = { id: req.user.id, handoff: true };
-        const handoffToken = jwt.sign(payload, JWT_SECRET, { expiresIn: '1m' }); 
+        const jti = crypto.randomBytes(16).toString('hex');
+        const payload = { id: req.user.id, handoff: true, jti };
+        const handoffToken = jwt.sign(payload, JWT_SECRET, { expiresIn: '1m' });
         res.json({ handoffToken });
     } catch (e) {
         res.status(500).json({ message: 'Failed to generate handoff token' });
     }
 });
 
-// POST /api/auth/web-handoff/exchange
+// POST /api/auth/web-handoff/exchange (Strictly single-use)
 router.post('/web-handoff/exchange', async (req, res) => {
     try {
         const { handoffToken } = req.body;
         if (!handoffToken) return res.status(400).json({ message: 'Missing token' });
 
         const decoded = jwt.verify(handoffToken, JWT_SECRET);
-        if (!decoded.handoff) {
+        if (!decoded.handoff || !decoded.jti) {
             return res.status(400).json({ message: 'Invalid token type' });
+        }
+        if (!consumeHandoffJti(decoded.jti)) {
+            return res.status(401).json({ message: 'Handoff token has already been used.' });
         }
 
         let user = await prisma.user.findUnique({ 

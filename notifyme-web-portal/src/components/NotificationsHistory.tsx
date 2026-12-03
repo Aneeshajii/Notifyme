@@ -4,6 +4,29 @@ import axios from 'axios';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
+function getSafeActionUrl(rawUrl?: string | null): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  // Allow internal app-relative routes
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    const isApproved =
+      host === 'getnotifye.com' ||
+      host.endsWith('.getnotifye.com') ||
+      host === 'notifymehh.vercel.app' ||
+      /^getnotifye[a-z0-9-]*\.vercel\.app$/i.test(host) ||
+      host === 'play.google.com' ||
+      host === 'apps.apple.com';
+    return isApproved ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function NotificationsHistory() {
   const [notifications, setNotifications] = useState<any[]>([]);
   const [activeAnnouncements, setActiveAnnouncements] = useState<any[]>([]);
@@ -84,11 +107,15 @@ export default function NotificationsHistory() {
                 </div>
                 <p style={{ color: '#4338ca', fontSize: '14px', margin: 0 }}>{ann.description}</p>
               </div>
-              {ann.actionUrl && (
-                <a href={ann.actionUrl} target="_blank" rel="noopener noreferrer" style={{ padding: '8px 16px', background: '#4f46e5', color: 'white', borderRadius: '8px', fontWeight: '600', fontSize: '13px', textDecoration: 'none', whiteSpace: 'nowrap' }}>
-                  {ann.actionButtonText || 'Learn More'}
-                </a>
-              )}
+              {(() => {
+                const safeHref = getSafeActionUrl(ann.actionUrl);
+                if (!safeHref) return null;
+                return (
+                  <a href={safeHref} target="_blank" rel="noopener noreferrer" style={{ padding: '8px 16px', background: '#4f46e5', color: 'white', borderRadius: '8px', fontWeight: '600', fontSize: '13px', textDecoration: 'none', whiteSpace: 'nowrap' }}>
+                    {ann.actionButtonText || 'Learn More'}
+                  </a>
+                );
+              })()}
             </div>
           ))}
         </div>

@@ -6,6 +6,31 @@ const { verifyToken, requireRole } = require('../middleware/auth');
 
 const verifyMasterAdmin = [verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin')];
 
+function validateApprovedActionUrl(rawUrl) {
+    if (rawUrl === undefined || rawUrl === null || String(rawUrl).trim() === '') return { valid: true, value: null };
+    const trimmed = String(rawUrl).trim();
+    // Allow internal app-relative paths
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return { valid: true, value: trimmed };
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'https:') return { valid: false, error: 'Announcement actionUrl must use HTTPS.' };
+        const host = parsed.hostname.toLowerCase();
+        const isApproved =
+            host === 'getnotifye.com' ||
+            host.endsWith('.getnotifye.com') ||
+            host === 'notifymehh.vercel.app' ||
+            /^getnotifye[a-z0-9-]*\.vercel\.app$/i.test(host) ||
+            host === 'play.google.com' ||
+            host === 'apps.apple.com';
+        if (!isApproved) {
+            return { valid: false, error: 'Announcement actionUrl host is not in the approved HTTPS domain list.' };
+        }
+        return { valid: true, value: parsed.toString() };
+    } catch {
+        return { valid: false, error: 'Invalid announcement actionUrl format.' };
+    }
+}
+
 // === ADMIN ROUTES ===
 
 // Create Announcement
@@ -15,6 +40,11 @@ router.post('/admin', verifyMasterAdmin, async (req, res) => {
         deliveryTypes, targetAudience, selectedUsers, publishAt, expiresAt
     } = req.body;
 
+    const urlCheck = validateApprovedActionUrl(actionUrl);
+    if (!urlCheck.valid) {
+        return res.status(400).json({ error: urlCheck.error });
+    }
+
     try {
         const announcement = await prisma.announcement.create({
             data: {
@@ -22,7 +52,7 @@ router.post('/admin', verifyMasterAdmin, async (req, res) => {
                 description,
                 imageUrl,
                 actionButtonText,
-                actionUrl,
+                actionUrl: urlCheck.value,
                 deliveryTypes: JSON.stringify(deliveryTypes || []),
                 targetAudience: targetAudience || 'ALL',
                 selectedUsers: selectedUsers ? JSON.stringify(selectedUsers) : null,

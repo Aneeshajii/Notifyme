@@ -252,34 +252,44 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
     }
   };
 
+  const ALLOWED_UPI_SCHEMES = ['upi://', 'tez://', 'phonepe://', 'paytmmp://', 'gpay://', 'bhim://', 'intent://'];
+
   const handleShouldStartLoad = (request: any) => {
     const { url } = request;
-    if (!url) return false;
+    if (!url || typeof url !== 'string') return false;
 
-    // Normal web traffic stays inside WebView
-    if (
-      url.startsWith('https://') ||
-      url.startsWith('http://') ||
-      url.startsWith('about:blank') ||
-      url.startsWith('data:')
-    ) {
+    // Allow strictly HTTPS checkout/3DS pages and initial about:blank document inside WebView
+    if (url.startsWith('https://') || url === 'about:blank') {
       return true;
     }
 
-    // Native payment app deep links (UPI, PhonePe, GPay, Paytm, etc.)
+    // Explicitly block insecure HTTP, data:, javascript:, and file: URLs
+    if (/^(http|data|javascript|file):/i.test(url)) {
+      return false;
+    }
+
+    // Allow only known UPI/payment app deep links
+    const lowerUrl = url.toLowerCase();
+    if (!ALLOWED_UPI_SCHEMES.some((scheme) => lowerUrl.startsWith(scheme))) {
+      return false;
+    }
+
     Linking.canOpenURL(url)
       .then((supported) => {
         if (supported) {
           Linking.openURL(url);
-        } else if (url.startsWith('intent://')) {
+        } else if (lowerUrl.startsWith('intent://')) {
           const fallback = url.match(/browser_fallback_url=([^;&]+)/);
           if (fallback && fallback[1]) {
-            Linking.openURL(decodeURIComponent(fallback[1]));
+            const decodedFallback = decodeURIComponent(fallback[1]);
+            if (decodedFallback.startsWith('https://')) {
+              Linking.openURL(decodedFallback);
+            }
           }
         }
       })
       .catch((err) => {
-        console.warn('Error launching payment app deep link:', err);
+        if (__DEV__) console.warn('Error launching payment app deep link:', err);
       });
 
     return false;
@@ -335,14 +345,14 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
             )}
             <WebView
               ref={webViewRef}
-              originWhitelist={['*']}
-              source={{ html: checkoutHtml }}
+              originWhitelist={['https://*', 'about:blank', 'upi://*', 'tez://*', 'phonepe://*', 'paytmmp://*', 'gpay://*', 'bhim://*', 'intent://*']}
+              source={{ html: checkoutHtml, baseUrl: 'https://checkout.razorpay.com' }}
               onMessage={handleMessage}
               onShouldStartLoadWithRequest={handleShouldStartLoad}
               onLoadEnd={() => setWebViewLoading(false)}
               javaScriptEnabled={true}
               domStorageEnabled={true}
-              mixedContentMode="always"
+              mixedContentMode="never"
               allowsInlineMediaPlayback={true}
               style={styles.webView}
             />

@@ -26,14 +26,10 @@ const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
 
 const ICE_CACHE_KEY = 'getnotifye_ice_servers_v1';
 
+// Do NOT persist TURN credentials in localStorage; keep ICE config strictly in-memory for the active session
 const loadCachedIceServers = (): RTCIceServer[] => {
   try {
-    const raw = localStorage.getItem(ICE_CACHE_KEY);
-    if (!raw) return DEFAULT_ICE_SERVERS;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed?.iceServers) && parsed.iceServers.length > 0 && Date.now() - (parsed.ts || 0) < 3600 * 1000) {
-      return parsed.iceServers;
-    }
+    localStorage.removeItem(ICE_CACHE_KEY);
   } catch {}
   return DEFAULT_ICE_SERVERS;
 };
@@ -461,9 +457,6 @@ function ScannerProfile() {
     iceServersPromiseRef.current = axios.get(`${API_BASE}/calls/ice-servers`).then((res) => {
       if (Array.isArray(res.data?.iceServers) && res.data.iceServers.length > 0) {
         iceServersRef.current = res.data.iceServers;
-        try {
-          localStorage.setItem(ICE_CACHE_KEY, JSON.stringify({ iceServers: res.data.iceServers, ts: Date.now() }));
-        } catch {}
       }
     }).catch(() => {});
 
@@ -1300,6 +1293,18 @@ function ScannerProfile() {
       const inputEl = e.target;
       if (inputEl.files && inputEl.files[0]) {
           const file = inputEl.files[0];
+          const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+          const isAllowedType = file.type.startsWith('image/') || file.type.startsWith('audio/');
+          if (!isAllowedType) {
+              alert('Unsupported file type. Only image and audio files are allowed.');
+              inputEl.value = '';
+              return;
+          }
+          if (file.size > MAX_UPLOAD_BYTES) {
+              alert('File is too large. Maximum allowed size is 20 MB.');
+              inputEl.value = '';
+              return;
+          }
           const isAudio = file.type.startsWith('audio/');
           setIsSendingMsg(true);
           try {

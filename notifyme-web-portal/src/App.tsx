@@ -43,14 +43,10 @@ const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
 
 const WEB_ICE_CACHE_KEY = 'getnotifye_ice_servers_v1';
 
+// Do NOT persist TURN credentials in localStorage; keep ICE config strictly in-memory for the active session
 const loadCachedWebIceServers = (): RTCIceServer[] => {
   try {
-    const raw = localStorage.getItem(WEB_ICE_CACHE_KEY);
-    if (!raw) return DEFAULT_ICE_SERVERS;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed?.iceServers) && parsed.iceServers.length > 0 && Date.now() - (parsed.ts || 0) < 3600 * 1000) {
-      return parsed.iceServers;
-    }
+    localStorage.removeItem(WEB_ICE_CACHE_KEY);
   } catch {}
   return DEFAULT_ICE_SERVERS;
 };
@@ -232,10 +228,14 @@ function App() {
   useEffect(() => {
     const handleUrlParams = async () => {
       const urlParams = new URLSearchParams(window.location.search);
-      const handoffToken = urlParams.get('handoff');
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+      const handoffToken = hashParams.get('handoff') || urlParams.get('handoff');
       const isSubRoute = window.location.pathname.includes('/account/subscriptions') || urlParams.get('tab') === 'subscriptions';
 
       if (handoffToken) {
+        // Immediately scrub handoff token from browser URL/history BEFORE network exchange
+        const cleanUrl = window.location.protocol + "//" + window.location.host + window.location.pathname + '#subscriptions';
+        window.history.replaceState({ path: cleanUrl }, '', cleanUrl);
         setIsCheckingSession(true);
         try {
           const res = await axios.post(`${API_BASE}/auth/web-handoff/exchange`, { handoffToken });
@@ -249,9 +249,6 @@ function App() {
             fetchTagsAndMessages(res.data.user.id);
           }
 
-          // Clear query params to not leave token in URL
-          const newUrl = window.location.protocol + "//" + window.location.host + window.location.pathname + '#subscriptions';
-          window.history.replaceState({path:newUrl}, '', newUrl);
           sessionStorage.setItem('isFromMobileApp', 'true');
           setActiveTabState('subscriptions');
         } catch (e) {
@@ -574,9 +571,6 @@ function urlBase64ToUint8Array(base64String: string) {
     axios.get(`${API_BASE}/calls/ice-servers`).then((res) => {
       if (Array.isArray(res.data?.iceServers) && res.data.iceServers.length > 0) {
         webIceServersRef.current = res.data.iceServers;
-        try {
-          localStorage.setItem(WEB_ICE_CACHE_KEY, JSON.stringify({ iceServers: res.data.iceServers, ts: Date.now() }));
-        } catch {}
       }
     }).catch(() => {});
 

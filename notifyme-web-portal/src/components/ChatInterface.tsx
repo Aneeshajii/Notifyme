@@ -470,6 +470,17 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
         const inputEl = e.target;
         if (!inputEl.files || !inputEl.files[0]) return;
         const file = inputEl.files[0];
+        const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+        if (!file.type.startsWith('image/') && !file.type.startsWith('audio/')) {
+            alert('Unsupported file type. Only image and audio files are allowed.');
+            inputEl.value = '';
+            return;
+        }
+        if (file.size > MAX_UPLOAD_BYTES) {
+            alert('File is too large. Maximum allowed size is 20 MB.');
+            inputEl.value = '';
+            return;
+        }
         const isAudio = file.type.startsWith('audio/');
         if (!handleFeatureCheck(isAudio ? 'allowVoiceNotes' : 'allowImageUpload', isAudio ? 'Voice Notes' : 'Image Sharing')) {
             inputEl.value = '';

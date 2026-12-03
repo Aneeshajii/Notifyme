@@ -708,7 +708,7 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
             await CallAudioRouter.setSpeaker(speakerOn);
           }
         } catch (e) {
-          console.log('[WebRTC Engine RN] CallAudioRouter failed:', e);
+          if (__DEV__) console.log('[WebRTC Engine RN] CallAudioRouter failed:', e);
         }
       }
       return;
@@ -727,7 +727,7 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
         });
       }
     } catch (e) {
-      console.log('[WebRTC Engine RN] Audio mode setup skipped:', e);
+      if (__DEV__) console.log('[WebRTC Engine RN] Audio mode setup skipped:', e);
     }
   };
 
@@ -741,7 +741,7 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
     while (pendingCandidatesRNRef.current.length > 0) {
       const cand = pendingCandidatesRNRef.current.shift();
       if (cand) {
-        console.log('[WebRTC Engine RN] Flushing queued candidate to WebView engine');
+        if (__DEV__) console.log('[WebRTC Engine RN] Flushing queued candidate to WebView engine');
         const script = `handleAddIceCandidate(${JSON.stringify(cand)}); true;`;
         webViewRef.current?.injectJavaScript(script);
       }
@@ -749,7 +749,7 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
   };
 
   const doInjectStartCall = (offerSignal: any) => {
-    console.log('[WebRTC Engine RN] Injecting handleStartCall into WebView');
+    if (__DEV__) console.log('[WebRTC Engine RN] Injecting handleStartCall into WebView');
     const signalStr = JSON.stringify(offerSignal);
     const script = `
       (function() {
@@ -794,7 +794,7 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
             hasAudioPermissionRef.current = granted === PermissionsAndroid.RESULTS.GRANTED;
           }
         } catch (e) {
-          console.warn('[WebRTC Engine RN] Android audio permission error:', e);
+          if (__DEV__) console.warn('[WebRTC Engine RN] Android audio permission error:', e);
         }
       }
 
@@ -830,12 +830,12 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
     },
 
     preWarmMic: () => {
-      console.log('[WebRTC Engine RN] preWarmMic triggered');
+      if (__DEV__) console.log('[WebRTC Engine RN] preWarmMic triggered');
       webViewRef.current?.injectJavaScript('if (typeof preWarmMic === "function") preWarmMic(); true;');
     },
 
     unlockAudio: () => {
-      console.log('[WebRTC Engine RN] unlockAudio triggered');
+      if (__DEV__) console.log('[WebRTC Engine RN] unlockAudio triggered');
       webViewRef.current?.injectJavaScript('if (typeof unlockAudio === "function") unlockAudio(); true;');
     },
 
@@ -882,7 +882,7 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
         const script = `handleAddIceCandidate(${JSON.stringify(candidate)}); true;`;
         webViewRef.current?.injectJavaScript(script);
       } else {
-        console.log('[WebRTC Engine RN] Engine not ready, queueing ICE candidate in RN');
+        if (__DEV__) console.log('[WebRTC Engine RN] Engine not ready, queueing ICE candidate in RN');
         pendingCandidatesRNRef.current.push(candidate);
       }
     }
@@ -894,7 +894,7 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
       if (data.type === 'LOG') {
         console.log('[AudioEngine WebView]', data.msg);
       } else if (data.type === 'ENGINE_READY') {
-        console.log('[WebRTC Engine RN] Engine ready signal received');
+        if (__DEV__) console.log('[WebRTC Engine RN] Engine ready signal received');
         isEngineReadyRef.current = true;
         flushIceServersRN();
         flushPendingCandidatesRN();
@@ -934,7 +934,7 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
         onError(data.message);
       }
     } catch (e) {
-      console.warn('[WebRTC Engine RN] WebView engine parse error:', e);
+      if (__DEV__) console.warn('[WebRTC Engine RN] WebView engine parse error:', e);
     }
   };
 
@@ -949,6 +949,21 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
 
   // Memoize source so 1s callDuration timer renders never re-serialize WEBRTC_HTML across RN bridge
   const webViewSource = useMemo(() => ({ html: WEBRTC_HTML, baseUrl: 'https://notifymehh.vercel.app' }), []);
+  const TRUSTED_WEBRTC_HOSTS = useMemo(
+    () => new Set(['notifymehh.vercel.app', 'notifyme-api-px9n.onrender.com', 'getnotifye.com', 'www.getnotifye.com']),
+    []
+  );
+
+  const handleShouldStartLoad = (request: any) => {
+    const url = String(request?.url || '');
+    if (!url || url === 'about:blank') return true;
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === 'https:' && TRUSTED_WEBRTC_HOSTS.has(parsed.hostname.toLowerCase());
+    } catch {
+      return false;
+    }
+  };
 
   return (
     <View style={styles.hiddenContainer} pointerEvents="none">
@@ -956,18 +971,32 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
         ref={webViewRef}
         source={webViewSource}
         onMessage={handleMessage}
-        originWhitelist={['*']}
+        originWhitelist={['https://notifymehh.vercel.app', 'https://notifyme-api-px9n.onrender.com', 'https://getnotifye.com', 'about:blank']}
+        onShouldStartLoadWithRequest={handleShouldStartLoad}
         javaScriptEnabled={true}
         domStorageEnabled={true}
         cacheEnabled={true}
+        mixedContentMode="never"
         androidLayerType="none"
         ignoreSilentHardwareSwitch={true}
         allowsInlineMediaPlayback={true}
         mediaPlaybackRequiresUserAction={false}
-        mediaCapturePermissionGrantType="grant"
+        mediaCapturePermissionGrantType="grantIfSameHostElseDeny"
         {...({
           onPermissionRequest: (request: any) => {
-            request?.grant?.(request?.resources);
+            try {
+              const origin = String(request?.origin || '');
+              const originOk = !origin || TRUSTED_WEBRTC_HOSTS.has(new URL(origin).hostname.toLowerCase());
+              const resources = Array.isArray(request?.resources) ? request.resources : [];
+              const audioOnly = resources.filter((r: string) => /AUDIO_CAPTURE/i.test(String(r)));
+              if (originOk && audioOnly.length > 0) {
+                request?.grant?.(audioOnly);
+              } else {
+                request?.deny?.();
+              }
+            } catch {
+              request?.deny?.();
+            }
           }
         } as any)}
         onLoadEnd={() => {
