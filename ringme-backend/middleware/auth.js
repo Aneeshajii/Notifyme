@@ -1,8 +1,33 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const prisma = require('../prismaClient');
 
-// Ensure this matches your .env
-const JWT_SECRET = process.env.JWT_SECRET || 'super-secure-production-secret-replace-me';
+const LEAKED_SECRETS = new Set([
+    'super-secure-production-secret-replace-me',
+    'secret',
+    'jwt_secret',
+    'changeme'
+]);
+
+function resolveJwtSecret() {
+    const envSecret = (process.env.JWT_SECRET || '').trim();
+    if (envSecret && envSecret.length >= 32 && !LEAKED_SECRETS.has(envSecret)) {
+        return envSecret;
+    }
+    if (process.env.NODE_ENV === 'production') {
+        throw new Error(
+            'FATAL SECURITY ERROR: JWT_SECRET environment variable must be set to a strong random value (>= 32 chars) in production.'
+        );
+    }
+    if (envSecret && !LEAKED_SECRETS.has(envSecret)) {
+        console.warn('[Security] JWT_SECRET is shorter than 32 characters; use a stronger secret in production.');
+        return envSecret;
+    }
+    console.warn('[Security] JWT_SECRET is not set. Generated an ephemeral random secret for this dev process.');
+    return crypto.randomBytes(48).toString('hex');
+}
+
+const JWT_SECRET = resolveJwtSecret();
 
 // Middleware to verify JWT Access Token
 const verifyToken = async (req, res, next) => {

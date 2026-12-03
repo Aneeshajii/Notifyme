@@ -5,10 +5,12 @@ const { verifyToken, requireRole } = require('../middleware/auth');
 const webpush = require('web-push');
 
 // Use generated VAPID keys or environment variables
-const publicVapidKey = process.env.VAPID_PUBLIC_KEY || 'BJdPrqJCwjZM7qd4uX1olNSwUxfHbvzNxakqT_jQ-H-BwuUM4dDz3Rjsc8eZ-suPDEyDUFs9xfHQSpc1Y7nQDeg';
-const privateVapidKey = process.env.VAPID_PRIVATE_KEY || 'tRwgv6ZwHM-OwA2v39x7rtEX2UQbw_zUTydP_HJueIQ';
+const publicVapidKey = process.env.VAPID_PUBLIC_KEY || '';
+const privateVapidKey = process.env.VAPID_PRIVATE_KEY || '';
 
-webpush.setVapidDetails('mailto:support@notifyme.com', publicVapidKey, privateVapidKey);
+if (publicVapidKey && privateVapidKey) {
+  webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:support@getnotifye.com', publicVapidKey, privateVapidKey);
+}
 
 // POST /api/notifications
 // Create a new notification (e.g. Security Event, New Login)

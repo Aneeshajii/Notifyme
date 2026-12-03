@@ -262,7 +262,9 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
 
     token = pushTokenData?.data || null;
     currentPushToken = token;
-    console.log('[Push] Registered Expo push token successfully:', token);
+    if (__DEV__) {
+      console.log('[Push] Expo push token registered.');
+    }
 
     // 4. Save device push token on backend database
     if (token) {

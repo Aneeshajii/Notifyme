@@ -14,29 +14,25 @@ const safeSigEqual = (expected, actual) => {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 };
 
-const DEFAULT_KEY_ID = 'rzp_live_TqH9sW94JjVoux';
-const DEFAULT_KEY_SECRET = 'bnaQKx8K7a0O6PYbZoZ3vpQN';
-
 const sanitizeKey = (k) => {
   if (!k || typeof k !== 'string') return '';
   return k.trim().replace(/^["']|["']$/g, '');
 };
 
 const getRazorpayCredentials = () => {
-  let key_id = sanitizeKey(process.env.RAZORPAY_KEY_ID);
-  let key_secret = sanitizeKey(process.env.RAZORPAY_KEY_SECRET);
+  const key_id = sanitizeKey(process.env.RAZORPAY_KEY_ID);
+  const key_secret = sanitizeKey(process.env.RAZORPAY_KEY_SECRET);
 
-  if (!key_id || key_id.includes('mock') || key_id.includes('your_')) {
-    key_id = DEFAULT_KEY_ID;
-  }
-  if (!key_secret || key_secret.includes('mock') || key_secret.includes('your_')) {
-    key_secret = DEFAULT_KEY_SECRET;
+  if (!key_id || !key_secret || key_id.includes('mock') || key_secret.includes('mock') || key_id.includes('your_') || key_secret.includes('your_')) {
+    const err = new Error('Razorpay payment gateway is not configured on the server.');
+    err.statusCode = 503;
+    throw err;
   }
 
   return { key_id, key_secret };
 };
 
-// Initialize Razorpay client with sanitized / fallback credentials
+// Initialize Razorpay client strictly from server environment credentials
 const getRazorpayInstance = (customCreds) => {
   const { key_id, key_secret } = customCreds || getRazorpayCredentials();
   return new Razorpay({ key_id, key_secret });
@@ -184,28 +180,7 @@ router.post(['/create-order', '/subscriptions/create-order', '/create-subscripti
       receipt: receipt || `rcpt_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
     };
 
-    let order;
-
-    try {
-      order = await razorpay.orders.create(options);
-    } catch (orderErr) {
-      const isAuthErr =
-        orderErr.statusCode === 401 ||
-        (orderErr.error &&
-          orderErr.error.code === 'BAD_REQUEST_ERROR' &&
-          orderErr.error.description &&
-          orderErr.error.description.toLowerCase().includes('auth'));
-
-      // If env vars failed auth, retry with verified default keys
-      if (isAuthErr && (key_id !== DEFAULT_KEY_ID || key_secret !== DEFAULT_KEY_SECRET)) {
-        console.warn('Configured Razorpay credentials failed auth, retrying with default valid keys...');
-        razorpay = getRazorpayInstance({ key_id: DEFAULT_KEY_ID, key_secret: DEFAULT_KEY_SECRET });
-        order = await razorpay.orders.create(options);
-        activeKey = DEFAULT_KEY_ID;
-      } else {
-        throw orderErr;
-      }
-    }
+    const order = await razorpay.orders.create(options);
 
     // If authenticated user created order, track payment in database
     if (authUserId) {
@@ -332,8 +307,88 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], verifyToken, a
       });
     }
 
-    await prisma.payment.update({
-      where: { id: payment.id },
+    // Replay protection: never reactivate or extend a subscription for an already-completed payment
+    if (payment.status === 'completed') {
+      return res.status(409).json({
+        success: false,
+        alreadyProcessed: true,
+        error: 'This payment has already been verified and processed.',
+      });
+    }
+
+    // Prevent reusing the same Razorpay payment ID across different payment records
+    const duplicatePaymentId = await prisma.payment.findFirst({
+      where: {
+        razorpayPaymentId: payment_id,
+        status: 'completed',
+        id: { not: payment.id },
+      },
+    });
+    if (duplicatePaymentId) {
+      return res.status(409).json({
+        success: false,
+        error: 'This payment transaction has already been redeemed.',
+      });
+    }
+
+    // Authoritative server-side confirmation with Razorpay API
+    const razorpay = getRazorpayInstance();
+    let rzpPayment;
+    try {
+      rzpPayment = await razorpay.payments.fetch(payment_id);
+    } catch (fetchErr) {
+      console.error('[VerifyPayment] Failed to fetch authoritative payment from Razorpay:', fetchErr.message);
+      return res.status(502).json({
+        success: false,
+        error: 'Unable to confirm payment status with Razorpay. Please retry shortly.',
+      });
+    }
+
+    const allowedStatuses = new Set(['captured', 'authorized']);
+    if (!rzpPayment || !allowedStatuses.has(rzpPayment.status)) {
+      return res.status(400).json({
+        success: false,
+        error: `Payment is not confirmed by Razorpay (status: ${rzpPayment?.status || 'unknown'}).`,
+      });
+    }
+
+    const expectedPaise = Math.round(Number(payment.amount || 0) * 100);
+    if (expectedPaise > 0 && Number(rzpPayment.amount) < expectedPaise) {
+      return res.status(400).json({
+        success: false,
+        error: 'Verified Razorpay payment amount does not match the plan amount.',
+      });
+    }
+
+    if (!isSubscription && order_id && rzpPayment.order_id && rzpPayment.order_id !== order_id) {
+      return res.status(400).json({
+        success: false,
+        error: 'Razorpay payment does not match the specified order.',
+      });
+    }
+
+    if (isSubscription && effectiveSubId) {
+      try {
+        const rzpSub = await razorpay.subscriptions.fetch(effectiveSubId);
+        const validSubStatuses = new Set(['active', 'authenticated', 'pending', 'completed']);
+        if (!rzpSub || !validSubStatuses.has(rzpSub.status)) {
+          return res.status(400).json({
+            success: false,
+            error: `Razorpay subscription is not active (status: ${rzpSub?.status || 'unknown'}).`,
+          });
+        }
+      } catch (subFetchErr) {
+        console.error('[VerifyPayment] Failed to fetch Razorpay subscription:', subFetchErr.message);
+        return res.status(502).json({
+          success: false,
+          error: 'Unable to confirm subscription status with Razorpay.',
+        });
+      }
+    }
+
+    // Atomically mark payment completed only if still not completed (prevents race-condition replay)
+    const claimResult = await prisma.payment.updateMany({
+      where: { id: payment.id, status: { not: 'completed' } },
       data: {
         razorpayPaymentId: payment_id,
         razorpaySignature: signature,
@@ -341,6 +396,13 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], verifyToken, a
         method: isSubscription ? 'Razorpay_Autopay' : 'Razorpay'
       },
     });
+    if (claimResult.count === 0) {
+      return res.status(409).json({
+        success: false,
+        alreadyProcessed: true,
+        error: 'This payment has already been verified and processed.',
+      });
+    }
 
     if (payment.userId && payment.subscriptionPlanId) {
       const plan = await prisma.subscriptionPlan.findUnique({

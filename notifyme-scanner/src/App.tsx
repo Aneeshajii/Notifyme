@@ -147,7 +147,21 @@ function ScannerProfile() {
   const [message, setMessage] = useState<string>('');
   const [isSendingMsg, setIsSendingMsg] = useState<boolean>(false);
   const [chatMessages, setChatMessages] = useState<any[]>([]);
-  const scannerId = useRef<string>(localStorage.getItem('scannerId') || "anon_" + Math.random().toString(36).substr(2, 9));
+  const generateStrongScannerId = () => {
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return 'anon_' + crypto.randomUUID().replace(/-/g, '');
+      }
+      if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+        const bytes = new Uint8Array(16);
+        crypto.getRandomValues(bytes);
+        return 'anon_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      }
+    } catch {}
+    return 'anon_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 12);
+  };
+  const scannerId = useRef<string>(localStorage.getItem('scannerId') || generateStrongScannerId());
+  const scannerTokenRef = useRef<string | null>(uuid ? localStorage.getItem(`scannerToken_${uuid}`) : null);
   
   const [chatStatus, setChatStatus] = useState<string>('open');
   const [ownerIsTyping, setOwnerIsTyping] = useState<boolean>(false);
@@ -166,7 +180,9 @@ function ScannerProfile() {
   const fetchMessages = async () => {
     if (!uuid) return;
     try {
-      const res = await axios.get(`${API_BASE}/messages/scanner/${uuid}/${scannerId.current}`);
+      const headers: Record<string, string> = {};
+      if (scannerTokenRef.current) headers['x-scanner-token'] = scannerTokenRef.current;
+      const res = await axios.get(`${API_BASE}/messages/scanner/${uuid}/${scannerId.current}`, { headers });
       setChatMessages(res.data);
     } catch (e) {}
   };
@@ -214,6 +230,7 @@ function ScannerProfile() {
   const remoteStreamAttachedRef = useRef<boolean>(false);
   const gainNodeRef = useRef<GainNode | null>(null);
   const currentCallIdRef = useRef<string | null>(null);
+  const currentCallerTokenRef = useRef<string | null>(null);
   const callAcceptedRef = useRef<boolean>(false);
   const tagDataRef = useRef<TagData | null>(null);
   const statsIntervalRef = useRef<any>(null);
@@ -532,6 +549,9 @@ function ScannerProfile() {
       console.log('[VoIP Scanner] Ringing confirmed by server:', data);
       if (data?.callId) {
         currentCallIdRef.current = data.callId;
+        if (data?.callerToken) {
+          currentCallerTokenRef.current = data.callerToken;
+        }
         // Flush any early trickle ICE candidates that were gathered before callId returned
         const latestTag = tagDataRef.current;
         const toTarget = recipientTargetRef.current || latestTag?.ownerId;
@@ -540,6 +560,7 @@ function ScannerProfile() {
             socket.emit('ice-candidate', {
               to: toTarget,
               callId: data.callId,
+              callerToken: currentCallerTokenRef.current,
               role: 'caller',
               tagId: latestTag?.id,
               candidate: cand
@@ -548,6 +569,7 @@ function ScannerProfile() {
           axios.post(`${API_BASE}/calls/ice-candidate`, {
             to: toTarget,
             callId: data.callId,
+            callerToken: currentCallerTokenRef.current,
             role: 'caller',
             candidate: cand
           }).catch(() => {});
@@ -586,7 +608,11 @@ function ScannerProfile() {
 
     const handleSocketReconnect = () => {
       if (currentCallIdRef.current) {
-        socket.emit('rejoin-call', { callId: currentCallIdRef.current, role: 'caller' });
+        socket.emit('rejoin-call', {
+          callId: currentCallIdRef.current,
+          callerToken: currentCallerTokenRef.current,
+          role: 'caller'
+        });
       }
     };
 
@@ -670,7 +696,9 @@ function ScannerProfile() {
       const cId = currentCallIdRef.current;
       if (!cId) return;
       try {
-        const res = await axios.get(`${API_BASE}/calls/session/${cId}`);
+        const headers: Record<string, string> = {};
+        if (currentCallerTokenRef.current) headers['x-caller-token'] = currentCallerTokenRef.current;
+        const res = await axios.get(`${API_BASE}/calls/session/${cId}`, { headers });
         const s = res.data;
         if (s && s.active === false) {
           callAttemptIdRef.current++;
@@ -1073,6 +1101,7 @@ function ScannerProfile() {
             axios.post(`${API_BASE}/calls/ice-candidate`, {
               to: toTarget,
               callId: currentCallIdRef.current,
+              callerToken: currentCallerTokenRef.current,
               role: 'caller',
               candidate: serializedCandidate
             }).catch(() => {});
@@ -1171,14 +1200,16 @@ function ScannerProfile() {
     callAcceptedRef.current = false;
     console.log('[VoIP Scanner] endCall releasing resources');
     const cId = currentCallIdRef.current;
+    const cToken = currentCallerTokenRef.current;
     currentCallIdRef.current = null;
+    currentCallerTokenRef.current = null;
     setCallTerminationState('ended');
     cleanupCallResources();
     if (tagData?.ownerId || cId) {
       if (socket.connected) {
-        socket.emit('end-call', { to: tagData?.ownerId, callerId: socket.id, callId: cId });
+        socket.emit('end-call', { to: tagData?.ownerId, callerId: socket.id, callId: cId, callerToken: cToken });
       } else {
-        axios.post(`${API_BASE}/calls/end`, { callerId: socket.id, callId: cId }).catch(() => {});
+        axios.post(`${API_BASE}/calls/end`, { callerId: socket.id, callId: cId, callerToken: cToken }).catch(() => {});
       }
     }
     fetchMessages();
@@ -1218,7 +1249,7 @@ function ScannerProfile() {
     setIsSendingMsg(true);
 
     try {
-        await axios.post(`${API_BASE}/messages/send`, {
+        const sendRes = await axios.post(`${API_BASE}/messages/send`, {
             tagId: tagData?.id,
             content: text,
             senderInfo: 'Anonymous Scanner',
@@ -1228,9 +1259,15 @@ function ScannerProfile() {
             latitude: lat,
             longitude: lng
         });
+        if (sendRes.data?.scannerToken) {
+            scannerTokenRef.current = sendRes.data.scannerToken;
+            if (uuid) localStorage.setItem(`scannerToken_${uuid}`, sendRes.data.scannerToken);
+        }
         setMessage('');
-        socket.emit('stop-typing', { to: tagData?.ownerId, from: socket.id });
-        const res = await axios.get(`${API_BASE}/messages/scanner/${uuid}/${scannerId.current}`);
+        socket.emit('stop-typing', { tagId: tagData?.id, from: socket.id });
+        const headers: Record<string, string> = {};
+        if (scannerTokenRef.current) headers['x-scanner-token'] = scannerTokenRef.current;
+        const res = await axios.get(`${API_BASE}/messages/scanner/${uuid}/${scannerId.current}`, { headers });
         setChatMessages(res.data);
     } catch (e: any) {
         if (e.response && e.response.status === 400) {
@@ -1247,7 +1284,11 @@ function ScannerProfile() {
       const formData = new FormData();
       formData.append('media', file, `upload.${ext}`);
       try {
-          const res = await axios.post(`${API_BASE}/messages/upload`, formData);
+          const headers: Record<string, string> = {};
+          if (scannerTokenRef.current) headers['x-scanner-token'] = scannerTokenRef.current;
+          if (tagData?.id || uuid) headers['x-tag-id'] = String(tagData?.id || uuid);
+          if (scannerId.current) headers['x-scanner-id'] = scannerId.current;
+          const res = await axios.post(`${API_BASE}/messages/upload`, formData, { headers });
           return res.data.url;
       } catch (err) {
           alert('Failed to upload media.');

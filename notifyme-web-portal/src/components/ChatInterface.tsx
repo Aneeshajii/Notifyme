@@ -443,7 +443,10 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
         const formData = new FormData();
         formData.append('media', file, `upload.${ext}`);
         try {
-            const res = await axios.post(`${API_BASE}/messages/upload`, formData);
+            const token = localStorage.getItem('token');
+            const headers: Record<string, string> = {};
+            if (token) headers['Authorization'] = `Bearer ${token}`;
+            const res = await axios.post(`${API_BASE}/messages/upload`, formData, { headers });
             return res.data.url;
         } catch (err) {
             alert('Failed to upload media.');

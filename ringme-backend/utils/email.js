@@ -1,6 +1,6 @@
 const jwt = require('jsonwebtoken');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'super-secure-production-secret-replace-me';
+const { JWT_SECRET } = require('../middleware/auth');
 
 const sendVerificationEmail = async (user) => {
     const token = jwt.sign(

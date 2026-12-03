@@ -11,6 +11,44 @@ const path = require('path');
 const otplib = require('otplib');
 const qrcode = require('qrcode');
 const { JWT_SECRET, verifyToken, requireRole } = require('../middleware/auth');
+const {
+    encryptSecret,
+    decryptSecret,
+    isEncryptedSecret,
+    generateSecureOtp,
+    hashOtp,
+    verifyHashedOtp
+} = require('../utils/cryptoHelper');
+
+// Strict OTP failed-attempt tracker (max 5 failed attempts per 15-min window)
+const otpFailedAttempts = new Map();
+const MAX_OTP_ATTEMPTS = 5;
+const OTP_LOCKOUT_MS = 15 * 60 * 1000;
+
+function checkOtpAttempts(scope, key) {
+    const mapKey = `${scope}:${String(key || '').toLowerCase().trim()}`;
+    const entry = otpFailedAttempts.get(mapKey);
+    if (!entry) return { locked: false, attempts: 0 };
+    if (Date.now() > entry.expiresAt) {
+        otpFailedAttempts.delete(mapKey);
+        return { locked: false, attempts: 0 };
+    }
+    return { locked: entry.attempts >= MAX_OTP_ATTEMPTS, attempts: entry.attempts };
+}
+
+function recordOtpFailure(scope, key) {
+    const mapKey = `${scope}:${String(key || '').toLowerCase().trim()}`;
+    const existing = otpFailedAttempts.get(mapKey);
+    const now = Date.now();
+    const attempts = existing && now <= existing.expiresAt ? existing.attempts + 1 : 1;
+    otpFailedAttempts.set(mapKey, { attempts, expiresAt: now + OTP_LOCKOUT_MS });
+    return attempts;
+}
+
+function clearOtpFailures(scope, key) {
+    const mapKey = `${scope}:${String(key || '').toLowerCase().trim()}`;
+    otpFailedAttempts.delete(mapKey);
+}
 const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccountDeletionEmail } = require('../utils/email');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
@@ -155,7 +193,7 @@ async function normalizeExpiredUser(user) {
 
 const generateTokens = (user) => {
     const payload = { id: user.id, role: user.role, email: user.email };
-    const accessToken = jwt.sign(payload, JWT_SECRET, { expiresIn: '30d' }); // 30 days access
+    const accessToken = jwt.sign(payload, JWT_SECRET, { expiresIn: process.env.ACCESS_TOKEN_EXPIRY || '2h' }); // Short-lived access token (rotated via /refresh)
     const refreshToken = crypto.randomBytes(40).toString('hex'); // simple secure random string
     return { accessToken, refreshToken };
 };
@@ -237,8 +275,10 @@ router.post('/register', authLimiter, async (req, res) => {
 
       const hashedPassword = await argon2.hash(password);
       
-      // Generate 6-digit OTP
-      const otp = Math.floor(100000 + Math.random() * 900000).toString();
+      // Generate cryptographically secure 6-digit OTP and store only its HMAC hash
+      const otp = generateSecureOtp(6);
+      const otpHash = hashOtp('signup', normalizedEmail, otp, JWT_SECRET);
+      clearOtpFailures('signup', normalizedEmail);
       
       // Send OTP to email
       const emailSent = await sendOTPEmail(normalizedEmail, otp);
@@ -246,9 +286,9 @@ router.post('/register', authLimiter, async (req, res) => {
           return res.status(500).json({ message: 'Failed to send OTP email. Please try again.' });
       }
 
-      // Create a temporary JWT holding the registration data
+      // Create a temporary JWT holding the registration data (hashed OTP only, never plaintext)
       const registrationToken = jwt.sign(
-          { email: normalizedEmail, passwordHash: hashedPassword, name, lastName, phone, otp },
+          { email: normalizedEmail, passwordHash: hashedPassword, name, lastName, phone, otpHash },
           JWT_SECRET,
           { expiresIn: '15m' }
       );
@@ -281,9 +321,20 @@ router.post('/verify-registration', authLimiter, async (req, res) => {
             return res.status(400).json({ message: 'Registration session expired or invalid. Please sign up again.' });
         }
 
-        if (decoded.otp !== String(otp).trim()) {
+        const signupEmailKey = (decoded.email || '').toLowerCase().trim();
+        if (checkOtpAttempts('signup', signupEmailKey).locked) {
+            return res.status(429).json({ message: 'Too many invalid OTP attempts. Please request a new signup code.' });
+        }
+
+        const isSignupOtpValid = decoded.otpHash
+            ? verifyHashedOtp(decoded.otpHash, 'signup', signupEmailKey, otp, JWT_SECRET)
+            : false;
+
+        if (!isSignupOtpValid) {
+            recordOtpFailure('signup', signupEmailKey);
             return res.status(400).json({ message: 'Invalid OTP code. Please check your email and try again.' });
         }
+        clearOtpFailures('signup', signupEmailKey);
 
         // OTP is valid! Create the user in the database
         const { email, passwordHash, name, lastName, phone } = decoded;
@@ -550,9 +601,11 @@ router.post('/forgot-password', authLimiter, async (req, res) => {
             return res.json({ message: 'If that email is registered, a reset code has been sent.' });
         }
 
-        // Generate a 6-digit OTP
-        const otp = Math.floor(100000 + Math.random() * 900000).toString();
+        // Generate cryptographically secure 6-digit OTP and store only its HMAC hash
+        const otp = generateSecureOtp(6);
+        const otpHash = hashOtp('password_reset', normalizedEmail, otp, JWT_SECRET);
         const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
+        clearOtpFailures('password_reset', normalizedEmail);
 
         // Invalidate old OTPs for this user
         await prisma.otpVerification.deleteMany({
@@ -563,7 +616,7 @@ router.post('/forgot-password', authLimiter, async (req, res) => {
             data: {
                 userId: user.id,
                 phone: normalizedEmail, // Reusing phone field for email reset flow
-                otp: otp,
+                otp: otpHash,
                 expiresAt
             }
         });
@@ -603,19 +656,34 @@ router.post('/reset-password', loginLimiter, async (req, res) => {
         });
         if (!user) return res.status(400).json({ error: 'Invalid request' });
 
+        if (checkOtpAttempts('password_reset', normalizedEmail).locked) {
+            await prisma.otpVerification.deleteMany({
+                where: { userId: user.id, phone: { equals: normalizedEmail, mode: 'insensitive' } }
+            }).catch(() => {});
+            return res.status(429).json({ error: 'Too many invalid reset attempts. Please request a new code.' });
+        }
+
         const cleanOtp = otp.toString().trim();
         const otpRecord = await prisma.otpVerification.findFirst({
             where: {
                 userId: user.id,
                 phone: { equals: normalizedEmail, mode: 'insensitive' },
-                otp: cleanOtp,
                 expiresAt: { gt: new Date() }
-            }
+            },
+            orderBy: { createdAt: 'desc' }
         });
 
-        if (!otpRecord) {
+        const isResetOtpValid = otpRecord && verifyHashedOtp(otpRecord.otp, 'password_reset', normalizedEmail, cleanOtp, JWT_SECRET);
+        if (!isResetOtpValid) {
+            const failures = recordOtpFailure('password_reset', normalizedEmail);
+            if (failures >= MAX_OTP_ATTEMPTS) {
+                await prisma.otpVerification.deleteMany({
+                    where: { userId: user.id, phone: { equals: normalizedEmail, mode: 'insensitive' } }
+                }).catch(() => {});
+            }
             return res.status(400).json({ error: 'Invalid or expired reset code' });
         }
+        clearOtpFailures('password_reset', normalizedEmail);
 
         // Hash new password
         const hashedPassword = await argon2.hash(newPassword);
@@ -661,10 +729,11 @@ router.post('/mfa/setup', verifyToken, async (req, res) => {
         
         const qrCodeDataUrl = await qrcode.toDataURL(otpauthUrl);
         
-        // Save secret temporarily (or update user but don't enable yet)
+        // Encrypt MFA TOTP secret at rest using AES-256-GCM before saving
+        const encryptedSecret = encryptSecret(secret);
         await prisma.user.update({
             where: { id: user.id },
-            data: { mfaSecret: secret }
+            data: { mfaSecret: encryptedSecret }
         });
 
         res.json({ qrCodeDataUrl, secret });
@@ -682,7 +751,8 @@ router.post('/mfa/verify-setup', verifyToken, async (req, res) => {
         let user = await prisma.user.findUnique({ where: { id: req.user.id } });
         if (!user || !user.mfaSecret) return res.status(400).json({ message: 'MFA not initiated' });
 
-        const verifyResult = await otplib.verify({ token: String(token).trim(), secret: user.mfaSecret });
+        const decryptedSecret = decryptSecret(user.mfaSecret);
+        const verifyResult = await otplib.verify({ token: String(token).trim(), secret: decryptedSecret });
         if (!verifyResult || !verifyResult.valid) return res.status(401).json({ message: 'Invalid MFA token' });
 
         await prisma.user.update({
@@ -696,31 +766,49 @@ router.post('/mfa/verify-setup', verifyToken, async (req, res) => {
     }
 });
 
-// POST /api/auth/mfa/disable
-router.post('/mfa/disable', verifyToken, async (req, res) => {
+// POST /api/auth/mfa/disable (Strictly requires valid MFA TOTP code — never password alone)
+router.post('/mfa/disable', verifyToken, loginLimiter, async (req, res) => {
     try {
         const { token, password } = req.body;
         let user = await prisma.user.findUnique({ where: { id: req.user.id } });
         if (!user) return res.status(404).json({ message: 'User not found' });
 
-        let verified = false;
-        if (token && user.mfaSecret) {
-            const verifyResult = await otplib.verify({ token: String(token).trim(), secret: user.mfaSecret });
-            if (verifyResult && verifyResult.valid) verified = true;
-        }
-        if (!verified && password && user.password) {
-            const isMatch = await argon2.verify(user.password, password);
-            if (isMatch) verified = true;
+        if (!user.mfaSecret || !user.mfaEnabled) {
+            return res.status(400).json({ message: 'MFA is not currently enabled on this account.' });
         }
 
-        if (!verified) {
-            return res.status(401).json({ message: 'Invalid MFA token or password' });
+        // Require valid TOTP code to disable MFA
+        if (!token || typeof token !== 'string' || !token.trim()) {
+            return res.status(400).json({ message: 'A valid MFA verification code is required to disable MFA.' });
+        }
+
+        const decryptedSecret = decryptSecret(user.mfaSecret);
+        const verifyResult = await otplib.verify({ token: String(token).trim(), secret: decryptedSecret });
+        if (!verifyResult || !verifyResult.valid) {
+            return res.status(401).json({ message: 'Invalid MFA verification code.' });
+        }
+
+        // If password was also supplied on a password-enabled account, verify it as an additional check
+        if (password && user.password) {
+            const isMatch = await argon2.verify(user.password, password);
+            if (!isMatch) {
+                return res.status(401).json({ message: 'Invalid account password.' });
+            }
         }
 
         await prisma.user.update({
             where: { id: user.id },
             data: { mfaEnabled: false, mfaSecret: null }
         });
+
+        await prisma.auditLog.create({
+            data: {
+                adminId: user.id,
+                action: 'USER_MFA_DISABLED',
+                entityId: user.id,
+                ipAddress: req.ip || req.socket.remoteAddress
+            }
+        }).catch(() => {});
 
         res.json({ message: 'MFA disabled successfully' });
     } catch (error) {
@@ -743,8 +831,17 @@ router.post('/login/verify-mfa', loginLimiter, async (req, res) => {
         });
         if (!user || !user.mfaSecret) return res.status(400).json({ message: 'User not found or MFA not setup' });
 
-        const verifyResult = await otplib.verify({ token: String(token).trim(), secret: user.mfaSecret });
+        const decryptedSecret = decryptSecret(user.mfaSecret);
+        const verifyResult = await otplib.verify({ token: String(token).trim(), secret: decryptedSecret });
         if (!verifyResult || !verifyResult.valid) return res.status(401).json({ message: 'Invalid MFA token' });
+
+        // Transparently upgrade any legacy plaintext MFA secret to AES-256-GCM at rest
+        if (!isEncryptedSecret(user.mfaSecret)) {
+            await prisma.user.update({
+                where: { id: user.id },
+                data: { mfaSecret: encryptSecret(decryptedSecret) }
+            }).catch(() => {});
+        }
 
         user = await normalizeExpiredUser(user);
         const tokens = generateTokens(user);
@@ -1320,15 +1417,17 @@ router.post('/send-otp', verifyToken, async (req, res) => {
         return res.status(429).json({ error: 'Please wait 60 seconds before requesting another OTP.' });
     }
     
-    // Generate 4 digit OTP
-    const otp = Math.floor(1000 + Math.random() * 9000).toString();
+    // Generate cryptographically secure 6-digit OTP and store only its HMAC hash
+    const otp = generateSecureOtp(6);
+    const otpHash = hashOtp('phone', `${userId}:${formattedPhone}`, otp, JWT_SECRET);
     const expiresAt = new Date(Date.now() + 5 * 60000); // 5 mins
+    clearOtpFailures('phone', `${userId}:${formattedPhone}`);
     
     await prisma.otpVerification.create({
       data: {
         userId,
         phone: formattedPhone,
-        otp,
+        otp: otpHash,
         expiresAt
       }
     });
@@ -1336,11 +1435,12 @@ router.post('/send-otp', verifyToken, async (req, res) => {
     const msg91AuthKey = process.env.MSG91_AUTH_KEY;
     const templateId = process.env.MSG91_TEMPLATE_ID || "default_otp_template";
     
-    // Fallback to Mock if no keys provided, but clearly log it so user knows.
     if (!msg91AuthKey || msg91AuthKey === 'your_msg91_key_here') {
-        console.warn(`[MOCK SMS - NO MSG91 KEY] Sent OTP ${otp} to ${formattedPhone}`);
-        // Return 200 so they can test without keys, but they must add keys for real SMS.
-        return res.json({ message: 'OTP sent successfully (Mock Mode - Check Server Logs)' });
+        if (process.env.NODE_ENV === 'production') {
+            return res.status(503).json({ error: 'SMS OTP provider is not configured on the server.' });
+        }
+        console.warn(`[MOCK SMS - DEV ONLY] OTP generated for ${formattedPhone} (not logged for security)`);
+        return res.json({ message: 'OTP sent successfully (Dev Mock Mode)' });
     }
 
     // Actual MSG91 API call
@@ -1375,19 +1475,30 @@ router.post('/verify-otp', verifyToken, loginLimiter, async (req, res) => {
     if (formattedPhone.length === 10) formattedPhone = `91${formattedPhone}`;
     else if (formattedPhone.startsWith('+')) formattedPhone = formattedPhone.replace('+', '');
     
+    const phoneOtpKey = `${req.user.id}:${formattedPhone}`;
+    if (checkOtpAttempts('phone', phoneOtpKey).locked) {
+      await prisma.otpVerification.deleteMany({ where: { userId: req.user.id, phone: formattedPhone } }).catch(() => {});
+      return res.status(429).json({ error: 'Too many invalid OTP attempts. Please request a new OTP.' });
+    }
+
     const verification = await prisma.otpVerification.findFirst({
       where: {
         userId: req.user.id,
         phone: formattedPhone,
-        otp,
-        expiresAt: { gt: new Date() } // Not expired
+        expiresAt: { gt: new Date() }
       },
       orderBy: { createdAt: 'desc' }
     });
 
-    if (!verification) {
+    const isPhoneOtpValid = verification && verifyHashedOtp(verification.otp, 'phone', phoneOtpKey, String(otp).trim(), JWT_SECRET);
+    if (!isPhoneOtpValid) {
+      const failures = recordOtpFailure('phone', phoneOtpKey);
+      if (failures >= MAX_OTP_ATTEMPTS) {
+        await prisma.otpVerification.deleteMany({ where: { userId: req.user.id, phone: formattedPhone } }).catch(() => {});
+      }
       return res.status(400).json({ error: 'Invalid or expired OTP' });
     }
+    clearOtpFailures('phone', phoneOtpKey);
 
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
     let updateData = { phone, phoneVerified: true };
@@ -1600,8 +1711,10 @@ router.post('/delete-account/request-otp', verifyToken, async (req, res) => {
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otp = generateSecureOtp(6);
+    const otpHash = hashOtp('delete_account', user.id, otp, JWT_SECRET);
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
+    clearOtpFailures('delete_account', user.id);
 
     await prisma.otpVerification.deleteMany({
       where: { userId: user.id, phone: user.email }
@@ -1611,13 +1724,13 @@ router.post('/delete-account/request-otp', verifyToken, async (req, res) => {
       data: {
         userId: user.id,
         phone: user.email,
-        otp,
+        otp: otpHash,
         expiresAt
       }
     });
 
     await sendAccountDeletionEmail(user.email, otp);
-    console.log(`[Account Deletion] Confirmation OTP sent to ${user.email}: ${otp}`);
+    console.log(`[Account Deletion] Confirmation OTP dispatched to ${user.email}`);
 
     res.json({
       success: true,
@@ -1644,21 +1757,34 @@ router.delete('/me', verifyToken, async (req, res) => {
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) return res.status(404).json({ error: 'User not found' });
 
+    if (checkOtpAttempts('delete_account', user.id).locked) {
+      await prisma.otpVerification.deleteMany({ where: { userId: user.id, phone: user.email } }).catch(() => {});
+      return res.status(429).json({
+        error: 'Too many invalid confirmation attempts. Please request a new deletion code.'
+      });
+    }
+
     const cleanOtp = otp.toString().trim();
     const otpRecord = await prisma.otpVerification.findFirst({
       where: {
         userId: user.id,
         phone: user.email,
-        otp: cleanOtp,
         expiresAt: { gt: new Date() }
-      }
+      },
+      orderBy: { createdAt: 'desc' }
     });
 
-    if (!otpRecord) {
+    const isDeletionOtpValid = otpRecord && verifyHashedOtp(otpRecord.otp, 'delete_account', user.id, cleanOtp, JWT_SECRET);
+    if (!isDeletionOtpValid) {
+      const failures = recordOtpFailure('delete_account', user.id);
+      if (failures >= MAX_OTP_ATTEMPTS) {
+        await prisma.otpVerification.deleteMany({ where: { userId: user.id, phone: user.email } }).catch(() => {});
+      }
       return res.status(400).json({
         error: 'Invalid or expired confirmation code. Please check your email and try again.'
       });
     }
+    clearOtpFailures('delete_account', user.id);
     
     // 1. Delete all non-tag user dependencies
     await prisma.otpVerification.deleteMany({ where: { userId } });
@@ -2093,7 +2219,7 @@ router.post('/verify-email', async (req, res) => {
         if (!token) return res.status(400).json({ message: 'Missing token' });
 
         const jwt = require('jsonwebtoken');
-        const JWT_SECRET = process.env.JWT_SECRET || 'super-secure-production-secret-replace-me';
+        // Uses centralized JWT_SECRET imported from ../middleware/auth
         
         let decoded;
         try {

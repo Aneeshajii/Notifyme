@@ -6,21 +6,22 @@ const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
 const { isPhysicalStickerPlan, hasPriorPhysicalStickerFulfillment, ensurePhysicalStickerOrder } = require('../utils/physicalStickerHelper');
-
-const DEFAULT_KEY_ID = 'rzp_live_TqH9sW94JjVoux';
-const DEFAULT_KEY_SECRET = 'bnaQKx8K7a0O6PYbZoZ3vpQN';
+const { verifyInAppPurchase } = require('../utils/iapVerifier');
 
 const sanitizeKey = (k) => (k && typeof k === 'string' ? k.trim().replace(/^["']|["']$/g, '') : '');
 
 const getRazorpayCredentials = () => {
-  let key_id = sanitizeKey(process.env.RAZORPAY_KEY_ID);
-  let key_secret = sanitizeKey(process.env.RAZORPAY_KEY_SECRET);
-  if (!key_id || key_id.includes('mock')) key_id = DEFAULT_KEY_ID;
-  if (!key_secret || key_secret.includes('mock')) key_secret = DEFAULT_KEY_SECRET;
+  const key_id = sanitizeKey(process.env.RAZORPAY_KEY_ID);
+  const key_secret = sanitizeKey(process.env.RAZORPAY_KEY_SECRET);
+  if (!key_id || !key_secret || key_id.includes('mock') || key_secret.includes('mock')) {
+    const err = new Error('Razorpay payment gateway is not configured on the server.');
+    err.statusCode = 503;
+    throw err;
+  }
   return { key_id, key_secret };
 };
 
-const razorpay = new Razorpay(getRazorpayCredentials());
+const getRazorpayClient = () => new Razorpay(getRazorpayCredentials());
 
 // GET /api/subscriptions
 // Public route to view active subscriptions
@@ -53,6 +54,7 @@ router.post('/create-order', verifyToken, requireVerifiedEmail, async (req, res)
             receipt: `rcpt_${req.user.id.substring(0, 8)}_${Date.now()}`
         };
         
+        const razorpay = getRazorpayClient();
         const order = await razorpay.orders.create(options);
         
         await prisma.payment.create({
@@ -102,6 +104,7 @@ router.post('/create-payment-link', verifyToken, requireVerifiedEmail, async (re
             callback_method: "get"
         };
         
+        const razorpay = getRazorpayClient();
         const paymentLink = await razorpay.paymentLink.create(options);
         
         // We still create a payment record but associate it with the payment link id
@@ -142,6 +145,57 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
         if (!payment || payment.userId !== req.user.id) {
             return res.status(404).json({ error: 'Payment record not found or unauthorized.' });
         }
+
+        // Replay protection: never reactivate/extend an already-completed payment
+        if (payment.status === 'completed') {
+            return res.status(409).json({ error: 'This payment has already been verified and processed.' });
+        }
+
+        // Prevent reusing the same Razorpay payment ID across different records
+        const duplicatePay = await prisma.payment.findFirst({
+            where: {
+                razorpayPaymentId: razorpay_payment_id,
+                status: 'completed',
+                id: { not: payment.id }
+            }
+        });
+        if (duplicatePay) {
+            return res.status(409).json({ error: 'This Razorpay payment ID has already been redeemed.' });
+        }
+
+        // Authoritative verification with Razorpay API
+        const razorpay = getRazorpayClient();
+        let rzpPayment;
+        try {
+            rzpPayment = await razorpay.payments.fetch(razorpay_payment_id);
+        } catch (fetchErr) {
+            console.error('[Subscriptions Verify] Razorpay fetch failed:', fetchErr.message);
+            return res.status(502).json({ error: 'Unable to confirm payment with Razorpay. Please retry shortly.' });
+        }
+
+        if (!rzpPayment || !['captured', 'authorized'].includes(rzpPayment.status)) {
+            return res.status(400).json({ error: `Payment not confirmed by Razorpay (status: ${rzpPayment?.status || 'unknown'}).` });
+        }
+        const expectedPaise = Math.round(Number(payment.amount || 0) * 100);
+        if (expectedPaise > 0 && Number(rzpPayment.amount) < expectedPaise) {
+            return res.status(400).json({ error: 'Payment amount mismatch with Razorpay.' });
+        }
+        if (rzpPayment.order_id && rzpPayment.order_id !== razorpay_order_id) {
+            return res.status(400).json({ error: 'Payment order mismatch with Razorpay.' });
+        }
+
+        // Atomically claim the payment record before activating subscription
+        const claimed = await prisma.payment.updateMany({
+            where: { id: payment.id, status: { not: 'completed' } },
+            data: {
+                razorpayPaymentId: razorpay_payment_id,
+                razorpaySignature: razorpay_signature,
+                status: 'completed'
+            }
+        });
+        if (claimed.count === 0) {
+            return res.status(409).json({ error: 'This payment has already been verified and processed.' });
+        }
         
         const plan = await prisma.subscriptionPlan.findUnique({ where: { id: payment.subscriptionPlanId } });
         const expiresAt = calculatePlanExpiry(plan);
@@ -173,15 +227,6 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
                 ...(isPhysical && requiresAddress ? { physicalStickerAddressCompleted: false } : {})
             },
             include: { subscription: true }
-        });
-
-        await prisma.payment.update({
-            where: { razorpayOrderId: razorpay_order_id },
-            data: {
-                razorpayPaymentId: razorpay_payment_id,
-                razorpaySignature: razorpay_signature,
-                status: 'completed' // Jump straight to completed instead of paid_unverified
-            }
         });
 
         if (isPhysical) {
@@ -234,18 +279,66 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
 // POST /api/subscriptions/in-app-purchase (Apple StoreKit & Google Play Store Compliance)
 router.post('/in-app-purchase', verifyToken, async (req, res) => {
     try {
-        const { planId, productId, storeTransactionId, purchaseToken, storePlatform } = req.body;
+        const {
+            planId,
+            productId,
+            storeTransactionId,
+            purchaseToken,
+            receiptData,
+            storePlatform,
+            purchaseData,
+            isOneTimeProduct,
+            packageName
+        } = req.body;
+
         if (!storeTransactionId || typeof storeTransactionId !== 'string' || !storeTransactionId.trim()) {
             return res.status(400).json({ error: 'Valid storeTransactionId is required.' });
         }
+        const effectiveProductId = productId || purchaseData?.productId || null;
+        const effectivePurchaseToken = purchaseToken || purchaseData?.purchaseToken || null;
+        const effectivePackageName = packageName || purchaseData?.packageName || null;
         const cleanTxId = storeTransactionId.trim();
-        const platform = String(storePlatform || '').toUpperCase();
-        if (platform === 'GOOGLE_PLAY' && (!purchaseToken || typeof purchaseToken !== 'string' || !purchaseToken.trim())) {
-            return res.status(400).json({ error: 'Valid Google Play purchaseToken is required.' });
+
+        let plan = null;
+        if (planId) {
+            plan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
+        }
+        if (!plan && effectiveProductId) {
+            plan = await prisma.subscriptionPlan.findFirst({
+                where: { googlePlayProductId: String(effectiveProductId).trim(), isActive: true }
+            });
+        }
+        if (!plan) {
+            return res.status(404).json({ error: 'Subscription plan not found.' });
         }
 
+        // Authoritative server-side verification with Google Play Developer API or Apple StoreKit
+        // Fails closed whenever store credentials are missing or the receipt/token is invalid
+        let storeVerification;
+        try {
+            storeVerification = await verifyInAppPurchase({
+                storePlatform,
+                purchaseToken: effectivePurchaseToken,
+                receiptData,
+                productId: effectiveProductId || plan.googlePlayProductId || undefined,
+                storeTransactionId: cleanTxId,
+                packageName: effectivePackageName,
+                isOneTimeProduct: Boolean(isOneTimeProduct || plan.billingPeriod === '3_days'),
+            });
+        } catch (verifyErr) {
+            const statusCode = verifyErr.statusCode || 403;
+            console.warn('[IAP Verify] Rejected purchase verification:', verifyErr.message);
+            return res.status(statusCode).json({ error: verifyErr.message });
+        }
+
+        const authoritativeTxId = storeVerification.orderId || cleanTxId;
+
         // Prevent replay or cross-account theft of an existing transaction ID
-        const existingTx = await prisma.payment.findUnique({ where: { razorpayOrderId: cleanTxId } });
+        const existingTx = await prisma.payment.findFirst({
+            where: {
+                razorpayOrderId: { in: [authoritativeTxId, cleanTxId] }
+            }
+        });
         if (existingTx) {
             if (existingTx.userId !== req.user.id) {
                 return res.status(409).json({ error: 'This store transaction is already associated with another account.' });
@@ -262,21 +355,8 @@ router.post('/in-app-purchase', verifyToken, async (req, res) => {
             });
         }
 
-        let plan = null;
-        if (planId) {
-            plan = await prisma.subscriptionPlan.findUnique({ where: { id: planId } });
-        }
-        if (!plan && productId) {
-            plan = await prisma.subscriptionPlan.findFirst({
-                where: { googlePlayProductId: String(productId).trim(), isActive: true }
-            });
-        }
-        if (!plan) {
-            return res.status(404).json({ error: 'Subscription plan not found.' });
-        }
-
         const existingUser = await prisma.user.findUnique({ where: { id: req.user.id } });
-        const expiresAt = calculatePlanExpiry(plan);
+        const expiresAt = storeVerification.expiryTime || calculatePlanExpiry(plan);
 
         const isPhysical = isPhysicalStickerPlan(plan);
         let requiresAddress = false;
@@ -308,7 +388,7 @@ router.post('/in-app-purchase', verifyToken, async (req, res) => {
                 amount: plan.price,
                 method: `In-App Purchase (${storePlatform || 'Mobile'})`,
                 status: 'completed',
-                razorpayOrderId: cleanTxId,
+                razorpayOrderId: authoritativeTxId,
                 subscriptionPlanId: plan.id
             }
         });
@@ -504,6 +584,7 @@ router.post('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'admin'), asy
         if (parseFloat(price) > 0) {
             try {
                 const rzpPeriod = period === 'yearly' ? 'yearly' : (period === 'weekly' ? 'weekly' : 'monthly');
+                const razorpay = getRazorpayClient();
                 const rzpPlan = await razorpay.plans.create({
                     period: rzpPeriod,
                     interval: 1,

@@ -1,4 +1,5 @@
 require('dotenv').config();
+const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
 const prisma = require('./prismaClient');
@@ -9,21 +10,69 @@ const http = require('http');
 const { Server } = require('socket.io');
 const webpush = require('web-push');
 
-const publicVapidKey = process.env.VAPID_PUBLIC_KEY || 'BJdPrqJCwjZM7qd4uX1olNSwUxfHbvzNxakqT_jQ-H-BwuUM4dDz3Rjsc8eZ-suPDEyDUFs9xfHQSpc1Y7nQDeg';
-const privateVapidKey = process.env.VAPID_PRIVATE_KEY || 'tRwgv6ZwHM-OwA2v39x7rtEX2UQbw_zUTydP_HJueIQ';
-webpush.setVapidDetails('mailto:support@notifyme.com', publicVapidKey, privateVapidKey);
+// Configure web-push VAPID strictly from environment variables (never hardcode private keys)
+if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+  webpush.setVapidDetails(
+    process.env.VAPID_SUBJECT || 'mailto:support@getnotifye.com',
+    process.env.VAPID_PUBLIC_KEY,
+    process.env.VAPID_PRIVATE_KEY
+  );
+} else {
+  console.warn('[Security] VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY not configured; web push disabled.');
+}
 
 const app = express();
 
 // Trust the first proxy (Render/Heroku/Load Balancers) to allow rate-limiting by real IPs
 app.set('trust proxy', 1);
 
+// Explicit CORS origin allowlist (no unrestricted wildcard with credentials)
+const DEFAULT_ALLOWED_ORIGINS = [
+  'https://notifymehh.vercel.app',
+  'https://getnotifye-web-portal.vercel.app',
+  'https://getnotifye-scanner.vercel.app',
+  'https://getnotifye-admin.vercel.app',
+  'https://getnotifye.com',
+  'https://www.getnotifye.com',
+  'https://scan.getnotifye.com',
+  'https://admin.getnotifye.com',
+  'https://app.getnotifye.com',
+  'capacitor://localhost',
+  'ionic://localhost',
+];
+const envAllowedOrigins = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+const ALLOWED_ORIGIN_SET = new Set([...DEFAULT_ALLOWED_ORIGINS, ...envAllowedOrigins]);
+
+function isOriginAllowed(origin) {
+  // Allow native mobile apps, webhooks, and server-to-server calls without an Origin header
+  if (!origin) return true;
+  if (ALLOWED_ORIGIN_SET.has(origin)) return true;
+  // Allow explicit Vercel preview deployments for this project only when matching project prefix
+  if (/^https:\/\/(notifyme|getnotifye)[a-z0-9-]*\.vercel\.app$/i.test(origin)) return true;
+  // Allow localhost/127.0.0.1 only in non-production environments
+  if (process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
+    return true;
+  }
+  return false;
+}
+
+const corsOptions = {
+  origin: (origin, callback) => {
+    if (isOriginAllowed(origin)) {
+      return callback(null, true);
+    }
+    return callback(new Error(`CORS origin denied: ${origin}`), false);
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+};
+
 const server = http.createServer(app);
 const io = new Server(server, {
-  cors: {
-    origin: "*", 
-    methods: ["GET", "POST"]
-  },
+  cors: corsOptions,
   transports: ['polling', 'websocket'],
   pingTimeout: 60000,
   pingInterval: 25000
@@ -34,7 +83,7 @@ const PORT = process.env.PORT || 5000;
 
 // Security Middleware
 app.use(helmet()); // Secure HTTP headers
-app.use(cors({ origin: true, credentials: true })); // Allow all origins dynamically for Vercel/Localhost
+app.use(cors(corsOptions));
 app.use(express.json({
   limit: '100kb',
   verify: (req, res, buf) => {
@@ -73,12 +122,13 @@ app.get('/api/seed-plans', verifyJwtToken, requireAdminRole('MASTER_ADMIN'), asy
 // Global Rate Limiting
 const globalLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // Limit each IP to 100 requests per window
+  max: Number(process.env.GLOBAL_RATE_LIMIT_MAX || 300), // Limit each IP to 300 API requests per 15 min
   message: { error: 'Too many requests from this IP, please try again later.' },
   standardHeaders: true,
   legacyHeaders: false,
+  skip: (req) => req.path === '/health' || req.path === '/calls/exotel-callback',
 });
-// app.use('/api', globalLimiter);
+app.use('/api', globalLimiter);
 
 // Database Connection is handled automatically by PrismaClient
 console.log('Using Prisma ORM for PostgreSQL');
@@ -199,6 +249,7 @@ async function syncCallToRedis(session, ttlSeconds = 120) {
   try {
     const payload = JSON.stringify({
       callId: session.callId,
+      callerToken: session.callerToken,
       callerSocketId: session.callerSocketId,
       recipientSocketId: session.recipientSocketId,
       scannerId: session.scannerId,
@@ -419,19 +470,24 @@ io.on('connection', (socket) => {
     socket.userId = null;
   });
 
-  // Dual registration fallback: Mobile app can also send push token via socket
+  // Dual registration fallback: Mobile app can also send push token via authenticated socket ONLY
   socket.on('register-push-token', async (data) => {
     try {
-      const uId = socket.userId || data?.userId;
-      const pushToken = data?.pushToken;
-      if (uId && pushToken) {
+      // Strictly require an authenticated socket (set after JWT verification in join-owner-room)
+      const uId = socket.userId;
+      if (!uId) {
+        console.warn(`[Security] Rejected unauthenticated register-push-token attempt from socket ${socket.id}`);
+        return;
+      }
+      const pushToken = typeof data?.pushToken === 'string' ? data.pushToken.trim() : '';
+      if (pushToken) {
         const isExpo = Boolean(pushToken.includes('PushToken'));
         await prisma.pushSubscription.upsert({
           where: { endpoint: pushToken },
           update: { userId: uId, p256dh: isExpo ? 'expo' : '', auth: isExpo ? 'expo' : '' },
           create: { userId: uId, endpoint: pushToken, p256dh: isExpo ? 'expo' : '', auth: isExpo ? 'expo' : '' }
         });
-        console.log(`[Push Service] Push token registered via socket for user ${uId}: ${pushToken}`);
+        console.log(`[Push Service] Push token registered via authenticated socket for user ${uId}`);
       }
     } catch (err) {
       console.warn('[Push Service] Socket push token registration error:', err.message);
@@ -560,9 +616,11 @@ io.on('connection', (socket) => {
         removeCallFromRedis(prev);
       }
 
-      const callId = `call_${Date.now()}_${Math.random().toString(36).substr(2, 8)}`;
+      const callId = `call_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+      const callerToken = crypto.randomBytes(16).toString('hex');
       const session = {
         callId,
+        callerToken,
         callerSocketId: socket.id,
         scannerId: callerScannerId,
         tagId: tag.id,
@@ -593,8 +651,8 @@ io.on('connection', (socket) => {
         callerCandidates: session.callerCandidates
       });
 
-      // 3. Always confirm ringing to the caller immediately so they hear the ringing tone
-      io.to(socket.id).emit('ringing', { callId });
+      // 3. Always confirm ringing to the caller immediately along with their per-call callerToken
+      io.to(socket.id).emit('ringing', { callId, callerToken });
 
       // 4. Send High-Priority Push Notification (Expo Mobile Push + Web Push) to wake up screen
       // Keep push payload strictly under 4KB FCM/Expo limit (omit huge SDP if needed; app fetches /calls/session/:callId)
@@ -675,34 +733,55 @@ io.on('connection', (socket) => {
     }
   });
 
+  // Authorization helpers for Socket.IO call signaling
+  const isOwnerForSession = (session) =>
+    Boolean(session && socket.userId && String(socket.userId) === String(session.ownerId));
+
+  const isCallerForSession = (session, data) => {
+    if (!session) return false;
+    if (session.callerSocketId === socket.id) return true;
+    if (activeCalls.get(socket.id)?.callId === session.callId) return true;
+    if (data?.callerToken && session.callerToken) {
+      const a = Buffer.from(String(data.callerToken), 'utf8');
+      const b = Buffer.from(String(session.callerToken), 'utf8');
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) return true;
+    }
+    return false;
+  };
+
   // Owner answers the call (pre-signaling alert for caller)
   socket.on('call-answered', (data) => {
-    console.log(`[VoIP Server] Recipient answered call, notifying caller: ${data?.callerId}`);
-    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId });
-    if (session) {
-      if (session.ringingTimer) {
-        clearTimeout(session.ringingTimer);
-        session.ringingTimer = null;
-      }
-      session.status = 'answered';
-      session.recipientSocketId = socket.id;
-      syncCallToRedis(session, 120);
+    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
+    if (!session || !isOwnerForSession(session)) {
+      console.warn(`[Security] Rejected unauthorized call-answered from socket ${socket.id}`);
+      return;
     }
-    const targetCaller = session?.callerSocketId || data?.callerId;
-    if (targetCaller) {
-      io.to(targetCaller).emit('recipient-answered', {
-        callerId: targetCaller,
-        callId: session?.callId || data?.callId,
+    console.log(`[VoIP Server] Recipient answered call, notifying caller: ${session.callerSocketId}`);
+    if (session.ringingTimer) {
+      clearTimeout(session.ringingTimer);
+      session.ringingTimer = null;
+    }
+    session.status = 'answered';
+    session.recipientSocketId = socket.id;
+    syncCallToRedis(session, 120);
+    if (session.callerSocketId) {
+      io.to(session.callerSocketId).emit('recipient-answered', {
+        callerId: session.callerSocketId,
+        callId: session.callId,
         recipientSocketId: socket.id
       });
     }
   });
 
-  // Re-bind caller/recipient socket ID on reconnect and replay missed signaling state
+  // Re-bind caller/recipient socket ID on reconnect and replay missed signaling state (authenticated)
   socket.on('rejoin-call', (data) => {
     const session = findCallSession({ callId: data?.callId });
     if (!session || session.logged) return;
     if (data?.role === 'caller') {
+      if (!isCallerForSession(session, data)) {
+        console.warn(`[Security] Rejected unauthorized caller rejoin-call for ${data?.callId} from socket ${socket.id}`);
+        return;
+      }
       const oldCallerId = session.callerSocketId;
       if (oldCallerId && oldCallerId !== socket.id) {
         activeCalls.delete(oldCallerId);
@@ -728,6 +807,10 @@ io.on('connection', (socket) => {
         }
       }
     } else {
+      if (!isOwnerForSession(session)) {
+        console.warn(`[Security] Rejected unauthorized recipient rejoin-call for ${data?.callId} from socket ${socket.id}`);
+        return;
+      }
       session.recipientSocketId = socket.id;
       syncCallToRedis(session, session.status === 'connected' ? 7200 : 120);
       if (Array.isArray(session.callerCandidates)) {
@@ -740,34 +823,35 @@ io.on('connection', (socket) => {
 
   // Owner answers the call with WebRTC answer signal
   socket.on('answer-call', (data) => {
-    console.log(`[VoIP Server] Answer SDP received, bridging to caller: ${data?.callerId}`);
     const session = findCallSession({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
+    if (!session || !isOwnerForSession(session)) {
+      console.warn(`[Security] Rejected unauthorized answer-call from socket ${socket.id}`);
+      return;
+    }
+    console.log(`[VoIP Server] Answer SDP received, bridging to caller: ${session.callerSocketId}`);
     const signalData = data?.signalData || data;
-    if (session) {
-      if (session.ringingTimer) {
-        clearTimeout(session.ringingTimer);
-        session.ringingTimer = null;
-      }
-      session.status = 'connected';
-      if (!session.startedAt) session.startedAt = Date.now();
-      session.recipientSocketId = socket.id;
-      session.answerSignal = signalData;
-      syncCallToRedis(session, 7200);
+    if (session.ringingTimer) {
+      clearTimeout(session.ringingTimer);
+      session.ringingTimer = null;
+    }
+    session.status = 'connected';
+    if (!session.startedAt) session.startedAt = Date.now();
+    session.recipientSocketId = socket.id;
+    session.answerSignal = signalData;
+    syncCallToRedis(session, 7200);
 
-      // Ensure answering socket also has all caller ICE candidates gathered while ringing
-      if (Array.isArray(session.callerCandidates)) {
-        for (const cand of session.callerCandidates) {
-          socket.emit('ice-candidate', { callId: session.callId, candidate: cand, from: session.callerSocketId });
-        }
+    // Ensure answering socket also has all caller ICE candidates gathered while ringing
+    if (Array.isArray(session.callerCandidates)) {
+      for (const cand of session.callerCandidates) {
+        socket.emit('ice-candidate', { callId: session.callId, candidate: cand, from: session.callerSocketId });
       }
     }
-    const targetCaller = session?.callerSocketId || data?.callerId;
-    if (targetCaller) {
-      io.to(targetCaller).emit('call-accepted', {
-        callId: session?.callId || data?.callId,
+    if (session.callerSocketId) {
+      io.to(session.callerSocketId).emit('call-accepted', {
+        callId: session.callId,
         signalData: signalData,
         recipientSocketId: socket.id,
-        ownerId: session?.ownerId
+        ownerId: session.ownerId
       });
     }
   });
@@ -776,14 +860,14 @@ io.on('connection', (socket) => {
   socket.on('call-renegotiate', (data) => {
     const session = findCallSession({ callId: data?.callId, socketId: socket.id, userId: socket.userId });
     const signalData = data?.signalData || data?.signal;
-    if (!signalData) return;
-    if (session?.recipientSocketId) {
+    if (!session || !signalData || !isCallerForSession(session, data)) return;
+    if (session.recipientSocketId) {
       io.to(session.recipientSocketId).emit('call-renegotiate', {
         callId: session.callId,
         callerId: session.callerSocketId || socket.id,
         signalData
       });
-    } else if (session?.ownerId) {
+    } else if (session.ownerId) {
       const oStr = session.ownerId.toString();
       io.to(oStr).to(`user-room-${oStr}`).emit('call-renegotiate', {
         callId: session.callId,
@@ -797,10 +881,9 @@ io.on('connection', (socket) => {
   socket.on('answer-renegotiate', (data) => {
     const session = findCallSession({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
     const signalData = data?.signalData || data?.signal;
-    const targetCaller = session?.callerSocketId || data?.callerId;
-    if (!signalData || !targetCaller) return;
-    io.to(targetCaller).emit('answer-renegotiate', {
-      callId: session?.callId || data?.callId,
+    if (!session || !signalData || !isOwnerForSession(session) || !session.callerSocketId) return;
+    io.to(session.callerSocketId).emit('answer-renegotiate', {
+      callId: session.callId,
       signalData,
       recipientSocketId: socket.id
     });
@@ -808,9 +891,13 @@ io.on('connection', (socket) => {
 
   // Owner rejects the call
   socket.on('reject-call', async (data) => {
-    console.log(`Call rejected for caller: ${data?.callerId}`);
-    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId });
-    if (session && !session.logged) {
+    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
+    if (!session || !isOwnerForSession(session)) {
+      console.warn(`[Security] Rejected unauthorized reject-call from socket ${socket.id}`);
+      return;
+    }
+    console.log(`Call rejected for caller: ${session.callerSocketId}`);
+    if (!session.logged) {
       if (session.ringingTimer) {
         clearTimeout(session.ringingTimer);
         session.ringingTimer = null;
@@ -826,19 +913,24 @@ io.on('connection', (socket) => {
       activeCalls.delete(session.callerSocketId);
       removeCallFromRedis(session);
     }
-    const target = session?.callerSocketId || data?.callerId;
-    if (target) {
-      io.to(target).emit('call-rejected', { callId: session?.callId || data?.callId });
+    if (session.callerSocketId) {
+      io.to(session.callerSocketId).emit('call-rejected', { callId: session.callId });
     }
   });
 
-  // End call
+  // End call (verified participant only)
   const handleTerminateCall = async (data, explicitStatus) => {
-    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId || data?.to, userId: socket.userId });
-    const callId = session?.callId || data?.callId;
+    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId || socket.id, userId: socket.userId });
+    if (!session) return;
+    if (!isOwnerForSession(session) && !isCallerForSession(session, data)) {
+      console.warn(`[Security] Rejected unauthorized call termination for ${session.callId} from socket ${socket.id}`);
+      return;
+    }
+
+    const callId = session.callId;
     const endedPayload = { callId };
 
-    if (session && !session.logged) {
+    if (!session.logged) {
       if (session.ringingTimer) {
         clearTimeout(session.ringingTimer);
         session.ringingTimer = null;
@@ -863,73 +955,91 @@ io.on('connection', (socket) => {
       });
       activeCalls.delete(session.callerSocketId);
       removeCallFromRedis(session);
-    } else if (callId) {
-      removeCallFromRedis(callId, data?.tagId);
     }
 
-    if (session) {
-      if (session.callerSocketId && session.callerSocketId !== socket.id) {
-        io.to(session.callerSocketId).emit('call-ended', endedPayload);
+    if (session.callerSocketId && session.callerSocketId !== socket.id) {
+      io.to(session.callerSocketId).emit('call-ended', endedPayload);
+    }
+    if (session.recipientSocketId && session.recipientSocketId !== socket.id) {
+      io.to(session.recipientSocketId).emit('call-ended', endedPayload);
+    }
+    if (session.ownerId) {
+      const oStr = session.ownerId.toString();
+      io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', endedPayload);
+      if (session.status === 'ringing') {
+        try {
+          const { sendUserPushNotification } = require('./utils/pushHelper');
+          sendUserPushNotification(session.ownerId, {
+            title: explicitStatus === 'cancelled' ? 'Call Cancelled' : 'Call Ended',
+            body: `Caller ${explicitStatus === 'cancelled' ? 'cancelled' : 'ended'} call on "${session.tagName || 'Tag'}"`,
+            data: {
+              type: 'CALL_ENDED',
+              callId: session.callId,
+              tagId: session.tagId
+            },
+            channelId: 'incoming_calls_v2',
+            priority: 'high',
+            ttl: 10
+          }).catch(() => {});
+        } catch (e) {}
       }
-      if (session.recipientSocketId && session.recipientSocketId !== socket.id) {
-        io.to(session.recipientSocketId).emit('call-ended', endedPayload);
-      }
-      if (session.ownerId) {
-        const oStr = session.ownerId.toString();
-        io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', endedPayload);
-        if (session.status === 'ringing') {
-          try {
-            const { sendUserPushNotification } = require('./utils/pushHelper');
-            sendUserPushNotification(session.ownerId, {
-              title: explicitStatus === 'cancelled' ? 'Call Cancelled' : 'Call Ended',
-              body: `Caller ${explicitStatus === 'cancelled' ? 'cancelled' : 'ended'} call on "${session.tagName || 'Tag'}"`,
-              data: {
-                type: 'CALL_ENDED',
-                callId: session.callId,
-                tagId: session.tagId
-              },
-              channelId: 'incoming_calls_v2',
-              priority: 'high',
-              ttl: 10
-            }).catch(() => {});
-          } catch (e) {}
-        }
-      }
-    } else if (data?.to) {
-      const toStr = data.to.toString();
-      io.to(toStr).to(`user-room-${toStr}`).emit('call-ended', endedPayload);
     }
   };
 
   socket.on('end-call', async (data) => {
-    console.log(`[VoIP Server] end-call received from socket ${socket.id}:`, data);
+    console.log(`[VoIP Server] end-call received from socket ${socket.id}:`, data?.callId);
     await handleTerminateCall(data, null);
   });
 
   socket.on('cancel-call', async (data) => {
-    console.log(`[VoIP Server] cancel-call received from socket ${socket.id}:`, data);
+    console.log(`[VoIP Server] cancel-call received from socket ${socket.id}:`, data?.callId);
     await handleTerminateCall(data, 'cancelled');
   });
 
-  socket.on('typing', (data) => {
-    if (!data?.to) return;
-    io.to(String(data.to)).emit('typing', { from: data.from, tagId: data.tagId });
-  });
+  // Verified chat typing & read/delivery indicator helpers (prevents cross-user room spoofing)
+  const routeChatIndicator = async (eventName, data) => {
+    try {
+      if (!data || typeof data !== 'object') return;
+      const { tagId, conversationId, messageId } = data;
 
-  socket.on('stop-typing', (data) => {
-    if (!data?.to) return;
-    io.to(String(data.to)).emit('stop-typing', { from: data.from, tagId: data.tagId });
-  });
+      // Case 1: Authenticated owner emitting typing/read/delivered to their own tag conversation
+      if (socket.userId) {
+        let conv = null;
+        if (conversationId) {
+          conv = await prisma.conversation.findUnique({ where: { id: String(conversationId) }, include: { tag: true } });
+        } else if (tagId) {
+          const tag = await prisma.tag.findFirst({ where: { OR: [{ id: String(tagId) }, { tagId: String(tagId) }] } });
+          if (tag && String(tag.ownerId) === String(socket.userId)) {
+            io.to(`user-room-${tag.ownerId}`).emit(eventName, { from: socket.userId, tagId: tag.id, messageId });
+          }
+          return;
+        }
+        if (!conv || !conv.tag || String(conv.tag.ownerId) !== String(socket.userId)) {
+          return;
+        }
+        io.emit(`conversation-${conv.id}`, { type: eventName, from: socket.userId, tagId: conv.tagId, messageId });
+        return;
+      }
 
-  socket.on('message-delivered', (data) => {
-    if (!data?.to) return;
-    io.to(String(data.to)).emit('message-delivered', { messageId: data.messageId, tagId: data.tagId });
-  });
+      // Case 2: Scanner emitting typing/stop-typing for a valid active tag (never trusts client-supplied data.to)
+      if ((eventName === 'typing' || eventName === 'stop-typing') && tagId) {
+        const tag = await prisma.tag.findFirst({
+          where: { OR: [{ id: String(tagId) }, { tagId: String(tagId) }] },
+          select: { id: true, ownerId: true, isActive: true, status: true }
+        });
+        if (!tag || !tag.isActive || tag.status === 'paused' || tag.status === 'dnd') return;
+        const ownerRoom = String(tag.ownerId);
+        io.to(ownerRoom).to(`user-room-${ownerRoom}`).emit(eventName, { from: socket.id, tagId: tag.id });
+      }
+    } catch (err) {
+      console.warn(`[Socket] ${eventName} routing error:`, err.message);
+    }
+  };
 
-  socket.on('message-read', (data) => {
-    if (!data?.to) return;
-    io.to(String(data.to)).emit('message-read', { messageId: data.messageId, tagId: data.tagId });
-  });
+  socket.on('typing', (data) => { routeChatIndicator('typing', data); });
+  socket.on('stop-typing', (data) => { routeChatIndicator('stop-typing', data); });
+  socket.on('message-delivered', (data) => { routeChatIndicator('message-delivered', data); });
+  socket.on('message-read', (data) => { routeChatIndicator('message-read', data); });
 
   socket.on('ice-candidate', (data) => {
     const candidate = data?.candidate;
@@ -941,42 +1051,33 @@ io.on('connection', (socket) => {
       userId: socket.userId
     });
 
-    if (session) {
-      const isFromCaller =
-        session.callerSocketId === socket.id ||
-        data?.role === 'caller' ||
-        activeCalls.get(socket.id)?.callId === session.callId;
+    if (!session) return;
 
-      if (isFromCaller) {
-        appendUniqueCandidate(session.callerCandidates, candidate);
-        const payload = { candidate, callId: session.callId, from: socket.id };
-        if (session.recipientSocketId) {
-          io.to(session.recipientSocketId).emit('ice-candidate', payload);
-        } else if (session.ownerId) {
-          const oStr = session.ownerId.toString();
-          io.to(oStr).to(`user-room-${oStr}`).emit('ice-candidate', payload);
-        }
-      } else {
-        appendUniqueCandidate(session.recipientCandidates, candidate);
-        io.to(session.callerSocketId).emit('ice-candidate', {
-          candidate,
-          callId: session.callId,
-          from: socket.id
-        });
-      }
-      syncCallToRedis(session, session.status === 'connected' ? 7200 : 120);
+    const callerAuthed = isCallerForSession(session, data);
+    const ownerAuthed = isOwnerForSession(session);
+    if (!callerAuthed && !ownerAuthed) {
+      console.warn(`[Security] Rejected unauthorized ice-candidate for ${session.callId} from socket ${socket.id}`);
       return;
     }
 
-    // Fallback when no session is matched
-    if (data?.to) {
-      const toStr = data.to.toString();
-      io.to(toStr).to(`user-room-${toStr}`).emit('ice-candidate', {
+    if (callerAuthed && !ownerAuthed) {
+      appendUniqueCandidate(session.callerCandidates, candidate);
+      const payload = { candidate, callId: session.callId, from: socket.id };
+      if (session.recipientSocketId) {
+        io.to(session.recipientSocketId).emit('ice-candidate', payload);
+      } else if (session.ownerId) {
+        const oStr = session.ownerId.toString();
+        io.to(oStr).to(`user-room-${oStr}`).emit('ice-candidate', payload);
+      }
+    } else {
+      appendUniqueCandidate(session.recipientCandidates, candidate);
+      io.to(session.callerSocketId).emit('ice-candidate', {
         candidate,
-        callId: data?.callId,
+        callId: session.callId,
         from: socket.id
       });
     }
+    syncCallToRedis(session, session.status === 'connected' ? 7200 : 120);
   });
 
   socket.on('disconnect', async () => {

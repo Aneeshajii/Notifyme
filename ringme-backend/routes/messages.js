@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
+const jwt = require('jsonwebtoken');
 const prisma = require('../prismaClient');
-const { verifyToken, requireRole } = require('../middleware/auth');
+const { verifyToken, requireRole, JWT_SECRET } = require('../middleware/auth');
 const rateLimit = require('express-rate-limit');
 const multer = require('multer');
 const path = require('path');
@@ -49,8 +50,118 @@ const messageRateLimiter = rateLimit({
     message: { error: 'You are sending messages too quickly. Please wait a moment.' }
 });
 
+const uploadRateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 15, // Max 15 media uploads per 15 min per IP
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Upload rate limit exceeded. Please wait before uploading more media.' }
+});
+
+const scannerHistoryRateLimiter = rateLimit({
+    windowMs: 1 * 60 * 1000, // 1 minute
+    max: 60,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many requests. Please slow down.' }
+});
+
+function createScannerToken(tagDbId, scannerId) {
+    return jwt.sign(
+        { type: 'scanner_session', tagId: String(tagDbId), scannerId: String(scannerId) },
+        JWT_SECRET,
+        { expiresIn: '7d' }
+    );
+}
+
+function verifyScannerToken(token, tagDbId, scannerId) {
+    if (!token || typeof token !== 'string') return false;
+    try {
+        const decoded = jwt.verify(token.trim(), JWT_SECRET);
+        return (
+            decoded?.type === 'scanner_session' &&
+            String(decoded.tagId) === String(tagDbId) &&
+            String(decoded.scannerId) === String(scannerId)
+        );
+    } catch {
+        return false;
+    }
+}
+
+// Authorize media uploads BEFORE Multer buffers 20MB to disk or uploads to Cloudinary
+const authorizeUpload = async (req, res, next) => {
+    try {
+        // 1. Authenticated user (owner/admin) via Bearer JWT
+        const authHeader = req.headers.authorization;
+        if (authHeader && authHeader.startsWith('Bearer ')) {
+            try {
+                const decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
+                if (decoded?.id) {
+                    const dbUser = await prisma.user.findUnique({
+                        where: { id: decoded.id },
+                        select: { id: true, role: true, isBlocked: true }
+                    });
+                    if (!dbUser || (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN')) {
+                        return res.status(403).json({ error: 'Account not authorized to upload media.' });
+                    }
+                    req.user = { ...decoded, role: dbUser.role };
+                    return next();
+                }
+            } catch {
+                return res.status(401).json({ error: 'Invalid or expired authentication token.' });
+            }
+        }
+
+        // 2. Signed scanner session token (x-scanner-token)
+        const scannerToken = req.headers['x-scanner-token'] || req.query?.scannerToken;
+        if (scannerToken && typeof scannerToken === 'string') {
+            try {
+                const decoded = jwt.verify(scannerToken.trim(), JWT_SECRET);
+                if (decoded?.type === 'scanner_session' && decoded.tagId && decoded.scannerId) {
+                    const tag = await prisma.tag.findUnique({
+                        where: { id: decoded.tagId },
+                        include: { owner: { select: { id: true, allowImageSharing: true, isBlocked: true } } }
+                    });
+                    if (tag && tag.isActive && tag.status !== 'paused' && tag.status !== 'dnd' && !tag.owner?.isBlocked && tag.owner?.allowImageSharing !== false) {
+                        const blocked = await prisma.blockedScanner.findUnique({
+                            where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId: String(decoded.scannerId) } }
+                        });
+                        if (!blocked) return next();
+                    }
+                }
+            } catch {}
+        }
+
+        // 3. First-message QR scanner upload (requires active tagId + scannerId and owner media sharing enabled)
+        const rawTagId = req.headers['x-tag-id'] || req.query?.tagId;
+        const rawScannerId = req.headers['x-scanner-id'] || req.query?.scannerId;
+        if (rawTagId && rawScannerId && String(rawScannerId).trim().length >= 8) {
+            let tag = await prisma.tag.findUnique({
+                where: { tagId: String(rawTagId) },
+                include: { owner: { select: { id: true, allowImageSharing: true, isBlocked: true } } }
+            });
+            if (!tag) {
+                tag = await prisma.tag.findUnique({
+                    where: { id: String(rawTagId) },
+                    include: { owner: { select: { id: true, allowImageSharing: true, isBlocked: true } } }
+                });
+            }
+            if (tag && tag.isActive && tag.status !== 'paused' && tag.status !== 'dnd' && !tag.owner?.isBlocked && tag.owner?.allowImageSharing !== false) {
+                const blocked = await prisma.blockedScanner.findUnique({
+                    where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId: String(rawScannerId) } }
+                });
+                if (!blocked) return next();
+            }
+        }
+
+        return res.status(401).json({ error: 'Authentication or active QR tag session is required to upload media.' });
+    } catch (err) {
+        return res.status(500).json({ error: 'Upload authorization failed.' });
+    }
+};
+
 // POST /api/messages/upload
-router.post('/upload', upload.single('media'), async (req, res) => {
+router.post('/upload', uploadRateLimiter, authorizeUpload, upload.single('media'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
@@ -284,7 +395,14 @@ const sendMessageHandler = async (req, res) => {
             console.error("Failed to send push notification for message:", pushErr);
         }
 
-        res.status(201).json({ message: 'Message sent successfully!', messageData: msg, ...msg, conversationId: conv.id });
+        const scannerToken = effectiveRole === 'scanner' ? createScannerToken(tag.id, conv.scannerId) : undefined;
+        res.status(201).json({
+            message: 'Message sent successfully!',
+            messageData: msg,
+            ...msg,
+            conversationId: conv.id,
+            ...(scannerToken ? { scannerToken } : {})
+        });
     } catch (error) {
         console.error("Send message error:", error);
         res.status(500).json({ error: error.message });
@@ -375,8 +493,8 @@ router.get('/conversation/:conversationId', verifyToken, async (req, res) => {
     }
 });
 
-// GET /api/messages/scanner/:tagId/:scannerId
-router.get('/scanner/:tagId/:scannerId', async (req, res) => {
+// GET /api/messages/scanner/:tagId/:scannerId (requires signed scannerToken or owner/admin JWT once conversation exists)
+router.get('/scanner/:tagId/:scannerId', scannerHistoryRateLimiter, async (req, res) => {
     try {
         let tag = await prisma.tag.findUnique({ where: { tagId: req.params.tagId } });
         if (!tag) {
@@ -389,6 +507,29 @@ router.get('/scanner/:tagId/:scannerId', async (req, res) => {
         });
 
         if (!conv) return res.json([]);
+
+        // Verify authorization: signed scannerToken for (tag.id, scannerId) OR owner/admin Bearer JWT
+        let authorized = false;
+        const suppliedScannerToken = req.headers['x-scanner-token'] || req.query?.scannerToken;
+        if (verifyScannerToken(suppliedScannerToken, tag.id, req.params.scannerId)) {
+            authorized = true;
+        }
+        if (!authorized && req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
+            try {
+                const decoded = jwt.verify(req.headers.authorization.split(' ')[1], JWT_SECRET);
+                if (decoded?.id) {
+                    const dbUser = await prisma.user.findUnique({ where: { id: decoded.id }, select: { id: true, role: true } });
+                    const isAdmin = dbUser && ['MASTER_ADMIN', 'ADMIN', 'MODERATOR'].includes(dbUser.role);
+                    if (dbUser && (String(dbUser.id) === String(tag.ownerId) || isAdmin)) {
+                        authorized = true;
+                    }
+                }
+            } catch {}
+        }
+
+        if (!authorized) {
+            return res.status(401).json({ error: 'Unauthorized: Valid scanner session token required to access conversation history.' });
+        }
 
         const messages = await prisma.message.findMany({
             where: { conversationId: conv.id },

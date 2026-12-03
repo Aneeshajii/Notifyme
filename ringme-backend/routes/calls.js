@@ -2,7 +2,48 @@ const express = require('express');
 const router = express.Router();
 const prisma = require('../prismaClient');
 
-const { verifyToken } = require('../middleware/auth');
+const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
+const { verifyToken, JWT_SECRET } = require('../middleware/auth');
+
+function safeTokenEqual(a, b) {
+    if (!a || !b || typeof a !== 'string' || typeof b !== 'string') return false;
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Verifies that an HTTP requester is an authorized participant of an active call session:
+ *  - Owner/recipient: valid Bearer JWT whose decoded id === session.ownerId
+ *  - Caller/scanner: valid per-call callerToken (via x-caller-token header, query, or body)
+ */
+function verifyCallParticipant(req, session) {
+    if (!session) return { authorized: false, role: null };
+
+    // 1. Check Bearer JWT (owner / recipient)
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+        try {
+            const decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
+            if (decoded?.id && String(decoded.id) === String(session.ownerId)) {
+                return { authorized: true, role: 'recipient', userId: decoded.id };
+            }
+        } catch {}
+    }
+
+    // 2. Check per-call callerToken (anonymous QR scanner)
+    const suppliedCallerToken =
+        req.headers['x-caller-token'] ||
+        req.query?.callerToken ||
+        req.body?.callerToken;
+
+    if (session.callerToken && safeTokenEqual(String(suppliedCallerToken || ''), String(session.callerToken))) {
+        return { authorized: true, role: 'caller' };
+    }
+
+    return { authorized: false, role: null };
+}
 const https = require('https');
 const rateLimit = require('express-rate-limit');
 const exotelService = require('../services/exotelService');
@@ -216,6 +257,10 @@ router.get('/session/:callId', async (req, res) => {
         }
         if (!session) {
             return res.json({ active: false });
+        }
+        const participant = verifyCallParticipant(req, session);
+        if (!participant.authorized) {
+            return res.status(401).json({ error: 'Unauthorized: Call participant authentication required.' });
         }
         return res.json({
             active: true,
@@ -444,43 +489,45 @@ router.post('/answer-sdp', verifyToken, async (req, res) => {
     }
 });
 
-// POST /api/calls/ice-candidate - REST fallback & server buffer for ICE candidates
+// POST /api/calls/ice-candidate - REST fallback & server buffer for ICE candidates (authenticated participant only)
 router.post('/ice-candidate', async (req, res) => {
     try {
-        const { callId, to, candidate, role } = req.body;
-        if (!candidate) {
-            return res.status(400).json({ error: 'candidate required' });
+        const { callId, to, candidate } = req.body;
+        if (!candidate || !callId) {
+            return res.status(400).json({ error: 'callId and candidate are required' });
         }
         const findCallSession = req.app.get('findCallSession');
         const appendUniqueCandidate = req.app.get('appendUniqueCandidate');
         const io = req.app.get('io');
         const session = findCallSession ? findCallSession({ callId, socketId: to }) : null;
+        if (!session) {
+            return res.status(404).json({ error: 'Active call session not found' });
+        }
+        const participant = verifyCallParticipant(req, session);
+        if (!participant.authorized) {
+            return res.status(401).json({ error: 'Unauthorized: Call participant authentication required.' });
+        }
 
-        if (session) {
-            const syncCallToRedis = req.app.get('syncCallToRedis');
-            if (role === 'caller') {
-                if (appendUniqueCandidate) appendUniqueCandidate(session.callerCandidates, candidate);
-                if (syncCallToRedis) syncCallToRedis(session, 7200);
-                if (io) {
-                    const payload = { candidate, callId: session.callId };
-                    if (session.recipientSocketId) {
-                        io.to(session.recipientSocketId).emit('ice-candidate', payload);
-                    } else if (session.ownerId) {
-                        const oStr = session.ownerId.toString();
-                        io.to(oStr).to(`user-room-${oStr}`).emit('ice-candidate', payload);
-                    }
-                }
-            } else {
-                if (appendUniqueCandidate) appendUniqueCandidate(session.recipientCandidates, candidate);
-                if (syncCallToRedis) syncCallToRedis(session, 7200);
-                const target = session.callerSocketId || to;
-                if (target && io) {
-                    io.to(target).emit('ice-candidate', { candidate, callId: session.callId });
+        const syncCallToRedis = req.app.get('syncCallToRedis');
+        if (participant.role === 'caller') {
+            if (appendUniqueCandidate) appendUniqueCandidate(session.callerCandidates, candidate);
+            if (syncCallToRedis) syncCallToRedis(session, 7200);
+            if (io) {
+                const payload = { candidate, callId: session.callId };
+                if (session.recipientSocketId) {
+                    io.to(session.recipientSocketId).emit('ice-candidate', payload);
+                } else if (session.ownerId) {
+                    const oStr = session.ownerId.toString();
+                    io.to(oStr).to(`user-room-${oStr}`).emit('ice-candidate', payload);
                 }
             }
-        } else if (to && io) {
-            const toStr = to.toString();
-            io.to(toStr).to(`user-room-${toStr}`).emit('ice-candidate', { candidate, callId });
+        } else {
+            if (appendUniqueCandidate) appendUniqueCandidate(session.recipientCandidates, candidate);
+            if (syncCallToRedis) syncCallToRedis(session, 7200);
+            const target = session.callerSocketId || to;
+            if (target && io) {
+                io.to(target).emit('ice-candidate', { candidate, callId: session.callId });
+            }
         }
         return res.json({ success: true });
     } catch (error) {
@@ -488,17 +535,27 @@ router.post('/ice-candidate', async (req, res) => {
     }
 });
 
-// POST /api/calls/end - Terminate an active or pending call
+// POST /api/calls/end - Terminate an active or pending call (authenticated participant only)
 router.post('/end', async (req, res) => {
     try {
         const { callId, callerId } = req.body;
+        if (!callId && !callerId) {
+            return res.status(400).json({ error: 'callId is required' });
+        }
         const findCallSession = req.app.get('findCallSession');
         const recordCallEvent = req.app.get('recordCallEvent');
         const activeCalls = req.app.get('activeCalls');
         const io = req.app.get('io');
 
         const session = findCallSession ? findCallSession({ callId, socketId: callerId }) : null;
-        const endedPayload = { callId: session?.callId || callId };
+        if (!session) {
+            return res.status(404).json({ error: 'Active call session not found' });
+        }
+        const participant = verifyCallParticipant(req, session);
+        if (!participant.authorized) {
+            return res.status(401).json({ error: 'Unauthorized: Call participant authentication required.' });
+        }
+        const endedPayload = { callId: session.callId };
 
         if (session && !session.logged) {
             if (session.ringingTimer) {
