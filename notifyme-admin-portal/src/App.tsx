@@ -1,21 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import axios from 'axios';
 import { Shield, ShieldAlert, Menu, X, Users, QrCode, Search, LogOut, Activity, DollarSign, Settings, ChevronLeft, MessageSquare, PieChart, Bell, LifeBuoy, AlertTriangle, Lock, FileText, Server, Download, PhoneCall, BarChart, CreditCard, Package, History, CheckCircle2, Clock, Calendar, RefreshCw } from 'lucide-react';
 import './index.css';
 
-import AnalyticsTab from './components/AnalyticsTab';
-import MonitoringTab from './components/MonitoringTab';
-import SupportTab from './components/SupportTab';
-import ReportsTab from './components/ReportsTab';
-import SubscriptionsTab from './components/SubscriptionsTab';
-import SubscriptionListTab from './components/SubscriptionListTab';
-import PhysicalOrdersTab from './components/PhysicalOrdersTab';
-import CommunicationsTab from './components/CommunicationsTab';
-import AnnouncementsTab from './components/AnnouncementsTab';
-import GlobalSettings from './components/GlobalSettings';
-import ChatViewer from './components/ChatViewer';
-import SecurityAlertsTab from './components/SecurityAlertsTab';
-import QRDownloadModal from './components/QRDownloadModal';
+const AnalyticsTab = lazy(() => import('./components/AnalyticsTab'));
+const MonitoringTab = lazy(() => import('./components/MonitoringTab'));
+const SupportTab = lazy(() => import('./components/SupportTab'));
+const ReportsTab = lazy(() => import('./components/ReportsTab'));
+const SubscriptionsTab = lazy(() => import('./components/SubscriptionsTab'));
+const SubscriptionListTab = lazy(() => import('./components/SubscriptionListTab'));
+const PhysicalOrdersTab = lazy(() => import('./components/PhysicalOrdersTab'));
+const CommunicationsTab = lazy(() => import('./components/CommunicationsTab'));
+const AnnouncementsTab = lazy(() => import('./components/AnnouncementsTab'));
+const GlobalSettings = lazy(() => import('./components/GlobalSettings'));
+const ChatViewer = lazy(() => import('./components/ChatViewer'));
+const SecurityAlertsTab = lazy(() => import('./components/SecurityAlertsTab'));
+const QRDownloadModal = lazy(() => import('./components/QRDownloadModal'));
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
@@ -294,23 +294,38 @@ function App() {
     }
   };
 
+  const resolveUserPlan = (user: UserType | null | undefined) => {
+    if (!user) return null;
+    if (user.subscriptionId) {
+      const matched = subscriptions.find((s: any) => s.id === user.subscriptionId);
+      if (matched) return matched;
+    }
+    if (user.subscription && (!user.subscriptionId || user.subscription.id === user.subscriptionId)) {
+      return user.subscription;
+    }
+    return null;
+  };
+
   const handleGrantPremium = async () => {
     if (!selectedUser) return;
     try {
         const selectedPlan = subscriptions.find(p => p.id === grantPremiumType);
-        await axios.post(`${API_BASE}/auth/users/${selectedUser.id}/grant-premium`, { 
+        const res = await axios.post(`${API_BASE}/auth/users/${selectedUser.id}/grant-premium`, { 
             subscriptionId: grantPremiumType,
             premiumExpiresAt: grantPremiumExpiry || null 
         });
-        const updatedUser = { 
+        const serverUser = res.data?.user;
+        const resolvedPlan = serverUser?.subscription || selectedPlan || undefined;
+        const updatedUser: UserType = { 
             ...selectedUser, 
-            isPremium: true,
-            subscriptionId: grantPremiumType, 
-            premiumGrantType: selectedPlan ? selectedPlan.name : 'Custom',
-            premiumExpiresAt: grantPremiumExpiry || undefined 
+            isPremium: serverUser ? Boolean(serverUser.isPremium) : true,
+            subscriptionId: serverUser?.subscriptionId || grantPremiumType, 
+            subscription: resolvedPlan,
+            premiumGrantType: serverUser?.premiumGrantType || (selectedPlan ? selectedPlan.name : 'Custom'),
+            premiumExpiresAt: serverUser?.premiumExpiresAt || grantPremiumExpiry || undefined 
         };
         setSelectedUser(updatedUser);
-        setUsers(users.map(u => u.id === selectedUser.id ? updatedUser : u));
+        setUsers(prev => prev.map(u => u.id === selectedUser.id ? updatedUser : u));
         alert(`Successfully assigned subscription to user.`);
     } catch (err: any) {
         console.error(err);
@@ -322,9 +337,9 @@ function App() {
       if (!selectedUser) return;
       try {
           await axios.post(`${API_BASE}/auth/users/${selectedUser.id}/revoke-premium`);
-          const updatedUser = { ...selectedUser, isPremium: false, subscriptionId: undefined, premiumGrantType: undefined, premiumExpiresAt: undefined };
+          const updatedUser: UserType = { ...selectedUser, isPremium: false, subscriptionId: undefined, subscription: undefined, premiumGrantType: undefined, premiumExpiresAt: undefined };
           setSelectedUser(updatedUser);
-          setUsers(users.map(u => u.id === selectedUser.id ? updatedUser : u));
+          setUsers(prev => prev.map(u => u.id === selectedUser.id ? updatedUser : u));
           alert('Successfully revoked subscription.');
       } catch (err: any) {
           console.error(err);
@@ -738,7 +753,7 @@ const handleLogout = async () => {
           {loading ? (
             <div style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}>Loading ecosystem data...</div>
           ) : (
-            <>
+            <Suspense fallback={<div style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}>Loading module...</div>}>
               {activeTab === 'dashboard' && (
                 <>
                   <div className="header-actions">
@@ -803,7 +818,7 @@ const handleLogout = async () => {
                             style={{ padding: '6px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: 'white', fontSize: '13px', color: '#0f172a', cursor: 'pointer', fontWeight: 500 }}
                           >
                             <option value="ALL">All Plans ({users.length})</option>
-                            <option value="BASIC">Basic / Free ({users.filter(u => (!u.subscriptionId || u.subscription?.price === 0 || u.subscription?.name?.toLowerCase() === 'basic') && !u.isPremium).length})</option>
+                            <option value="BASIC">Basic / Free ({users.filter(u => { const p = resolveUserPlan(u); return (!u.subscriptionId || p?.price === 0 || p?.name?.toLowerCase() === 'basic') && !u.isPremium; }).length})</option>
                             {subscriptions.map(s => (
                               <option key={s.id} value={s.name}>{s.name}</option>
                             ))}
@@ -846,9 +861,10 @@ const handleLogout = async () => {
                                       if (!fullName.includes(q) && !email.includes(q)) return false;
                                     }
                                     if (userPlanFilter !== 'ALL') {
-                                      const planName = user.subscription?.name || subscriptions.find(s => s.id === user.subscriptionId)?.name || (user.isPremium ? (user.premiumGrantType || 'Premium') : 'Basic');
+                                      const matchedPlan = resolveUserPlan(user);
+                                      const planName = matchedPlan?.name || (user.isPremium ? (user.premiumGrantType || 'Premium') : 'Basic');
                                       if (userPlanFilter === 'BASIC') {
-                                        const isBasicUser = (!user.subscriptionId || user.subscription?.price === 0 || user.subscription?.name?.toLowerCase() === 'basic') && !user.isPremium;
+                                        const isBasicUser = (!user.subscriptionId || matchedPlan?.price === 0 || matchedPlan?.name?.toLowerCase() === 'basic') && !user.isPremium;
                                         if (!isBasicUser) return false;
                                       } else if (planName.toLowerCase() !== userPlanFilter.toLowerCase()) {
                                         return false;
@@ -869,8 +885,8 @@ const handleLogout = async () => {
                                       case 'email_asc':
                                         return (a.email || '').localeCompare(b.email || '');
                                       case 'plan_asc': {
-                                        const planA = a.subscription?.name || (a.isPremium ? 'Premium' : 'Basic');
-                                        const planB = b.subscription?.name || (b.isPremium ? 'Premium' : 'Basic');
+                                        const planA = resolveUserPlan(a)?.name || (a.isPremium ? (a.premiumGrantType || 'Premium') : 'Basic');
+                                        const planB = resolveUserPlan(b)?.name || (b.isPremium ? (b.premiumGrantType || 'Premium') : 'Basic');
                                         return planA.localeCompare(planB);
                                       }
                                       default:
@@ -878,9 +894,10 @@ const handleLogout = async () => {
                                     }
                                   })
                                   .map(user => {
-                                    const planName = user.subscription?.name || subscriptions.find(s => s.id === user.subscriptionId)?.name || (user.isPremium ? (user.premiumGrantType || 'Premium') : 'Basic');
-                                    const isPrem = !!user.isPremium || !!user.subscriptionId;
-                                    const isExpired = isPrem && user.premiumExpiresAt && new Date(user.premiumExpiresAt) < new Date();
+                                    const matchedPlan = resolveUserPlan(user);
+                                    const planName = matchedPlan?.name || (user.isPremium ? (user.premiumGrantType || 'Premium') : 'Basic');
+                                    const isPrem = Boolean(user.isPremium);
+                                    const isExpired = Boolean(!isPrem && user.premiumExpiresAt && new Date(user.premiumExpiresAt) < new Date()) || Boolean(isPrem && user.premiumExpiresAt && new Date(user.premiumExpiresAt) < new Date());
 
                                     return (
                                         <tr key={user.id} style={{ borderBottom: '1px solid #e2e8f0' }}>
@@ -984,8 +1001,8 @@ const handleLogout = async () => {
                                           </button>
                                           
                                           {(() => {
-                                              const isPrem = !!selectedUser.isPremium || !!selectedUser.subscriptionId;
-                                              const plan = selectedUser.subscription || subscriptions.find(s => s.id === selectedUser.subscriptionId);
+                                              const isPrem = Boolean(selectedUser.isPremium);
+                                              const plan = resolveUserPlan(selectedUser);
 
                                               if (isPrem) {
                                                   return (
@@ -1155,7 +1172,7 @@ const handleLogout = async () => {
                                             <QrCode size={20} color="#4f46e5"/> QR Code Management
                                         </h3>
                                         <span style={{ fontSize: '12px', background: '#e2e8f0', padding: '4px 8px', borderRadius: '100px', color: '#475569', fontWeight: 'bold' }}>
-                                            Limit: {tags.filter(t => t.ownerId === selectedUser.id).length} / {selectedUser.subscription?.maxQrCodes || 1} Used
+                                            Limit: {tags.filter(t => t.ownerId === selectedUser.id).length} / {resolveUserPlan(selectedUser)?.maxQrCodes || 1} Used
                                         </span>
                                     </div>
                                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
@@ -1551,7 +1568,7 @@ const handleLogout = async () => {
                   </div>
               )}
 
-            </>
+            </Suspense>
           )}
         </div>
 
@@ -1562,7 +1579,7 @@ const handleLogout = async () => {
                         : [];
                     const completedPayments = paymentsList.filter((p: any) => p.status === 'completed');
                     const lifetimeTotal = completedPayments.reduce((sum: number, p: any) => sum + (Number(p.amount) || 0), 0);
-                    const currentPlan = selectedUser.subscription || subscriptions.find((s: any) => s.id === selectedUser.subscriptionId);
+                    const currentPlan = resolveUserPlan(selectedUser);
                     const isPrem = Boolean(selectedUser.isPremium);
                     const isExpired = Boolean(!isPrem && selectedUser.premiumExpiresAt && new Date(selectedUser.premiumExpiresAt) < new Date());
                     const renewalCount = Math.max(0, completedPayments.length - 1);
@@ -1951,10 +1968,12 @@ const handleLogout = async () => {
       </main>
 
       {downloadingTag && (
-        <QRDownloadModal 
-          tag={downloadingTag} 
-          onClose={() => setDownloadingTag(null)} 
-        />
+        <Suspense fallback={null}>
+          <QRDownloadModal 
+            tag={downloadingTag} 
+            onClose={() => setDownloadingTag(null)} 
+          />
+        </Suspense>
       )}
     </div>
   );
