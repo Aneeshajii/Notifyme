@@ -509,7 +509,7 @@ router.post('/login', loginLimiter, async (req, res) => {
         if (user.isBlocked && user.role !== 'MASTER_ADMIN') return res.status(403).json({ message: 'Account is blocked' });
 
         // Check if MFA is enabled (specifically for Admin Portal login)
-        if (user.mfaEnabled && role === 'MASTER_ADMIN') {
+        if (user.mfaEnabled) {
             // Generate a temporary JWT for the MFA verification step
             const mfaTempToken = jwt.sign(
                 { id: user.id, role: user.role, mfaPending: true },
@@ -1001,6 +1001,19 @@ router.post('/google/verify', async (req, res) => {
             return res.status(403).json({ message: 'Account suspended. Contact support.' });
         }
 
+        if (user.mfaEnabled) {
+            const mfaTempToken = jwt.sign(
+                { id: user.id, role: user.role, mfaPending: true },
+                JWT_SECRET,
+                { expiresIn: '5m' }
+            );
+            return res.status(200).json({
+                message: 'MFA required',
+                mfaRequired: true,
+                mfaTempToken
+            });
+        }
+
         user = await normalizeExpiredUser(user);
         const tokens = generateTokens(user);
         const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
@@ -1110,6 +1123,19 @@ router.post('/apple/verify', async (req, res) => {
 
         if (user.isBlocked && user.role !== 'MASTER_ADMIN') {
             return res.status(403).json({ message: 'Account suspended. Contact support.' });
+        }
+
+        if (user.mfaEnabled) {
+            const mfaTempToken = jwt.sign(
+                { id: user.id, role: user.role, mfaPending: true },
+                JWT_SECRET,
+                { expiresIn: '5m' }
+            );
+            return res.status(200).json({
+                message: 'MFA required',
+                mfaRequired: true,
+                mfaTempToken
+            });
         }
 
         user = await normalizeExpiredUser(user);

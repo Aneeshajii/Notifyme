@@ -158,6 +158,85 @@ async function runTest(name, fn) {
     assert.strictEqual(idxSrc.includes("app.use('/api', globalLimiter);"), true, 'Global limiter must be active');
     assert.strictEqual(idxSrc.includes('origin: true, credentials: true'), false, 'Reflected wildcard CORS must be removed');
     assert.strictEqual(idxSrc.includes('socket.userId || data?.userId'), false, 'Unauthenticated push-token fallback must be removed');
+    assert.strictEqual(idxSrc.includes('notifyme|getnotifye'), false, 'Broad Vercel regex CORS must be removed (B5)');
+  });
+
+  await runTest('10. B1: MFA enforced strictly from DB user.mfaEnabled, never client role', () => {
+    const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
+    assert.strictEqual(
+      /user\.mfaEnabled\s*&&\s*role\s*===/.test(authSrc),
+      false,
+      'MFA check must not depend on client-supplied role'
+    );
+    assert.strictEqual(authSrc.includes('if (user.mfaEnabled)'), true, 'DB user.mfaEnabled check must be present');
+  });
+
+  await runTest('11. B2: Zero global io.emit() for private messages, calls, or tickets', () => {
+    const privateFiles = ['index.js', 'routes/messages.js', 'routes/calls.js', 'routes/tickets.js'];
+    for (const rel of privateFiles) {
+      const content = fs.readFileSync(path.join(root, rel), 'utf8');
+      assert.strictEqual(/\bio\.emit\s*\(/.test(content), false, `Found global io.emit() in ${rel}`);
+    }
+    const idxSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+    assert.strictEqual(idxSrc.includes("socket.on('join-conversation'"), true, 'Verified join-conversation handler must exist');
+    assert.strictEqual(idxSrc.includes("socket.on('join-admin-room'"), true, 'Verified join-admin-room handler must exist');
+  });
+
+  await runTest('12. B3: Conversation ID validated against tag, scannerId, and signed scannerToken', () => {
+    const msgSrc = fs.readFileSync(path.join(root, 'routes', 'messages.js'), 'utf8');
+    assert.strictEqual(msgSrc.includes('String(conv.tagId) !== String(tag.id)'), true, 'Must validate conv.tagId === tag.id');
+    assert.strictEqual(msgSrc.includes('String(conv.scannerId) !== String(scannerId)'), true, 'Must validate conv.scannerId === scannerId');
+    assert.strictEqual(msgSrc.includes('verifyScannerToken(providedScannerToken, tag.id, conv.scannerId)'), true, 'Must verify scannerToken for existing conversationId');
+  });
+
+  await runTest('13. B4 & B6: Call socket rate-limiting active and WebRTC signalData stripped from push payloads', () => {
+    const idxSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+    assert.strictEqual(idxSrc.includes('checkCallRateLimit('), true, 'Call rate limiter must be active on call-ringing & call-owner');
+    assert.strictEqual(idxSrc.includes('signal: data.signalData'), true, 'Socket incoming-call still sends signal');
+    assert.strictEqual(idxSrc.includes('const fullPushData = { ...basePushData, signal: data.signalData }'), false, 'WebRTC signalData must NOT be included in push notification payloads');
+  });
+
+  await runTest('14. A2: Admin ReportsTab neutralizes CSV formula injection and uses Blob export', () => {
+    const reportsPath = path.resolve(root, '..', 'notifyme-admin-portal', 'src', 'components', 'ReportsTab.tsx');
+    if (fs.existsSync(reportsPath)) {
+      const src = fs.readFileSync(reportsPath, 'utf8');
+      assert.strictEqual(src.includes('sanitizeCsvCell'), true, 'ReportsTab must use sanitizeCsvCell');
+      assert.strictEqual(src.includes('encodeURI(csvContent)'), false, 'ReportsTab must not use encodeURI data URI');
+      assert.strictEqual(src.includes("new Blob([csvBody]"), true, 'ReportsTab must export CSV via Blob');
+    }
+  });
+
+  await runTest('15. U1 & S1: Mobile Google auth pages lock redirect strictly to getnotifye://auth with single-use code', () => {
+    const authPages = [
+      path.resolve(root, '..', 'notifyme-web-portal', 'public', 'auth-mobile.html'),
+      path.resolve(root, '..', 'notifyme-web-portal', 'public', 'auth-mobile.js'),
+      path.resolve(root, '..', 'notifyme-scanner', 'public', 'auth-mobile.html'),
+      path.resolve(root, '..', 'notifyme-scanner', 'public', 'auth-mobile.js'),
+    ];
+    for (const p of authPages) {
+      if (fs.existsSync(p)) {
+        const src = fs.readFileSync(p, 'utf8');
+        assert.strictEqual(src.includes('refreshToken='), false, `Must not pass refreshToken in URL in ${path.basename(p)}`);
+        assert.strictEqual(src.includes('exp://'), false, `Must not allow exp:// redirect in ${path.basename(p)}`);
+        assert.strictEqual(src.includes("params.get('redirect')"), false, `Must not accept arbitrary redirect query param in ${path.basename(p)}`);
+      }
+    }
+  });
+
+  await runTest('16. U3: Strict CSP script-src without unsafe-inline across all web apps', () => {
+    const vercelFiles = [
+      path.resolve(root, '..', 'notifyme-web-portal', 'vercel.json'),
+      path.resolve(root, '..', 'notifyme-scanner', 'vercel.json'),
+      path.resolve(root, '..', 'notifyme-admin-portal', 'vercel.json'),
+    ];
+    for (const vf of vercelFiles) {
+      if (fs.existsSync(vf)) {
+        const cfg = JSON.parse(fs.readFileSync(vf, 'utf8'));
+        const csp = cfg.headers[0].headers.find((h) => h.key === 'Content-Security-Policy')?.value || '';
+        const scriptSrc = (csp.match(/script-src[^;]+/) || [''])[0];
+        assert.strictEqual(scriptSrc.includes('unsafe-inline'), false, `script-src must not include unsafe-inline in ${vf}`);
+      }
+    }
   });
 
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);

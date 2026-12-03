@@ -772,6 +772,16 @@ function ScannerProfile() {
       }
     };
 
+    const joinVerifiedScannerRoom = () => {
+      if (!scannerTokenRef.current) return;
+      socket.emit('join-conversation', {
+        conversationId: activeConversationId || undefined,
+        tagId: tagData?.id || undefined,
+        scannerId: scannerId.current,
+        scannerToken: scannerTokenRef.current
+      });
+    };
+
     const scannerEvent = `scanner-${scannerId.current}-new-message`;
     socket.on(scannerEvent, handleScannerMsg);
     if (activeConversationId) {
@@ -779,6 +789,8 @@ function ScannerProfile() {
     }
     socket.on('typing', handleTyping);
     socket.on('stop-typing', handleStopTyping);
+    socket.on('connect', joinVerifiedScannerRoom);
+    joinVerifiedScannerRoom();
 
     return () => {
       socket.off(scannerEvent, handleScannerMsg);
@@ -787,6 +799,7 @@ function ScannerProfile() {
       }
       socket.off('typing', handleTyping);
       socket.off('stop-typing', handleStopTyping);
+      socket.off('connect', joinVerifiedScannerRoom);
     };
   }, [activeConversationId, tagData?.id]);
 
@@ -1242,6 +1255,8 @@ function ScannerProfile() {
     setIsSendingMsg(true);
 
     try {
+        const sendHeaders: Record<string, string> = {};
+        if (scannerTokenRef.current) sendHeaders['x-scanner-token'] = scannerTokenRef.current;
         const sendRes = await axios.post(`${API_BASE}/messages/send`, {
             tagId: tagData?.id,
             content: text,
@@ -1251,10 +1266,16 @@ function ScannerProfile() {
             mediaType: type !== 'text' && type !== 'location' ? type : null,
             latitude: lat,
             longitude: lng
-        });
+        }, { headers: sendHeaders });
         if (sendRes.data?.scannerToken) {
             scannerTokenRef.current = sendRes.data.scannerToken;
             if (uuid) localStorage.setItem(`scannerToken_${uuid}`, sendRes.data.scannerToken);
+            socket.emit('join-conversation', {
+                conversationId: sendRes.data.conversationId || activeConversationId || undefined,
+                tagId: tagData?.id || undefined,
+                scannerId: scannerId.current,
+                scannerToken: sendRes.data.scannerToken
+            });
         }
         setMessage('');
         socket.emit('stop-typing', { tagId: tagData?.id, from: socket.id });

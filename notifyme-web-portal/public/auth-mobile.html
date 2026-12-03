@@ -174,7 +174,7 @@
       </div>
     </div>
 
-    <button id="oauthBtn" class="custom-google-btn" style="display:none;" onclick="triggerOAuthPopup()">
+    <button id="oauthBtn" class="custom-google-btn" style="display:none;" type="button">
       <img src="https://www.svgrepo.com/show/475656/google-color.svg" alt="Google" />
       <span>Continue with Google</span>
     </button>
@@ -186,99 +186,9 @@
 
     <a id="returnBtn" href="#" class="return-btn">Return to GetNotifye App</a>
 
-    <a id="cancelBtn" href="#" class="cancel-link">Cancel and return to app</a>
+    <a id="cancelBtn" href="getnotifye://auth" class="cancel-link">Cancel and return to app</a>
   </div>
 
-  <script>
-    const API_BASE = 'https://notifyme-api-px9n.onrender.com/api';
-    const CLIENT_ID = '908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com';
-    const params = new URLSearchParams(window.location.search);
-    const redirectTarget = params.get('redirect') || params.get('redirect_uri') || 'getnotifye://auth';
-
-    const statusBox = document.getElementById('statusBox');
-    const statusText = document.getElementById('statusText');
-    const spinner = document.getElementById('spinner');
-    const returnBtn = document.getElementById('returnBtn');
-    const cancelBtn = document.getElementById('cancelBtn');
-    const oauthBtn = document.getElementById('oauthBtn');
-
-    cancelBtn.href = redirectTarget;
-
-    let tokenClient = null;
-
-    function initGoogleClient() {
-      if (window.google && window.google.accounts && window.google.accounts.oauth2) {
-        tokenClient = google.accounts.oauth2.initTokenClient({
-          client_id: CLIENT_ID,
-          scope: 'email profile openid',
-          callback: async (tokenResponse) => {
-            if (tokenResponse && tokenResponse.access_token) {
-              await verifyAndRedirect(tokenResponse.access_token);
-            }
-          }
-        });
-        oauthBtn.style.display = 'flex';
-        showStatus('Opening Google Sign-In...', true);
-        setTimeout(() => {
-          triggerOAuthPopup();
-        }, 250);
-      } else {
-        setTimeout(initGoogleClient, 200);
-      }
-    }
-
-    window.addEventListener('load', initGoogleClient);
-
-    function triggerOAuthPopup() {
-      if (tokenClient) {
-        showStatus('Select your Google account...', true);
-        tokenClient.requestAccessToken({ prompt: 'select_account' });
-      }
-    }
-
-    async function handleCredentialResponse(response) {
-      if (response && response.credential) {
-        await verifyAndRedirect(response.credential);
-      }
-    }
-
-    async function verifyAndRedirect(token) {
-      showStatus('Verifying account with GetNotifye...', true);
-      try {
-        const res = await fetch(`${API_BASE}/auth/google/verify`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token })
-        });
-
-        const data = await res.json();
-        if (!res.ok || !data.accessToken) {
-          throw new Error(data.message || data.error || 'Google authentication failed.');
-        }
-
-        showStatus('Sign in successful! Redirecting to app...', true);
-
-        const sep = redirectTarget.includes('?') ? '&' : '?';
-        const finalUrl = `${redirectTarget}${sep}token=${encodeURIComponent(data.accessToken)}&refreshToken=${encodeURIComponent(data.refreshToken || '')}&user=${encodeURIComponent(JSON.stringify(data.user))}`;
-
-        returnBtn.href = finalUrl;
-        returnBtn.style.display = 'block';
-
-        // Auto redirect
-        setTimeout(() => {
-          window.location.href = finalUrl;
-        }, 300);
-
-      } catch (err) {
-        showStatus(err.message || 'Verification failed. Please try again.', false);
-      }
-    }
-
-    function showStatus(text, isLoading) {
-      statusBox.style.display = 'block';
-      statusText.textContent = text;
-      spinner.style.display = isLoading ? 'inline-block' : 'none';
-    }
-  </script>
+  <script src="/auth-mobile.js" defer></script>
 </body>
 </html>

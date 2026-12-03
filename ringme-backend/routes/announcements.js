@@ -19,7 +19,9 @@ function validateApprovedActionUrl(rawUrl) {
             host === 'getnotifye.com' ||
             host.endsWith('.getnotifye.com') ||
             host === 'notifymehh.vercel.app' ||
-            /^getnotifye[a-z0-9-]*\.vercel\.app$/i.test(host) ||
+            host === 'getnotifye-web-portal.vercel.app' ||
+            host === 'getnotifye-scanner.vercel.app' ||
+            host === 'getnotifye-admin.vercel.app' ||
             host === 'play.google.com' ||
             host === 'apps.apple.com';
         if (!isApproved) {

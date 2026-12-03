@@ -50,8 +50,6 @@ function isOriginAllowed(origin) {
   // Allow native mobile apps, webhooks, and server-to-server calls without an Origin header
   if (!origin) return true;
   if (ALLOWED_ORIGIN_SET.has(origin)) return true;
-  // Allow explicit Vercel preview deployments for this project only when matching project prefix
-  if (/^https:\/\/(notifyme|getnotifye)[a-z0-9-]*\.vercel\.app$/i.test(origin)) return true;
   // Allow localhost/127.0.0.1 only in non-production environments
   if (process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) {
     return true;
@@ -361,7 +359,75 @@ async function deliverPendingCallsToOwner(targetSocket, ownerIdStr) {
   }
 }
 
-async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0 }) {
+// Scoped Socket.IO delivery for private conversation events (never broadcasts globally via io.emit)
+function emitConversationMessage(conv, ownerId, msg, extraScannerSocketId = null) {
+  if (!conv || !ownerId) return;
+  const ownerStr = String(ownerId);
+  const convRoom = `conv-room-${conv.id}`;
+  const scannerRoom = `scanner-room-${conv.tagId}-${conv.scannerId}`;
+  io.to(convRoom)
+    .to(ownerStr)
+    .to(`user-room-${ownerStr}`)
+    .to('admin-room')
+    .emit(`conversation-${conv.id}`, msg);
+  io.to(ownerStr)
+    .to(`user-room-${ownerStr}`)
+    .emit(`user-${ownerStr}-new-message`, msg);
+  const scannerTarget = extraScannerSocketId
+    ? io.to(scannerRoom).to(extraScannerSocketId)
+    : io.to(scannerRoom);
+  scannerTarget.emit(`scanner-${conv.scannerId}-new-message`, msg);
+}
+app.set('emitConversationMessage', emitConversationMessage);
+
+// Per-socket and per-tag call rate limiting to prevent VoIP ringing/push abuse
+const callRingingCooldown = new Map(); // `${socket.id}:${tagKey}` -> timestamp
+const callOwnerSocketTimestamps = new Map(); // socket.id -> number[]
+const callOwnerTagTimestamps = new Map(); // tagId -> number[]
+
+function pruneTimestamps(list, windowMs, now) {
+  return list.filter((ts) => now - ts < windowMs);
+}
+
+function checkCallRateLimit(socketId, tagKey, eventType) {
+  const now = Date.now();
+  if (eventType === 'call-ringing') {
+    const key = `${socketId}:${tagKey || 'unknown'}`;
+    const last = callRingingCooldown.get(key) || 0;
+    if (now - last < 1500) {
+      return { allowed: false, reason: 'Please wait a moment before ringing again.' };
+    }
+    callRingingCooldown.set(key, now);
+    // Keep map bounded
+    if (callRingingCooldown.size > 5000) {
+      for (const [k, ts] of callRingingCooldown.entries()) {
+        if (now - ts > 60000) callRingingCooldown.delete(k);
+      }
+    }
+    return { allowed: true };
+  }
+
+  // call-owner: max 8 calls/minute per socket, max 15 calls/5 minutes per tag
+  const sockList = pruneTimestamps(callOwnerSocketTimestamps.get(socketId) || [], 60000, now);
+  if (sockList.length >= 8) {
+    callOwnerSocketTimestamps.set(socketId, sockList);
+    return { allowed: false, reason: 'Too many call attempts. Please wait a minute and try again.' };
+  }
+  if (tagKey) {
+    const tagList = pruneTimestamps(callOwnerTagTimestamps.get(tagKey) || [], 5 * 60000, now);
+    if (tagList.length >= 15) {
+      callOwnerTagTimestamps.set(tagKey, tagList);
+      return { allowed: false, reason: 'This tag is receiving too many call attempts. Please try again shortly.' };
+    }
+    tagList.push(now);
+    callOwnerTagTimestamps.set(tagKey, tagList);
+  }
+  sockList.push(now);
+  callOwnerSocketTimestamps.set(socketId, sockList);
+  return { allowed: true };
+}
+
+async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0, callerSocketId = null }) {
   try {
     let tag = null;
     if (tagId) {
@@ -411,10 +477,8 @@ async function recordCallEvent({ tagId, ownerId, scannerId, status, duration = 0
       include: { tag: true, conversation: true }
     });
 
-    // 4. Real-time broadcast
-    io.emit(`conversation-${conv.id}`, msg);
-    io.emit(`user-${tag.ownerId}-new-message`, msg);
-    io.emit(`scanner-${finalScannerId}-new-message`, msg);
+    // 4. Scoped real-time delivery (only authorized owner, verified scanner, and admin rooms)
+    emitConversationMessage(conv, tag.ownerId, msg, callerSocketId);
 
     console.log(`Recorded call event [${status}, ${duration}s] for tag ${tag.name} (conv: ${conv.id})`);
     return { callLog, msg, conv };
@@ -433,7 +497,7 @@ io.on('connection', (socket) => {
   const { JWT_SECRET } = require('./middleware/auth');
 
   // Car owner securely joins a private room with their userId and valid signed JWT
-  socket.on('join-owner-room', (payload) => {
+  socket.on('join-owner-room', async (payload) => {
     try {
       const userId = typeof payload === 'object' && payload ? payload.userId : null;
       const token = typeof payload === 'object' && payload ? payload.token : null;
@@ -450,9 +514,22 @@ io.on('connection', (socket) => {
       }
 
       const userIdStr = decoded.id.toString();
+      const dbUser = await prisma.user.findUnique({
+        where: { id: userIdStr },
+        select: { id: true, role: true, isBlocked: true }
+      });
+      if (!dbUser || (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN')) {
+        console.log(`Blocked or missing user rejected for join-owner-room: ${userIdStr}`);
+        return;
+      }
+
       socket.userId = userIdStr;
+      socket.userRole = dbUser.role;
       socket.join(userIdStr);
       socket.join(`user-room-${userIdStr}`);
+      if (['MASTER_ADMIN', 'ADMIN', 'MODERATOR'].includes(dbUser.role)) {
+        socket.join('admin-room');
+      }
       console.log(`User ${userIdStr} securely joined their rooms for incoming calls and updates (socket: ${socket.id}).`);
 
       // Resume any active calls if owner was temporarily reconnecting or woke up
@@ -462,12 +539,88 @@ io.on('connection', (socket) => {
     }
   });
 
+  // Authenticated admin portal room join (strictly verifies DB role)
+  socket.on('join-admin-room', async (payload) => {
+    try {
+      const token = typeof payload === 'object' && payload ? payload.token : null;
+      if (!token || typeof token !== 'string') return;
+      const decoded = jwt.verify(token, JWT_SECRET);
+      if (!decoded?.id) return;
+
+      const dbUser = await prisma.user.findUnique({
+        where: { id: String(decoded.id) },
+        select: { id: true, role: true, isBlocked: true }
+      });
+      if (!dbUser || (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN')) return;
+      if (!['MASTER_ADMIN', 'ADMIN', 'MODERATOR'].includes(dbUser.role)) return;
+
+      socket.userId = String(dbUser.id);
+      socket.userRole = dbUser.role;
+      socket.join(String(dbUser.id));
+      socket.join(`user-room-${dbUser.id}`);
+      socket.join('admin-room');
+    } catch (e) {
+      console.log('Token verification failed for join-admin-room:', e.message);
+    }
+  });
+
+  // Verified conversation room join for owners, admins, and scanners with a signed scannerToken
+  socket.on('join-conversation', async (payload) => {
+    try {
+      if (!payload || typeof payload !== 'object') return;
+      const { conversationId, scannerToken, tagId, scannerId } = payload;
+
+      if (conversationId) {
+        const conv = await prisma.conversation.findUnique({
+          where: { id: String(conversationId) },
+          include: { tag: { select: { id: true, ownerId: true } } }
+        });
+        if (!conv || !conv.tag) return;
+
+        const isAuthorizedOwner = Boolean(socket.userId && String(socket.userId) === String(conv.tag.ownerId));
+        const isAuthorizedAdmin = ['MASTER_ADMIN', 'ADMIN', 'MODERATOR'].includes(socket.userRole);
+        if (isAuthorizedOwner || isAuthorizedAdmin) {
+          socket.join(`conv-room-${conv.id}`);
+          return;
+        }
+
+        if (scannerToken && typeof scannerToken === 'string') {
+          const decoded = jwt.verify(scannerToken.trim(), JWT_SECRET);
+          if (
+            decoded?.type === 'scanner_session' &&
+            String(decoded.tagId) === String(conv.tagId) &&
+            String(decoded.scannerId) === String(conv.scannerId)
+          ) {
+            socket.join(`conv-room-${conv.id}`);
+            socket.join(`scanner-room-${conv.tagId}-${conv.scannerId}`);
+          }
+        }
+        return;
+      }
+
+      if (scannerToken && typeof scannerToken === 'string' && tagId && scannerId) {
+        const decoded = jwt.verify(scannerToken.trim(), JWT_SECRET);
+        if (
+          decoded?.type === 'scanner_session' &&
+          String(decoded.tagId) === String(tagId) &&
+          String(decoded.scannerId) === String(scannerId)
+        ) {
+          socket.join(`scanner-room-${decoded.tagId}-${decoded.scannerId}`);
+        }
+      }
+    } catch (e) {
+      // Reject invalid/expired scanner tokens silently
+    }
+  });
+
   socket.on('leave-owner-room', (payload) => {
     const uStr = (socket.userId || payload?.userId || '').toString();
     if (!uStr) return;
     socket.leave(uStr);
     socket.leave(`user-room-${uStr}`);
+    socket.leave('admin-room');
     socket.userId = null;
+    socket.userRole = null;
   });
 
   // Dual registration fallback: Mobile app can also send push token via authenticated socket ONLY
@@ -497,6 +650,10 @@ io.on('connection', (socket) => {
   // Pre-call ringing alert for instant recipient wake-up (eliminates ICE gathering delay)
   socket.on('call-ringing', async (data) => {
     try {
+      const rateCheck = checkCallRateLimit(socket.id, String(data?.tagId || data?.userToCall || ''), 'call-ringing');
+      if (!rateCheck.allowed) {
+        return io.to(socket.id).emit('call-rejected', { reason: rateCheck.reason });
+      }
       const callerScannerId = data.scannerId || data.callerId || "anonymous";
       const { tag, isBlocked } = await resolveCallTagAndBlock({
         tagId: data.tagId,
@@ -544,6 +701,11 @@ io.on('connection', (socket) => {
       if (!tag) {
           console.log(`Call failed: Tag not found for tagId: ${data.tagId}`);
           return io.to(data.callerId || socket.id).emit('owner-offline');
+      }
+
+      const callRate = checkCallRateLimit(socket.id, String(tag.id), 'call-owner');
+      if (!callRate.allowed) {
+          return io.to(socket.id).emit('call-rejected', { reason: callRate.reason });
       }
 
       // Reject if tag is paused/dnd/deleted/inactive or owner is blocked
@@ -655,10 +817,11 @@ io.on('connection', (socket) => {
       io.to(socket.id).emit('ringing', { callId, callerToken });
 
       // 4. Send High-Priority Push Notification (Expo Mobile Push + Web Push) to wake up screen
-      // Keep push payload strictly under 4KB FCM/Expo limit (omit huge SDP if needed; app fetches /calls/session/:callId)
+      // Never include raw WebRTC SDP/ICE signalData in third-party push payloads;
+      // authenticated clients fetch signaling data via GET /api/calls/session/:callId
       try {
         const { sendUserPushNotification } = require('./utils/pushHelper');
-        const basePushData = {
+        const pushData = {
           type: 'CALL',
           callId,
           tagId: tag.id,
@@ -666,10 +829,6 @@ io.on('connection', (socket) => {
           callerId: socket.id,
           scannerId: callerScannerId
         };
-        const fullPushData = { ...basePushData, signal: data.signalData };
-        const pushData = Buffer.byteLength(JSON.stringify(fullPushData), 'utf8') <= 3200
-          ? fullPushData
-          : basePushData;
 
         sendUserPushNotification(tag.ownerId, {
           title: '🚨 Incoming Call for Vehicle Tag!',
@@ -704,7 +863,8 @@ io.on('connection', (socket) => {
             ownerId: cur.ownerId,
             scannerId: cur.scannerId,
             status: 'missed',
-            duration: 0
+            duration: 0,
+            callerSocketId: cur.callerSocketId
           });
           io.to(cur.callerSocketId).emit('owner-offline');
           const oStr = cur.ownerId.toString();
@@ -908,7 +1068,8 @@ io.on('connection', (socket) => {
         ownerId: session.ownerId,
         scannerId: session.scannerId,
         status: 'rejected',
-        duration: 0
+        duration: 0,
+        callerSocketId: session.callerSocketId
       });
       activeCalls.delete(session.callerSocketId);
       removeCallFromRedis(session);
@@ -951,7 +1112,8 @@ io.on('connection', (socket) => {
         ownerId: session.ownerId,
         scannerId: session.scannerId,
         status,
-        duration
+        duration,
+        callerSocketId: session.callerSocketId
       });
       activeCalls.delete(session.callerSocketId);
       removeCallFromRedis(session);
@@ -1017,7 +1179,18 @@ io.on('connection', (socket) => {
         if (!conv || !conv.tag || String(conv.tag.ownerId) !== String(socket.userId)) {
           return;
         }
-        io.emit(`conversation-${conv.id}`, { type: eventName, from: socket.userId, tagId: conv.tagId, messageId });
+        const ownerRoom = String(conv.tag.ownerId);
+        const indicatorPayload = { type: eventName, from: socket.userId, tagId: conv.tagId, messageId };
+        io.to(`conv-room-${conv.id}`)
+          .to(`scanner-room-${conv.tagId}-${conv.scannerId}`)
+          .to(ownerRoom)
+          .to(`user-room-${ownerRoom}`)
+          .emit(`conversation-${conv.id}`, indicatorPayload);
+        if (eventName === 'typing' || eventName === 'stop-typing') {
+          io.to(`conv-room-${conv.id}`)
+            .to(`scanner-room-${conv.tagId}-${conv.scannerId}`)
+            .emit(eventName, { from: socket.userId, tagId: conv.tagId });
+        }
         return;
       }
 
@@ -1082,6 +1255,7 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', async () => {
     console.log('Client disconnected:', socket.id);
+    callOwnerSocketTimestamps.delete(socket.id);
 
     // If disconnected socket was a caller in an active call
     const callerSession = activeCalls.get(socket.id);

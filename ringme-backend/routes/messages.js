@@ -340,8 +340,28 @@ const sendMessageHandler = async (req, res) => {
             }
         }
 
+        if (senderRole !== 'owner' && String(scannerId || '').toUpperCase() === 'ADMIN') {
+            return res.status(403).json({ error: 'Forbidden scanner identifier.' });
+        }
+
+        const providedScannerToken = req.headers['x-scanner-token'] || req.body?.scannerToken;
+
         if (conversationId) {
             conv = await prisma.conversation.findUnique({ where: { id: conversationId } });
+            if (!conv) {
+                return res.status(404).json({ error: 'Conversation not found.' });
+            }
+            if (String(conv.tagId) !== String(tag.id)) {
+                return res.status(403).json({ error: 'Forbidden. Conversation does not belong to this tag.' });
+            }
+            if (senderRole !== 'owner') {
+                if (!scannerId || String(conv.scannerId) !== String(scannerId)) {
+                    return res.status(403).json({ error: 'Forbidden. Conversation does not belong to this scanner.' });
+                }
+                if (!verifyScannerToken(providedScannerToken, tag.id, conv.scannerId)) {
+                    return res.status(401).json({ error: 'Unauthorized. Valid scanner session token required for this conversation.' });
+                }
+            }
         }
         if (!conv) {
             conv = await prisma.conversation.findFirst({
@@ -360,7 +380,15 @@ const sendMessageHandler = async (req, res) => {
                 // Auto-open if owner/admin replies
                 await prisma.conversation.update({ where: { id: conv.id }, data: { status: 'open' } });
                 const io = req.app.get('io');
-                if (io) io.emit(`conversation-${conv.id}`, { action: 'status_changed', status: 'open' });
+                if (io) {
+                    const ownerStr = String(tag.ownerId);
+                    io.to(`conv-room-${conv.id}`)
+                      .to(`scanner-room-${conv.tagId}-${conv.scannerId}`)
+                      .to(ownerStr)
+                      .to(`user-room-${ownerStr}`)
+                      .to('admin-room')
+                      .emit(`conversation-${conv.id}`, { action: 'status_changed', status: 'open' });
+                }
             } else {
                 return res.status(400).json({ error: 'This conversation has been closed and cannot accept new messages.' });
             }
@@ -396,10 +424,17 @@ const sendMessageHandler = async (req, res) => {
             include: { tag: true, conversation: true }
         });
 
-        const io = req.app.get('io');
-        if (io) {
-            io.emit(`conversation-${conv.id}`, msg);
-            io.to(tag.ownerId.toString()).to(`user-room-${tag.ownerId}`).emit(`user-${tag.ownerId}-new-message`, msg);
+        const emitConversationMessage = req.app.get('emitConversationMessage');
+        if (emitConversationMessage) {
+            emitConversationMessage(conv, tag.ownerId, msg);
+        } else {
+            const io = req.app.get('io');
+            if (io) {
+                const ownerStr = String(tag.ownerId);
+                io.to(`conv-room-${conv.id}`).to(ownerStr).to(`user-room-${ownerStr}`).to('admin-room').emit(`conversation-${conv.id}`, msg);
+                io.to(ownerStr).to(`user-room-${ownerStr}`).emit(`user-${ownerStr}-new-message`, msg);
+                io.to(`scanner-room-${conv.tagId}-${conv.scannerId}`).emit(`scanner-${conv.scannerId}-new-message`, msg);
+            }
         }
 
         // Push Notification & In-App Alert
@@ -612,10 +647,16 @@ router.post('/admin/direct', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', '
       include: { tag: true, conversation: true }
     });
     
-    const io = req.app.get('io');
-    if (io) {
-        io.emit(`conversation-${conv.id}`, msg);
-        io.emit(`user-${userId}-new-message`, msg);
+    const emitConversationMessage = req.app.get('emitConversationMessage');
+    if (emitConversationMessage) {
+        emitConversationMessage(conv, userId, msg);
+    } else {
+        const io = req.app.get('io');
+        if (io) {
+            const uStr = String(userId);
+            io.to(`conv-room-${conv.id}`).to(uStr).to(`user-room-${uStr}`).to('admin-room').emit(`conversation-${conv.id}`, msg);
+            io.to(uStr).to(`user-room-${uStr}`).emit(`user-${uStr}-new-message`, msg);
+        }
     }
 
     res.status(201).json({ message: 'Direct message sent to user inbox' });
@@ -728,12 +769,20 @@ router.post('/conversation/:id/status', verifyToken, requireRole('MASTER_ADMIN',
     const { status } = req.body;
     const conv = await prisma.conversation.update({
       where: { id: req.params.id },
-      data: { status }
+      data: { status },
+      include: { tag: { select: { ownerId: true } } }
     });
     
     const io = req.app.get('io');
     if (io) {
-      io.emit(`conversation-${conv.id}`, { action: 'status_changed', status });
+      const ownerStr = conv.tag?.ownerId ? String(conv.tag.ownerId) : null;
+      let target = io.to(`conv-room-${conv.id}`)
+        .to(`scanner-room-${conv.tagId}-${conv.scannerId}`)
+        .to('admin-room');
+      if (ownerStr) {
+        target = target.to(ownerStr).to(`user-room-${ownerStr}`);
+      }
+      target.emit(`conversation-${conv.id}`, { action: 'status_changed', status });
     }
     
     res.json({ message: `Conversation ${status}`, conversation: conv });

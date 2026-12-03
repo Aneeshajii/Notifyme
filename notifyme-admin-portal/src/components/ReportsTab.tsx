@@ -4,6 +4,14 @@ import { FileText, FileSpreadsheet, AlertTriangle, Loader2 } from 'lucide-react'
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
+// Neutralize spreadsheet formula injection (=, +, -, @, tab, CR) and properly escape CSV quotes
+function sanitizeCsvCell(value: unknown): string {
+  const raw = value === null || value === undefined ? '' : String(value);
+  const cleaned = raw.replace(/\r?\n/g, ' ');
+  const neutralized = /^[=+\-@\t\r]/.test(cleaned) ? `'${cleaned}` : cleaned;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+}
+
 export default function ReportsTab() {
   const [downloading, setDownloading] = useState<string | null>(null);
 
@@ -19,38 +27,38 @@ export default function ReportsTab() {
       if (type === 'users') {
         const res = await axios.get(`${API_BASE}/auth/users`, { headers });
         const users = res.data || [];
-        csvRows.push(['ID', 'Name', 'Email', 'Phone', 'Plan', 'Status', 'City', 'State', 'JoinedDate']);
+        csvRows.push(['ID', 'Name', 'Email', 'Phone', 'Plan', 'Status', 'City', 'State', 'JoinedDate'].map(sanitizeCsvCell));
         users.forEach((u: any) => {
           const planName = u.subscription?.name || (u.isPremium ? 'Premium' : 'Basic');
           const status = u.isPremium ? 'Active' : (u.premiumExpiresAt && new Date(u.premiumExpiresAt) < new Date() ? 'Expired' : 'Free');
           csvRows.push([
-            `"${u.id || ''}"`,
-            `"${(u.name || '') + ' ' + (u.lastName || '')}"`,
-            `"${u.email || ''}"`,
-            `"${u.phone || ''}"`,
-            `"${planName}"`,
-            `"${status}"`,
-            `"${u.city || ''}"`,
-            `"${u.state || ''}"`,
-            `"${u.createdAt ? new Date(u.createdAt).toISOString() : ''}"`
+            sanitizeCsvCell(u.id || ''),
+            sanitizeCsvCell(`${u.name || ''} ${u.lastName || ''}`.trim()),
+            sanitizeCsvCell(u.email || ''),
+            sanitizeCsvCell(u.phone || ''),
+            sanitizeCsvCell(planName),
+            sanitizeCsvCell(status),
+            sanitizeCsvCell(u.city || ''),
+            sanitizeCsvCell(u.state || ''),
+            sanitizeCsvCell(u.createdAt ? new Date(u.createdAt).toISOString() : '')
           ]);
         });
       } else if (type === 'revenue') {
         const res = await axios.get(`${API_BASE}/auth/users`, { headers });
         const users = res.data || [];
-        csvRows.push(['PaymentID', 'UserEmail', 'UserName', 'Plan', 'Amount(INR)', 'Method', 'Date', 'Status']);
+        csvRows.push(['PaymentID', 'UserEmail', 'UserName', 'Plan', 'Amount(INR)', 'Method', 'Date', 'Status'].map(sanitizeCsvCell));
         users.forEach((u: any) => {
           if (Array.isArray(u.payments)) {
             u.payments.forEach((p: any) => {
               csvRows.push([
-                `"${p.id || ''}"`,
-                `"${u.email || ''}"`,
-                `"${(u.name || '') + ' ' + (u.lastName || '')}"`,
-                `"${p.subscriptionPlan?.name || u.subscription?.name || 'Subscription'}"`,
-                `"${p.amount || 0}"`,
-                `"${p.method || 'Razorpay'}"`,
-                `"${p.createdAt ? new Date(p.createdAt).toISOString() : ''}"`,
-                `"${p.status || 'completed'}"`
+                sanitizeCsvCell(p.id || ''),
+                sanitizeCsvCell(u.email || ''),
+                sanitizeCsvCell(`${u.name || ''} ${u.lastName || ''}`.trim()),
+                sanitizeCsvCell(p.subscriptionPlan?.name || u.subscription?.name || 'Subscription'),
+                sanitizeCsvCell(p.amount || 0),
+                sanitizeCsvCell(p.method || 'Razorpay'),
+                sanitizeCsvCell(p.createdAt ? new Date(p.createdAt).toISOString() : ''),
+                sanitizeCsvCell(p.status || 'completed')
               ]);
             });
           }
@@ -58,15 +66,15 @@ export default function ReportsTab() {
       } else if (type === 'abuse') {
         const res = await axios.get(`${API_BASE}/admin/security-alerts`, { headers });
         const alerts = res.data || [];
-        csvRows.push(['AlertID', 'RiskLevel', 'Reason', 'Explanation', 'Status', 'CreatedAt']);
+        csvRows.push(['AlertID', 'RiskLevel', 'Reason', 'Explanation', 'Status', 'CreatedAt'].map(sanitizeCsvCell));
         alerts.forEach((a: any) => {
           csvRows.push([
-            `"${a.id || ''}"`,
-            `"${a.riskLevel || 'LOW'}"`,
-            `"${(a.reason || '').replace(/"/g, '""')}"`,
-            `"${(a.explanation || '').replace(/"/g, '""')}"`,
-            `"${a.status || 'new'}"`,
-            `"${a.createdAt ? new Date(a.createdAt).toISOString() : ''}"`
+            sanitizeCsvCell(a.id || ''),
+            sanitizeCsvCell(a.riskLevel || 'LOW'),
+            sanitizeCsvCell(a.reason || ''),
+            sanitizeCsvCell(a.explanation || ''),
+            sanitizeCsvCell(a.status || 'new'),
+            sanitizeCsvCell(a.createdAt ? new Date(a.createdAt).toISOString() : '')
           ]);
         });
       }
@@ -77,14 +85,16 @@ export default function ReportsTab() {
         return;
       }
 
-      const csvContent = "data:text/csv;charset=utf-8," + csvRows.map(e => e.join(",")).join("\n");
-      const encodedUri = encodeURI(csvContent);
-      const link = document.createElement("a");
-      link.setAttribute("href", encodedUri);
-      link.setAttribute("download", filename);
+      const csvBody = csvRows.map(row => row.join(',')).join('\r\n');
+      const blob = new Blob([csvBody], { type: 'text/csv;charset=utf-8;' });
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.setAttribute('href', blobUrl);
+      link.setAttribute('download', filename);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
       setDownloading(null);
     } catch (err: any) {
       console.error('Export error:', err);

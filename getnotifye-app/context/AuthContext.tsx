@@ -112,7 +112,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Connect socket when user logs in
   const connectSocket = (userId: string, token: string) => {
     if (socketRef.current?.connected) {
-      console.log('Socket already connected, re-verifying room for:', userId);
+      if (__DEV__) console.log('Socket already connected, re-verifying room');
       socketRef.current.emit('join-owner-room', { userId, token });
       return;
     }
@@ -134,16 +134,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const active = incomingCallRef.current;
       if (active?.callId) {
-        console.log('[Socket] Rejoining active call on connect:', active.callId);
+        if (__DEV__) console.log('[Socket] Rejoining active call on connect');
         s.emit('rejoin-call', { callId: active.callId, role: 'recipient' });
       }
     };
     s.on('connect', () => {
-      console.log('Socket connected, joining room:', userId);
+      if (__DEV__) console.log('Socket connected, joining room');
       joinWithLatestToken().catch(() => {});
     });
     s.io.on('reconnect', () => {
-      console.log('Socket manager reconnected, joining room:', userId);
+      if (__DEV__) console.log('Socket manager reconnected, joining room');
       joinWithLatestToken().catch(() => {});
     });
     s.on(`user-${userId}-new-message`, (msg: any) => {
@@ -157,11 +157,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // Instant pre-alert from scanner (never disrupt an already connecting/connected call)
     s.on('incoming-call-alert', (data: any) => {
       if (callStateRef.current === 'connecting' || callStateRef.current === 'connected') {
-        console.log('[VoIP RN] Ignoring incoming-call-alert while another call is active');
+        if (__DEV__) console.log('[VoIP RN] Ignoring incoming-call-alert while another call is active');
         return;
       }
       clearPendingCallReset();
-      console.log('Incoming call pre-alert received in mobile app:', data);
+      if (__DEV__) console.log('Incoming call pre-alert received in mobile app');
       setIncomingCall((prev: any) => ({
         ...prev,
         ...data,
@@ -175,11 +175,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const curState = callStateRef.current;
       const curCall = incomingCallRef.current;
       if ((curState === 'connecting' || curState === 'connected') && curCall?.callId && data?.callId && curCall.callId !== data.callId) {
-        console.log('[VoIP RN] Ignoring incoming-call for different callId while active');
+        if (__DEV__) console.log('[VoIP RN] Ignoring incoming-call for different callId while active');
         return;
       }
       clearPendingCallReset();
-      console.log('Incoming call offer received in mobile app:', data);
+      if (__DEV__) console.log('Incoming call offer received in mobile app');
       setIncomingCall((prev: any) => ({
         ...prev,
         ...data,
@@ -188,11 +188,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     s.on('call-ended', (data?: any) => {
-      console.log('Call ended event received from server in mobile app:', data);
+      if (__DEV__) console.log('Call ended event received from server in mobile app');
       Notifications.dismissAllNotificationsAsync().catch(() => {});
       const activeCall = incomingCallRef.current;
       if (data?.callId && activeCall?.callId && data.callId !== activeCall.callId) {
-        console.log('[VoIP RN] Ignoring stale call-ended event for callId:', data.callId, 'current:', activeCall.callId);
+        if (__DEV__) console.log('[VoIP RN] Ignoring stale call-ended event');
         return;
       }
       setCallState('ended');
@@ -200,11 +200,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     s.on('call-rejected', (data?: any) => {
-      console.log('Call rejected event received from server in mobile app:', data);
+      if (__DEV__) console.log('Call rejected event received from server in mobile app');
       Notifications.dismissAllNotificationsAsync().catch(() => {});
       const activeCall = incomingCallRef.current;
       if (data?.callId && activeCall?.callId && data.callId !== activeCall.callId) {
-        console.log('[VoIP RN] Ignoring stale call-rejected event for callId:', data.callId, 'current:', activeCall.callId);
+        if (__DEV__) console.log('[VoIP RN] Ignoring stale call-rejected event');
         return;
       }
       setCallState('ended');
@@ -324,10 +324,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const currentUser = userRef.current;
         if (token && currentUser) {
           if (!socketRef.current || !socketRef.current.connected) {
-            console.log('App resumed, restoring socket connection');
+            if (__DEV__) console.log('App resumed, restoring socket connection');
             connectSocket(currentUser.id, token);
           } else {
-            console.log('App resumed, re-verifying room');
+            if (__DEV__) console.log('App resumed, re-verifying room');
             socketRef.current.emit('join-owner-room', { userId: currentUser.id, token });
           }
         }

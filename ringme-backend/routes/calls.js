@@ -338,11 +338,17 @@ router.post('/log', verifyToken, async (req, res) => {
             include: { tag: true, conversation: true }
         });
         
-        const io = req.app.get('io');
-        if (io) {
-            io.emit(`conversation-${conv.id}`, msg);
-            io.emit(`user-${tag.ownerId}-new-message`, msg);
-            io.emit(`scanner-${finalCallerId}-new-message`, msg);
+        const emitConversationMessage = req.app.get('emitConversationMessage');
+        if (emitConversationMessage) {
+            emitConversationMessage(conv, tag.ownerId, msg);
+        } else {
+            const io = req.app.get('io');
+            if (io) {
+                const ownerStr = String(tag.ownerId);
+                io.to(`conv-room-${conv.id}`).to(ownerStr).to(`user-room-${ownerStr}`).to('admin-room').emit(`conversation-${conv.id}`, msg);
+                io.to(ownerStr).to(`user-room-${ownerStr}`).emit(`user-${ownerStr}-new-message`, msg);
+                io.to(`scanner-room-${conv.tagId}-${finalCallerId}`).emit(`scanner-${finalCallerId}-new-message`, msg);
+            }
         }
 
         res.status(201).json({ message: 'Call logged successfully', log });
@@ -729,11 +735,17 @@ router.post('/cellular-call', cellularCallLimiter, async (req, res) => {
             include: { tag: true, conversation: true }
         });
 
-        const io = req.app.get('io');
-        if (io) {
-            io.emit(`conversation-${conv.id}`, msg);
-            io.emit(`user-${tag.ownerId}-new-message`, msg);
-            io.emit(`scanner-${finalScannerId}-new-message`, msg);
+        const emitConversationMessage = req.app.get('emitConversationMessage');
+        if (emitConversationMessage) {
+            emitConversationMessage(conv, tag.ownerId, msg);
+        } else {
+            const io = req.app.get('io');
+            if (io) {
+                const ownerStr = String(tag.ownerId);
+                io.to(`conv-room-${conv.id}`).to(ownerStr).to(`user-room-${ownerStr}`).to('admin-room').emit(`conversation-${conv.id}`, msg);
+                io.to(ownerStr).to(`user-room-${ownerStr}`).emit(`user-${ownerStr}-new-message`, msg);
+                io.to(`scanner-room-${conv.tagId}-${finalScannerId}`).emit(`scanner-${finalScannerId}-new-message`, msg);
+            }
         }
 
         // Send push notification to Owner

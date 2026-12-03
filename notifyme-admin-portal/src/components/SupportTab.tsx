@@ -28,6 +28,12 @@ export default function SupportTab() {
     fetchTickets();
     
     const socket = io(SOCKET_URL);
+    const joinAdmin = () => {
+        const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
+        if (token) socket.emit('join-admin-room', { token });
+    };
+    socket.on('connect', joinAdmin);
+    joinAdmin();
     socket.on('admin_notification', (data: any) => {
         if (data.type === 'new_ticket' || data.type === 'ticket_closed') {
             fetchTickets();
@@ -35,6 +41,7 @@ export default function SupportTab() {
     });
     
     return () => {
+        socket.off('connect', joinAdmin);
         socket.disconnect();
     };
   }, []);

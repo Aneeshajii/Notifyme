@@ -42,11 +42,19 @@ const CommunicationsTab: React.FC = () => {
     useEffect(() => {
         fetchAllConversations();
         
-        // Connect to Socket.IO
-        socketRef.current = io(SOCKET_URL);
+        // Connect to Socket.IO and join authenticated admin room
+        const sock = io(SOCKET_URL);
+        socketRef.current = sock;
+        const joinAdmin = () => {
+            const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
+            if (token) sock.emit('join-admin-room', { token });
+        };
+        sock.on('connect', joinAdmin);
+        joinAdmin();
         
         return () => {
-            if (socketRef.current) socketRef.current.disconnect();
+            sock.off('connect', joinAdmin);
+            sock.disconnect();
         };
     }, []);
 

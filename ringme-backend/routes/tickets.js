@@ -48,7 +48,7 @@ router.post('/', verifyToken, async (req, res) => {
         
         const io = req.app.get('io');
         if (io) {
-            io.emit('admin_notification', { type: 'new_ticket', ticket });
+            io.to('admin-room').emit('admin_notification', { type: 'new_ticket', ticket });
         }
         
         await prisma.auditLog.create({
@@ -81,7 +81,7 @@ router.post('/:id/reply', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), asy
 
         const io = req.app.get('io');
         if (io) {
-            io.emit(`user-${ticket.userId}-notification`, { type: 'ticket_reply', ticket });
+            io.to(String(ticket.userId)).to(`user-room-${ticket.userId}`).emit(`user-${ticket.userId}-notification`, { type: 'ticket_reply', ticket });
         }
 
         await prisma.auditLog.create({
@@ -121,8 +121,8 @@ router.post('/:id/close', verifyToken, async (req, res) => {
         
         const io = req.app.get('io');
         if (io) {
-            io.emit(`user-${ticket.userId}-notification`, { type: 'ticket_closed', ticket: updated });
-            io.emit('admin_notification', { type: 'ticket_closed', ticket: updated });
+            io.to(String(ticket.userId)).to(`user-room-${ticket.userId}`).emit(`user-${ticket.userId}-notification`, { type: 'ticket_closed', ticket: updated });
+            io.to('admin-room').emit('admin_notification', { type: 'ticket_closed', ticket: updated });
         }
 
         await prisma.auditLog.create({
