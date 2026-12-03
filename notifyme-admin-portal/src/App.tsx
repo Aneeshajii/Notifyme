@@ -436,7 +436,7 @@ function App() {
         axios.get(`${API_BASE}/auth/audit-logs`),
         axios.get(`${API_BASE}/tags/admin/all`),
         axios.get(`${API_BASE}/auth/users`),
-        axios.get(`${API_BASE}/subscriptions`),
+        axios.get(`${API_BASE}/subscriptions/admin/all`),
         axios.get(`${API_BASE}/auth/sessions`),
         axios.get(`${API_BASE}/subscriptions/admin/revenue`)
       ]);
@@ -1537,7 +1537,26 @@ const handleLogout = async () => {
               {activeTab === 'monitoring' && <MonitoringTab />}
               {activeTab === 'support' && <SupportTab />}
               {activeTab === 'reports' && <ReportsTab />}
-              {activeTab === 'subscriptions' && <SubscriptionsTab />}
+              {activeTab === 'subscriptions' && (
+                <SubscriptionsTab
+                  onPlansChanged={(updatedPlans) => {
+                    setSubscriptions(updatedPlans);
+                    const planMap = new Map(updatedPlans.map((p: any) => [p.id, p]));
+                    setUsers(prev =>
+                      prev.map(u => {
+                        if (!u.subscriptionId) return u;
+                        const matched = planMap.get(u.subscriptionId);
+                        return matched ? { ...u, subscription: matched } : { ...u, subscription: undefined };
+                      })
+                    );
+                    setSelectedUser(prev => {
+                      if (!prev || !prev.subscriptionId) return prev;
+                      const matched = planMap.get(prev.subscriptionId);
+                      return matched ? { ...prev, subscription: matched } : { ...prev, subscription: undefined };
+                    });
+                  }}
+                />
+              )}
               {activeTab === 'subscription-list' && (
                 <SubscriptionListTab 
                   users={users} 

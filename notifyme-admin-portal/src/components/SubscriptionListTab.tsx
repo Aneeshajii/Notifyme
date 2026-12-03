@@ -101,14 +101,14 @@ const resolvePlanPhysicalFlag = (
   planObj: any,
   subscriptions: SubscriptionPlan[]
 ): boolean => {
-  if (planObj && typeof planObj.hasPhysicalSticker === 'boolean') {
-    return planObj.hasPhysicalSticker;
-  }
   if (planId) {
     const matched = subscriptions.find((s) => s.id === planId);
     if (matched && typeof matched.hasPhysicalSticker === 'boolean') {
       return matched.hasPhysicalSticker;
     }
+  }
+  if (planObj && typeof planObj.hasPhysicalSticker === 'boolean') {
+    return planObj.hasPhysicalSticker;
   }
   return false;
 };
@@ -122,7 +122,9 @@ export function deriveUserSubscriptionInfo(
   subscriptions: SubscriptionPlan[]
 ): DerivedUserSubscriptionInfo {
   const isPremium = !!user.isPremium;
-  const plan = user.subscription || subscriptions.find(s => s.id === user.subscriptionId);
+  const plan =
+    (user.subscriptionId ? subscriptions.find(s => s.id === user.subscriptionId) : null) ||
+    (user.subscription && (!user.subscriptionId || user.subscription.id === user.subscriptionId) ? user.subscription : null);
 
   const allPayments = Array.isArray(user.payments)
     ? [...user.payments].sort(

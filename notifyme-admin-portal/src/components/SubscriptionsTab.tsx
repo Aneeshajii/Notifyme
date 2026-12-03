@@ -23,7 +23,11 @@ interface SubscriptionPlan {
     hasPhysicalSticker?: boolean;
 }
 
-const SubscriptionsTab: React.FC = () => {
+interface SubscriptionsTabProps {
+    onPlansChanged?: (plans: SubscriptionPlan[]) => void;
+}
+
+const SubscriptionsTab: React.FC<SubscriptionsTabProps> = ({ onPlansChanged }) => {
     const [plans, setPlans] = useState<SubscriptionPlan[]>([]);
     const [loading, setLoading] = useState(true);
     const [isEditing, setIsEditing] = useState<string | null>(null);
@@ -57,12 +61,16 @@ const SubscriptionsTab: React.FC = () => {
         return token ? { Authorization: `Bearer ${token}` } : {};
     };
 
-    const fetchPlans = async () => {
+    const fetchPlans = async (notifyParent = false) => {
         try {
             const res = await axios.get(`${API_BASE}/subscriptions/admin/all`, {
                 headers: getAuthHeader()
             });
-            setPlans(Array.isArray(res.data) ? res.data : []);
+            const nextPlans = Array.isArray(res.data) ? res.data : [];
+            setPlans(nextPlans);
+            if (notifyParent && onPlansChanged) {
+                onPlansChanged(nextPlans);
+            }
         } catch (err) {
             console.error("Failed to fetch subscriptions", err);
         } finally {
@@ -131,7 +139,7 @@ const SubscriptionsTab: React.FC = () => {
                 });
             }
             setIsEditing(null);
-            await fetchPlans();
+            await fetchPlans(true);
             alert("Subscription plan saved successfully!");
         } catch (err: any) {
             console.error("Failed to save plan", err);
@@ -146,7 +154,7 @@ const SubscriptionsTab: React.FC = () => {
                 await axios.delete(`${API_BASE}/subscriptions/${id}`, {
                     headers: getAuthHeader()
                 });
-                fetchPlans();
+                await fetchPlans(true);
             } catch (err) {
                 console.error(err);
                 alert("Failed to delete plan");
@@ -210,7 +218,11 @@ const SubscriptionsTab: React.FC = () => {
             await axios.put(`${API_BASE}/subscriptions/${plan.id}`, { hasPhysicalSticker: nextVal }, {
                 headers: getAuthHeader()
             });
-            setPlans(prev => prev.map(p => p.id === plan.id ? { ...p, hasPhysicalSticker: nextVal } : p));
+            setPlans(prev => {
+                const updated = prev.map(p => p.id === plan.id ? { ...p, hasPhysicalSticker: nextVal } : p);
+                onPlansChanged?.(updated);
+                return updated;
+            });
         } catch (err: any) {
             console.error('Failed to toggle physical sticker switch:', err);
             const msg = err.response?.data?.error || err.response?.data?.message || err.message;
