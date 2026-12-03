@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   withAndroidManifest,
+  withAppBuildGradle,
   withDangerousMod,
   withMainApplication,
   withMainActivity,
@@ -415,8 +416,8 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
         val declinePi = PendingIntent.getBroadcast(applicationContext, 9913, declineIntent, piFlags)
         val dismissPi = PendingIntent.getBroadcast(applicationContext, 9914, dismissIntent, piFlags)
 
-        val smallIconRes = applicationContext.resources.getIdentifier("notification_icon", "drawable", packageName)
-          .takeIf { it != 0 } ?: applicationInfo.icon
+        val iconId = applicationContext.resources.getIdentifier("notification_icon", "drawable", packageName)
+        val smallIconRes: Int = if (iconId != 0) iconId else applicationInfo.icon
 
         val builder = NotificationCompat.Builder(applicationContext, IncomingCallRingtoneManager.CHANNEL_ID)
           .setSmallIcon(smallIconRes)
@@ -1110,6 +1111,21 @@ function withCallAudioRouter(config) {
       }
     }
 
+    return mod;
+  });
+
+  config = withAppBuildGradle(config, (mod) => {
+    let contents = mod.modResults.contents;
+    if (!contents.includes('com.google.firebase:firebase-messaging')) {
+      const depAnchor = 'dependencies {';
+      if (contents.includes(depAnchor)) {
+        contents = contents.replace(
+          depAnchor,
+          `${depAnchor}\n    implementation("com.google.firebase:firebase-messaging:25.0.1")`
+        );
+      }
+    }
+    mod.modResults.contents = contents;
     return mod;
   });
 
