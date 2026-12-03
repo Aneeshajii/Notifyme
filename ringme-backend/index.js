@@ -102,14 +102,27 @@ async function resolveCallTagAndBlock({ tagId, userToCall, scannerId }) {
   // 1. Fast Redis cache lookup
   if (!tag && redis && redis.status === 'ready') {
     try {
-      const redisCached = await redis.get(`tag:meta:${key}`);
+      const redisCached = await redis.get(`tag:meta:v2:${key}`);
       if (redisCached) {
-        tag = JSON.parse(redisCached);
+        const parsed = JSON.parse(redisCached);
+        if (parsed && typeof parsed.owner?.isPremium === 'boolean') {
+          tag = parsed;
+        }
       }
     } catch {}
   }
 
-  const tagInclude = { owner: { select: { id: true, allowAudioCalls: true } } };
+  const tagInclude = {
+    owner: {
+      select: {
+        id: true,
+        allowAudioCalls: true,
+        isPremium: true,
+        premiumExpiresAt: true,
+        isBlocked: true
+      }
+    }
+  };
   if (!tag) {
     if (tagId) {
       tag = await prisma.tag.findUnique({ where: { id: tagId }, include: tagInclude });
@@ -118,10 +131,10 @@ async function resolveCallTagAndBlock({ tagId, userToCall, scannerId }) {
     if (!tag && userToCall) {
       tag = await prisma.tag.findFirst({ where: { ownerId: userToCall }, include: tagInclude });
     }
-    // Cache to Redis with 60s TTL if found
+    // Cache to Redis with short 10s TTL if found
     if (tag && redis && redis.status === 'ready') {
       try {
-        await redis.setex(`tag:meta:${key}`, 60, JSON.stringify(tag));
+        await redis.setex(`tag:meta:v2:${key}`, 10, JSON.stringify(tag));
       } catch {}
     }
   }
