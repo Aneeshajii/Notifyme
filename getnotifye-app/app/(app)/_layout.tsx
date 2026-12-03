@@ -11,6 +11,7 @@ import { WebRTCAudioEngine, WebRTCAudioEngineRef } from '../../components/WebRTC
 import { CallScreenModal } from '../../components/CallScreenModal';
 import { MobileDeliveryAddressModal } from '../../components/MobileDeliveryAddressModal';
 import { AIAssistantModal, FloatingAITrigger } from '../../components/AIAssistantModal';
+import { stopNativeIncomingRingtone } from '../../services/notifications';
 
 const renderHomeTabIcon = ({ color, size }: { color: any; size: number }) => (
   <Ionicons name="home-outline" size={size} color={color} />
@@ -61,8 +62,29 @@ export default function AppLayout() {
   const callStartedRef = useRef(false);
   const callOfferFetchingRef = useRef<string | null>(null);
   const ringtonePlayerRef = useRef<any>(null);
+  const iceServersLoadedRef = useRef(false);
+  const iceServersPromiseRef = useRef<Promise<void> | null>(null);
+  const callStateRef = useRef(callState);
+  callStateRef.current = callState;
   const endCallRef = useRef(endCall);
   endCallRef.current = endCall;
+
+  const ensureIceServersLoaded = useCallback(() => {
+    if (iceServersLoadedRef.current) return Promise.resolve();
+    if (!iceServersPromiseRef.current) {
+      iceServersPromiseRef.current = api.get('/calls/ice-servers').then((res) => {
+        if (Array.isArray(res.data?.iceServers) && res.data.iceServers.length > 0) {
+          audioEngineRef.current?.setIceServers(res.data.iceServers);
+          iceServersLoadedRef.current = true;
+        }
+      }).catch(() => {}).finally(() => {
+        if (!iceServersLoadedRef.current) {
+          iceServersPromiseRef.current = null;
+        }
+      });
+    }
+    return iceServersPromiseRef.current;
+  }, []);
 
   useEffect(() => {
     const sub = DeviceEventEmitter.addListener('open-ai-assistant', () => setIsAIOpen(true));
@@ -72,13 +94,9 @@ export default function AppLayout() {
   useEffect(() => {
     incomingCallRef.current = incomingCall;
     if (incomingCall?.callId && !callAccepted) {
-      api.get('/calls/ice-servers').then((res) => {
-        if (Array.isArray(res.data?.iceServers) && res.data.iceServers.length > 0) {
-          audioEngineRef.current?.setIceServers(res.data.iceServers);
-        }
-      }).catch(() => {});
+      ensureIceServersLoaded();
     }
-  }, [incomingCall, callAccepted]);
+  }, [incomingCall, callAccepted, ensureIceServersLoaded]);
 
   useEffect(() => {
     socketRef.current = socket;
@@ -139,6 +157,7 @@ export default function AppLayout() {
 
       if (incomingCall.signal && !callStartedRef.current) {
         callStartedRef.current = true;
+        stopNativeIncomingRingtone();
         try { Vibration.cancel(); } catch {}
         if (ringtonePlayerRef.current) {
           try {
@@ -150,10 +169,6 @@ export default function AppLayout() {
         audioEngineRef.current?.unlockAudio();
         setIsSpeakerOn(false);
 
-        // Immediate start of audio engine connection (no blocking roundtrips)
-        console.log('Initiating audio engine connection immediately for callerId:', incomingCall.callerId);
-        audioEngineRef.current?.startCall(incomingCall.signal);
-
         const activeCall = incomingCallRef.current || incomingCall;
         const activeSocket = socketRef.current;
         if (activeCall?.callerId && activeSocket?.connected) {
@@ -164,11 +179,21 @@ export default function AppLayout() {
           });
         }
 
-        if (Array.isArray(activeCall?.callerCandidates)) {
-          activeCall.callerCandidates.forEach((cand: any) => {
-            audioEngineRef.current?.addIceCandidate(cand);
-          });
-        }
+        // Ensure TURN/ICE servers finished loading before creating RTCPeerConnection (capped at 700ms)
+        const signalToStart = incomingCall.signal;
+        Promise.race([
+          ensureIceServersLoaded(),
+          new Promise<void>((r) => setTimeout(r, 700))
+        ]).finally(() => {
+          if (!callStartedRef.current) return;
+          console.log('Initiating audio engine connection for callerId:', activeCall?.callerId);
+          audioEngineRef.current?.startCall(signalToStart);
+          if (Array.isArray(activeCall?.callerCandidates)) {
+            activeCall.callerCandidates.forEach((cand: any) => {
+              audioEngineRef.current?.addIceCandidate(cand);
+            });
+          }
+        });
 
         if (activeCall?.callerId || activeCall?.callId) {
           api.post('/calls/answer', {
@@ -186,6 +211,7 @@ export default function AppLayout() {
       const wasActive = callStartedRef.current;
       callStartedRef.current = false;
       callOfferFetchingRef.current = null;
+      stopNativeIncomingRingtone();
       if (wasActive || callState === 'ended' || callState === 'failed') {
         audioEngineRef.current?.endCall();
       }
@@ -232,6 +258,7 @@ export default function AppLayout() {
 
   const handleAcceptCall = useCallback(async () => {
     console.log('[VoIP RN] User answered call, setting callState to connecting');
+    stopNativeIncomingRingtone();
     try { Vibration.cancel(); } catch {}
     if (ringtonePlayerRef.current) {
       try {
@@ -295,7 +322,9 @@ export default function AppLayout() {
         role: 'recipient',
         candidate
       });
-    } else {
+    }
+    // Mirror via REST while connecting (guards against stale/half-open sockets right after lock-screen wakeup)
+    if (!activeSocket?.connected || callStateRef.current !== 'connected') {
       api.post('/calls/ice-candidate', {
         to: activeCall.callerId,
         callId: activeCall.callId,
@@ -354,6 +383,7 @@ export default function AppLayout() {
   }, []);
 
   const handleDeclineCall = useCallback(() => {
+    stopNativeIncomingRingtone();
     audioEngineRef.current?.endCall();
     rejectCall();
   }, [rejectCall]);
@@ -371,6 +401,8 @@ export default function AppLayout() {
     let autoMissTimer: any = null;
 
     if (incomingCall && !callAccepted && (callState === 'idle' || callState === 'ringing')) {
+      // Stop native background ringtone before starting foreground JS ringtone to avoid echo
+      stopNativeIncomingRingtone();
       autoMissTimer = setTimeout(() => {
         console.log('[VoIP RN] Ringing timeout reached without answer, clearing incoming call');
         setCallState('ended');
@@ -435,11 +467,7 @@ export default function AppLayout() {
 
   useEffect(() => {
     fetchAnnouncements();
-    api.get('/calls/ice-servers').then((res) => {
-      if (Array.isArray(res.data?.iceServers) && res.data.iceServers.length > 0) {
-        audioEngineRef.current?.setIceServers(res.data.iceServers);
-      }
-    }).catch(() => {});
+    ensureIceServersLoaded();
 
     if (Platform.OS === 'android') {
       PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO).then(granted => {

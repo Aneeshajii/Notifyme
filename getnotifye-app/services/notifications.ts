@@ -33,6 +33,38 @@ export function wakeDeviceScreen() {
   }
 }
 
+export function stopNativeIncomingRingtone() {
+  if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.stopIncomingRingtone) {
+    NativeModules.CallAudioRouter.stopIncomingRingtone().catch(() => {});
+  }
+}
+
+export async function consumePendingNativeCall(): Promise<any | null> {
+  if (Platform.OS !== 'android' || !NativeModules.CallAudioRouter?.consumePendingIncomingCall) {
+    return null;
+  }
+  try {
+    const raw = await NativeModules.CallAudioRouter.consumePendingIncomingCall();
+    if (typeof raw === 'string' && raw.trim().startsWith('{')) {
+      return JSON.parse(raw);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function checkAndPromptFullScreenIntent(): Promise<void> {
+  if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.canUseFullScreenIntent) {
+    try {
+      const allowed = await NativeModules.CallAudioRouter.canUseFullScreenIntent();
+      if (!allowed && NativeModules.CallAudioRouter?.openFullScreenIntentSettings) {
+        await NativeModules.CallAudioRouter.openFullScreenIntentSettings();
+      }
+    } catch {}
+  }
+}
+
 export async function checkAndPromptBatteryOptimization(): Promise<void> {
   if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.requestIgnoreBatteryOptimization) {
     try {
@@ -142,6 +174,22 @@ export async function setupNotificationCategories(): Promise<void> {
 export async function setupNotificationChannels(): Promise<void> {
   if (Platform.OS === 'android') {
     try {
+      await Notifications.setNotificationChannelAsync('incoming_calls_v2', {
+        name: 'Incoming Vehicle Calls',
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 1000, 800, 1000, 800],
+        lightColor: '#ef4444',
+        sound: 'ringtone.wav',
+        enableVibrate: true,
+        showBadge: true,
+        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
+        bypassDnd: true,
+        audioAttributes: {
+          usage: Notifications.AndroidAudioUsage.NOTIFICATION_RINGTONE,
+          contentType: Notifications.AndroidAudioContentType.SONIFICATION,
+        },
+      });
+
       await Notifications.setNotificationChannelAsync('calls', {
         name: 'Incoming Vehicle Calls',
         importance: Notifications.AndroidImportance.MAX,

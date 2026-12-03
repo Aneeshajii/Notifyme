@@ -4,12 +4,12 @@ import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { useRouter, useSegments } from 'expo-router';
-import { ActivityIndicator, View, Text, DeviceEventEmitter, TouchableOpacity, TextInput, Alert, ScrollView, LogBox, Platform } from 'react-native';
+import { ActivityIndicator, View, Text, DeviceEventEmitter, TouchableOpacity, TextInput, Alert, ScrollView, LogBox, Platform, AppState } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import api from '../services/api';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
-import { setupNotificationChannels, setupNotificationCategories, registerForPushNotificationsAsync, wakeDeviceScreen } from '../services/notifications';
+import { setupNotificationChannels, setupNotificationCategories, registerForPushNotificationsAsync, wakeDeviceScreen, stopNativeIncomingRingtone, consumePendingNativeCall } from '../services/notifications';
 
 LogBox.ignoreLogs([
   'PushNotificationIOS has been extracted',
@@ -213,6 +213,7 @@ function RootLayoutNav() {
           setCallState('ringing');
         }
       } else if (data.type === 'CALL_ENDED' || data.type === 'CALL_CANCELLED') {
+        stopNativeIncomingRingtone();
         Notifications.dismissAllNotificationsAsync().catch(() => {});
         if (curIncoming?.callId === data.callId || !data.callId) {
           setCallState('ended');
@@ -227,10 +228,107 @@ function RootLayoutNav() {
       }
     });
 
+    // 4. Native Android lock-screen full-screen incoming call bridge
+    const handleNativeCallPayload = (raw: any) => {
+      if (!isMounted || !raw) return;
+      try {
+        const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+        if (!parsed || typeof parsed !== 'object') return;
+        const { socket: curSocket, isLoading: curLoading, isAuthenticated: curAuthed, callState: curCallState, incomingCall: curIncoming } = latestPushStateRef.current;
+        const action = String(parsed.action || 'RING').toUpperCase();
+
+        if (action === 'ENDED') {
+          stopNativeIncomingRingtone();
+          if (!parsed.callId || curIncoming?.callId === parsed.callId) {
+            setCallState('ended');
+            setTimeout(() => {
+              if (latestPushStateRef.current.callState === 'ended') {
+                setIncomingCall(null);
+                setCallAccepted(false);
+                setCallState('idle');
+              }
+            }, 1200);
+          }
+          return;
+        }
+
+        if (action === 'DECLINE') {
+          stopNativeIncomingRingtone();
+          api.post('/calls/reject', { callId: parsed.callId, callerId: parsed.callerId }).catch(() => {});
+          if (curSocket) {
+            curSocket.emit('reject-call', { callId: parsed.callId, callerId: parsed.callerId });
+          }
+          setIncomingCall(null);
+          setCallAccepted(false);
+          setCallState('idle');
+          return;
+        }
+
+        if (!parsed.callId) return;
+        const callPayload = {
+          callId: parsed.callId,
+          callerId: parsed.callerId,
+          tagId: parsed.tagId,
+          tagName: parsed.tagName || 'Vehicle Tag',
+          scannerId: parsed.scannerId,
+        };
+
+        if (action === 'ANSWER') {
+          stopNativeIncomingRingtone();
+        }
+
+        if (curLoading || !curAuthed) {
+          pendingCallActionRef.current = {
+            payload: callPayload,
+            action: action === 'ANSWER' ? 'ANSWER' : 'RING'
+          };
+          return;
+        }
+
+        if (action === 'RING' && (curCallState === 'connecting' || curCallState === 'connected') && curIncoming?.callId === parsed.callId) {
+          return;
+        }
+
+        setIncomingCall((prev: any) => ({ ...prev, ...callPayload }));
+        if (action === 'ANSWER') {
+          setCallAccepted(true);
+          setCallState('connecting');
+          api.post('/calls/answer', { callId: parsed.callId, callerId: parsed.callerId }).catch(() => {});
+          if (curSocket) {
+            curSocket.emit('call-answered', { callerId: parsed.callerId, callId: parsed.callId });
+            curSocket.emit('rejoin-call', { callId: parsed.callId, role: 'recipient' });
+          }
+        } else {
+          setCallAccepted(false);
+          setCallState('ringing');
+          if (curSocket) {
+            curSocket.emit('rejoin-call', { callId: parsed.callId, role: 'recipient' });
+          }
+        }
+      } catch (err) {
+        console.warn('[NativeCallBridge] Error handling native call event:', err);
+      }
+    };
+
+    const nativeCallSub = DeviceEventEmitter.addListener('native-incoming-call', handleNativeCallPayload);
+    consumePendingNativeCall().then((pending) => {
+      if (pending) handleNativeCallPayload(pending);
+    }).catch(() => {});
+
+    const appStateNativeSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        consumePendingNativeCall().then((pending) => {
+          if (pending) handleNativeCallPayload(pending);
+        }).catch(() => {});
+      }
+    });
+
     return () => {
       isMounted = false;
       responseSub.remove();
       receivedSub.remove();
+      nativeCallSub.remove();
+      appStateNativeSub.remove();
     };
   }, []);
 

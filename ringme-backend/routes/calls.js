@@ -63,26 +63,49 @@ async function resolveIceServers() {
     let servers = [...DEFAULT_ICE_SERVERS];
     let fetchSucceeded = false;
 
-    if (process.env.METERED_DOMAIN && process.env.METERED_API_KEY) {
+    if (process.env.CF_TURN_KEY_ID && process.env.CF_TURN_API_TOKEN) {
+        try {
+            const cfUrl = `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(process.env.CF_TURN_KEY_ID)}/credentials/generate-ice-servers`;
+            const cfResp = await postJson(
+                cfUrl,
+                { ttl: 86400 },
+                { Authorization: `Bearer ${process.env.CF_TURN_API_TOKEN}` },
+                3500
+            );
+            const cfServers = Array.isArray(cfResp?.iceServers)
+                ? cfResp.iceServers
+                : (cfResp?.iceServers ? [cfResp.iceServers] : []);
+            if (cfServers.length > 0) {
+                servers = [...cfServers, ...DEFAULT_ICE_SERVERS];
+                fetchSucceeded = true;
+            }
+        } catch (err) {
+            console.warn('[ICE] Cloudflare TURN fetch failed, trying fallback servers:', err.message);
+        }
+    }
+
+    if (!fetchSucceeded && process.env.METERED_DOMAIN && process.env.METERED_API_KEY) {
         try {
             const domain = process.env.METERED_DOMAIN.replace(/^https?:\/\//, '').replace(/\/+$/, '');
             const url = `https://${domain}/api/v1/turn/credentials?apiKey=${encodeURIComponent(process.env.METERED_API_KEY)}`;
             const meteredServers = await fetchJson(url, 3000);
             if (Array.isArray(meteredServers) && meteredServers.length > 0) {
-                servers = [...DEFAULT_ICE_SERVERS, ...meteredServers];
+                servers = [...meteredServers, ...DEFAULT_ICE_SERVERS];
                 fetchSucceeded = true;
             }
         } catch (err) {
             console.warn('[ICE] Metered TURN fetch failed, using fallback servers:', err.message);
         }
-    } else if (process.env.TURN_URLS && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
+    }
+
+    if (!fetchSucceeded && process.env.TURN_URLS && process.env.TURN_USERNAME && process.env.TURN_CREDENTIAL) {
         const turnList = process.env.TURN_URLS.split(',').map(u => u.trim()).filter(Boolean).map(urls => ({
             urls,
             username: process.env.TURN_USERNAME,
             credential: process.env.TURN_CREDENTIAL
         }));
         if (turnList.length > 0) {
-            servers = [...DEFAULT_ICE_SERVERS, ...turnList];
+            servers = [...turnList, ...DEFAULT_ICE_SERVERS];
             fetchSucceeded = true;
         }
     }
@@ -123,6 +146,47 @@ function fetchJson(url, timeoutMs = 3000) {
         req.setTimeout(timeoutMs, () => {
             req.destroy(new Error('timeout'));
         });
+    });
+}
+
+function postJson(url, payload, headers = {}, timeoutMs = 3500) {
+    return new Promise((resolve, reject) => {
+        const parsed = new URL(url);
+        const bodyStr = JSON.stringify(payload || {});
+        const req = https.request(
+            {
+                hostname: parsed.hostname,
+                port: parsed.port || 443,
+                path: parsed.pathname + parsed.search,
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Content-Length': Buffer.byteLength(bodyStr),
+                    ...headers
+                }
+            },
+            (res) => {
+                if (res.statusCode < 200 || res.statusCode >= 300) {
+                    res.resume();
+                    return reject(new Error(`HTTP ${res.statusCode}`));
+                }
+                let body = '';
+                res.on('data', (chunk) => { body += chunk; });
+                res.on('end', () => {
+                    try {
+                        resolve(JSON.parse(body));
+                    } catch (e) {
+                        reject(e);
+                    }
+                });
+            }
+        );
+        req.on('error', reject);
+        req.setTimeout(timeoutMs, () => {
+            req.destroy(new Error('timeout'));
+        });
+        req.write(bodyStr);
+        req.end();
     });
 }
 

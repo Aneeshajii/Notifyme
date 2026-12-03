@@ -544,14 +544,13 @@ function ScannerProfile() {
               tagId: latestTag?.id,
               candidate: cand
             });
-          } else {
-            axios.post(`${API_BASE}/calls/ice-candidate`, {
-              to: toTarget,
-              callId: data.callId,
-              role: 'caller',
-              candidate: cand
-            }).catch(() => {});
           }
+          axios.post(`${API_BASE}/calls/ice-candidate`, {
+            to: toTarget,
+            callId: data.callId,
+            role: 'caller',
+            candidate: cand
+          }).catch(() => {});
         }
       }
       setIsRingingConfirmed(true);
@@ -1069,7 +1068,8 @@ function ScannerProfile() {
               tagId: tagData.id,
               candidate: serializedCandidate
             });
-          } else if (currentCallIdRef.current) {
+          }
+          if (currentCallIdRef.current && (!socket.connected || !callAcceptedRef.current)) {
             axios.post(`${API_BASE}/calls/ice-candidate`, {
               to: toTarget,
               callId: currentCallIdRef.current,

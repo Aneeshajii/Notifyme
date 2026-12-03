@@ -189,8 +189,8 @@ async function sendUserPushNotification(userId, { title, body, data = {}, channe
                     title,
                     body,
                     sound: isIncomingCall ? 'ringtone.wav' : (isCallCancellation ? null : 'default'),
-                    priority: priority === 'high' ? 'high' : 'normal',
-                    channelId: isCallCancellation ? 'default' : channelId,
+                    priority: (priority === 'high' || isIncomingCall || isCallCancellation) ? 'high' : 'normal',
+                    channelId: isIncomingCall ? 'incoming_calls_v2' : (isCallCancellation ? 'incoming_calls_v2' : channelId),
                     _displayInForeground: !isCallCancellation,
                     data: {
                         ...data,

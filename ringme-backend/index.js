@@ -617,7 +617,7 @@ io.on('connection', (socket) => {
           title: '🚨 Incoming Call for Vehicle Tag!',
           body: `Someone scanned "${tag.name}" and is calling you right now! Tap to answer.`,
           data: pushData,
-          channelId: 'calls',
+          channelId: 'incoming_calls_v2',
           priority: 'high',
           categoryId: 'call_actions',
           ttl: 45
@@ -661,7 +661,7 @@ io.on('connection', (socket) => {
                 callId: cur.callId,
                 tagId: cur.tagId
               },
-              channelId: 'calls',
+              channelId: 'incoming_calls_v2',
               priority: 'high',
               ttl: 10
             }).catch(() => {});
@@ -888,7 +888,7 @@ io.on('connection', (socket) => {
                 callId: session.callId,
                 tagId: session.tagId
               },
-              channelId: 'calls',
+              channelId: 'incoming_calls_v2',
               priority: 'high',
               ttl: 10
             }).catch(() => {});
