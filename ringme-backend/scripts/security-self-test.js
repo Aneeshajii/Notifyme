@@ -764,6 +764,28 @@ async function runTest(name, fn) {
     assert.strictEqual(getUuidBlock.includes('prisma.auditLog.create'), true, 'Public QR scan should still log asynchronously');
   });
 
+  await runTest('45. T10: User.tokenVersion embedded in access JWT, verified in verifyToken (backward-compatible), and bumped on security events', () => {
+    const jwt = require('jsonwebtoken');
+    const { JWT_SECRET } = require('../middleware/auth');
+    const authRouter = require('../routes/auth');
+    const { generateTokens } = authRouter._securityHelpers;
+
+    const { accessToken } = generateTokens({ id: 'u1', role: 'FREE_USER', email: 'a@b.com', tokenVersion: 3 });
+    const decoded = jwt.verify(accessToken, JWT_SECRET);
+    assert.strictEqual(decoded.tokenVersion, 3, 'Access token must carry user.tokenVersion');
+
+    const { accessToken: defaultTok } = generateTokens({ id: 'u2', role: 'FREE_USER', email: 'c@d.com' });
+    assert.strictEqual(jwt.verify(defaultTok, JWT_SECRET).tokenVersion, 0, 'Missing tokenVersion must default to 0');
+
+    const mwSrc = fs.readFileSync(path.join(root, 'middleware', 'auth.js'), 'utf8');
+    assert.strictEqual(mwSrc.includes('tokenVer !== dbVer'), true, 'verifyToken must reject tokenVersion mismatch');
+    assert.strictEqual(mwSrc.includes("typeof decoded.tokenVersion === 'number' ? decoded.tokenVersion : 0"), true, 'Pre-deploy tokens without tokenVersion must default to 0');
+
+    const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
+    const bumpCount = (authSrc.match(/tokenVersion:\s*\{\s*increment:\s*1\s*\}/g) || []).length;
+    assert.ok(bumpCount >= 4, `Expected >= 4 tokenVersion bumps (reset-password, logout-all, block, email-change), found ${bumpCount}`);
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();

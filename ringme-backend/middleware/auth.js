@@ -60,13 +60,18 @@ const verifyToken = async (req, res, next) => {
         }
         const dbUser = await prisma.user.findUnique({
             where: { id: decoded.id },
-            select: { id: true, role: true, isBlocked: true }
+            select: { id: true, role: true, isBlocked: true, tokenVersion: true }
         });
         if (!dbUser) {
             return res.status(401).json({ message: 'User not found' });
         }
         if (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN') {
             return res.status(403).json({ message: 'Account suspended. Contact support.', code: 'ACCOUNT_BLOCKED' });
+        }
+        const tokenVer = typeof decoded.tokenVersion === 'number' ? decoded.tokenVersion : 0;
+        const dbVer = typeof dbUser.tokenVersion === 'number' ? dbUser.tokenVersion : 0;
+        if (tokenVer !== dbVer) {
+            return res.status(401).json({ message: 'Session has been revoked. Please sign in again.', code: 'TOKEN_REVOKED' });
         }
         req.user = { ...decoded, role: dbUser.role };
         next();

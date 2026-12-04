@@ -332,7 +332,13 @@ async function normalizeExpiredUser(user) {
 }
 
 const generateTokens = (user) => {
-    const payload = { id: user.id, role: user.role, email: user.email, tokenType: 'access' };
+    const payload = {
+        id: user.id,
+        role: user.role,
+        email: user.email,
+        tokenType: 'access',
+        tokenVersion: typeof user.tokenVersion === 'number' ? user.tokenVersion : 0
+    };
     const accessToken = jwt.sign(payload, JWT_SECRET, { expiresIn: process.env.ACCESS_TOKEN_EXPIRY || '2h' }); // Short-lived access token (rotated via /refresh)
     const refreshToken = crypto.randomBytes(40).toString('hex'); // simple secure random string
     return { accessToken, refreshToken };
@@ -896,10 +902,10 @@ router.post('/reset-password', loginLimiter, async (req, res) => {
         // Hash new password
         const hashedPassword = await argon2.hash(newPassword);
 
-        // Update user
+        // Update password and bump tokenVersion to immediately revoke all active access JWTs
         await prisma.user.update({
             where: { id: user.id },
-            data: { password: hashedPassword }
+            data: { password: hashedPassword, tokenVersion: { increment: 1 } }
         });
 
         // Revoke ALL existing sessions/refresh tokens after password reset
@@ -1558,6 +1564,7 @@ router.get('/sessions', verifyToken, async (req, res) => {
 router.delete('/sessions/all', verifyToken, async (req, res) => {
     try {
         await prisma.session.deleteMany({ where: { userId: req.user.id } });
+        await prisma.user.update({ where: { id: req.user.id }, data: { tokenVersion: { increment: 1 } } });
         res.json({ message: 'All sessions terminated' });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -2024,6 +2031,7 @@ router.post('/email-change/confirm', verifyToken, loginLimiter, async (req, res)
       data: {
         email: targetEmail,
         emailVerified: true,
+        tokenVersion: { increment: 1 },
         pendingEmail: null,
         pendingEmailOtpHash: null,
         pendingEmailExpiresAt: null,
@@ -2059,8 +2067,10 @@ router.post('/email-change/confirm', verifyToken, loginLimiter, async (req, res)
     const io = req.app.get('io');
     if (io) io.to(`user-room-${user.id}`).emit('account-updated');
 
+    const freshAccess = generateTokens(updatedUser).accessToken;
     res.json({
       message: 'Your email address has been updated and verified. Other sessions have been signed out.',
+      accessToken: freshAccess,
       user: sanitizeUser(updatedUser)
     });
   } catch (error) {
@@ -2292,8 +2302,14 @@ router.post('/users/:id/block', verifyToken, requireRole('MASTER_ADMIN', 'MODERA
     }
     const updatedUser = await prisma.user.update({
       where: { id: req.params.id },
-      data: { isBlocked }
+      data: {
+        isBlocked,
+        ...(isBlocked ? { tokenVersion: { increment: 1 } } : {})
+      }
     });
+    if (isBlocked) {
+      await prisma.session.deleteMany({ where: { userId: req.params.id } }).catch(() => {});
+    }
     
     // If reason is provided, send a system message to the user's active tag(s)
     if (isBlocked && reason) {

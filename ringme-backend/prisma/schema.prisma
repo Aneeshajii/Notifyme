@@ -37,6 +37,7 @@ model User {
   premiumExpiresAt DateTime?
   role              String    @default("FREE_USER") // MASTER_ADMIN, ADMIN, MODERATOR, PREMIUM_USER, FREE_USER
   isBlocked         Boolean   @default(false)
+  tokenVersion      Int       @default(0)
   profilePicUrl     String?
   
   // MFA Fields
