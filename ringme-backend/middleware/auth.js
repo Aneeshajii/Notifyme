@@ -2,16 +2,20 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const prisma = require('../prismaClient');
 
-const LEAKED_SECRETS = new Set([
-    'super-secure-production-secret-replace-me',
-    'secret',
-    'jwt_secret',
-    'changeme'
+const WEAK_SECRET_HASHES = new Set([
+    // SHA-256 of deprecated placeholder secret (never stored verbatim)
+    'cb51529569c5f6896eec7981c0dff0d9819bd0fd64706e91ed8af48a95024941',
 ]);
+
+function isDisallowedJwtSecret(candidate) {
+    if (!candidate || candidate.length < 32) return true;
+    const digest = crypto.createHash('sha256').update(candidate).digest('hex');
+    return WEAK_SECRET_HASHES.has(digest);
+}
 
 function resolveJwtSecret() {
     const envSecret = (process.env.JWT_SECRET || '').trim();
-    if (envSecret && envSecret.length >= 32 && !LEAKED_SECRETS.has(envSecret)) {
+    if (envSecret && !isDisallowedJwtSecret(envSecret)) {
         return envSecret;
     }
     if (process.env.NODE_ENV === 'production') {
@@ -19,7 +23,7 @@ function resolveJwtSecret() {
             'FATAL SECURITY ERROR: JWT_SECRET environment variable must be set to a strong random value (>= 32 chars) in production.'
         );
     }
-    if (envSecret && !LEAKED_SECRETS.has(envSecret)) {
+    if (envSecret && !WEAK_SECRET_HASHES.has(crypto.createHash('sha256').update(envSecret).digest('hex'))) {
         console.warn('[Security] JWT_SECRET is shorter than 32 characters; use a stronger secret in production.');
         return envSecret;
     }

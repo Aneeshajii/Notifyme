@@ -210,6 +210,57 @@ function consumeHandoffJti(jti) {
     return true;
 }
 
+// Single-use MFA challenge tokens & TOTP replay guard (uses Redis NX when available, in-memory Map fallback)
+const consumedMfaJtis = new Map();
+const consumedMfaCodes = new Map();
+
+function issueMfaTempToken(user) {
+    const jti = typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : crypto.randomBytes(16).toString('hex');
+    return jwt.sign(
+        { id: user.id, role: user.role, mfaPending: true, jti },
+        JWT_SECRET,
+        { expiresIn: '5m' }
+    );
+}
+
+async function consumeMfaChallengeJti(jti) {
+    if (!jti || typeof jti !== 'string') return false;
+    try {
+        const redis = require('../redisClient');
+        if (redis && redis.status === 'ready') {
+            const setRes = await redis.set(`mfa:jti:${jti}`, '1', 'EX', 360, 'NX');
+            return setRes === 'OK';
+        }
+    } catch {}
+    const now = Date.now();
+    for (const [k, exp] of consumedMfaJtis.entries()) {
+        if (exp <= now) consumedMfaJtis.delete(k);
+    }
+    if (consumedMfaJtis.has(jti)) return false;
+    consumedMfaJtis.set(jti, now + 6 * 60 * 1000);
+    return true;
+}
+
+async function consumeMfaTotpReplay(userId, totpCode) {
+    const key = `${userId}:${String(totpCode).trim()}`;
+    try {
+        const redis = require('../redisClient');
+        if (redis && redis.status === 'ready') {
+            const setRes = await redis.set(`mfa:totp:${key}`, '1', 'EX', 60, 'NX');
+            return setRes === 'OK';
+        }
+    } catch {}
+    const now = Date.now();
+    for (const [k, exp] of consumedMfaCodes.entries()) {
+        if (exp <= now) consumedMfaCodes.delete(k);
+    }
+    if (consumedMfaCodes.has(key)) return false;
+    consumedMfaCodes.set(key, now + 60 * 1000);
+    return true;
+}
+
 // POST /api/auth/web-handoff
 router.post('/web-handoff', verifyToken, async (req, res) => {
     try {
@@ -510,12 +561,7 @@ router.post('/login', loginLimiter, async (req, res) => {
 
         // Check if MFA is enabled (specifically for Admin Portal login)
         if (user.mfaEnabled) {
-            // Generate a temporary JWT for the MFA verification step
-            const mfaTempToken = jwt.sign(
-                { id: user.id, role: user.role, mfaPending: true },
-                JWT_SECRET,
-                { expiresIn: '5m' }
-            );
+            const mfaTempToken = issueMfaTempToken(user);
             return res.status(200).json({
                 message: 'MFA required',
                 mfaRequired: true,
@@ -638,20 +684,21 @@ router.post('/forgot-password', authLimiter, async (req, res) => {
         });
 
         // Send password reset email via Resend
-        let emailResult = { success: true };
+        let emailResult = { success: false };
         try {
             emailResult = await sendPasswordResetEmail(user.email, otp);
-            console.log(`[Password Reset] Code sent to ${user.email}`);
         } catch (e) {
-            console.error('[Password Reset] Failed to send email via Resend:', e);
+            console.error('[Password Reset] Failed to send email via Resend:', e.message);
+            emailResult = { success: false };
         }
 
-        let message = 'If that email is registered, a reset code has been sent.';
-        if (emailResult && emailResult.forwardedTo) {
-            message = `Reset code sent! (Delivered to verified test email ${emailResult.forwardedTo}). Please check your inbox.`;
+        if (!emailResult || !emailResult.success) {
+            return res.status(503).json({
+                error: 'Unable to deliver reset email right now. Please try again shortly.'
+            });
         }
 
-        res.json({ message });
+        res.json({ message: 'If that email is registered, a reset code has been sent.' });
     } catch (error) {
         console.error("Forgot Password Error:", error);
         res.status(500).json({ error: 'Failed to process request.' });
@@ -839,7 +886,7 @@ router.post('/login/verify-mfa', loginLimiter, async (req, res) => {
         if (!mfaTempToken || !token) return res.status(400).json({ message: 'Missing token or temp token' });
 
         const decoded = jwt.verify(mfaTempToken, JWT_SECRET);
-        if (!decoded.mfaPending) return res.status(401).json({ message: 'Invalid temp token' });
+        if (!decoded.mfaPending || !decoded.jti) return res.status(401).json({ message: 'Invalid temp token' });
 
         let user = await prisma.user.findUnique({ 
             where: { id: decoded.id },
@@ -847,9 +894,19 @@ router.post('/login/verify-mfa', loginLimiter, async (req, res) => {
         });
         if (!user || !user.mfaSecret) return res.status(400).json({ message: 'User not found or MFA not setup' });
 
+        const trimmedTotp = String(token).trim();
         const decryptedSecret = decryptSecret(user.mfaSecret);
-        const verifyResult = await otplib.verify({ token: String(token).trim(), secret: decryptedSecret });
+        const verifyResult = await otplib.verify({ token: trimmedTotp, secret: decryptedSecret });
         if (!verifyResult || !verifyResult.valid) return res.status(401).json({ message: 'Invalid MFA token' });
+
+        const jtiConsumed = await consumeMfaChallengeJti(decoded.jti);
+        if (!jtiConsumed) {
+            return res.status(401).json({ message: 'This MFA challenge has already been used. Please sign in again.' });
+        }
+        const totpFresh = await consumeMfaTotpReplay(user.id, trimmedTotp);
+        if (!totpFresh) {
+            return res.status(401).json({ message: 'This MFA code was already used. Wait for the next code and try again.' });
+        }
 
         // Transparently upgrade any legacy plaintext MFA secret to AES-256-GCM at rest
         if (!isEncryptedSecret(user.mfaSecret)) {
@@ -1002,11 +1059,7 @@ router.post('/google/verify', async (req, res) => {
         }
 
         if (user.mfaEnabled) {
-            const mfaTempToken = jwt.sign(
-                { id: user.id, role: user.role, mfaPending: true },
-                JWT_SECRET,
-                { expiresIn: '5m' }
-            );
+            const mfaTempToken = issueMfaTempToken(user);
             return res.status(200).json({
                 message: 'MFA required',
                 mfaRequired: true,
@@ -1057,10 +1110,15 @@ router.post('/apple/verify', async (req, res) => {
         // Cryptographically verify Apple JWT identity token against Apple's official JWKS keys
         let email, appleSub;
         try {
+            const extraAppleAudiences = (process.env.APPLE_ALLOWED_AUDIENCES || '')
+                .split(',')
+                .map((a) => a.trim())
+                .filter(Boolean);
             const allowedAudiences = [
                 process.env.APPLE_CLIENT_ID,
                 'com.getnotifye.app',
-                'host.exp.Exponent'
+                ...extraAppleAudiences,
+                ...(process.env.NODE_ENV !== 'production' ? ['host.exp.Exponent'] : [])
             ].filter(Boolean);
             const verifiedPayload = await appleSignin.verifyIdToken(identityToken, {
                 audience: allowedAudiences,
@@ -1126,11 +1184,7 @@ router.post('/apple/verify', async (req, res) => {
         }
 
         if (user.mfaEnabled) {
-            const mfaTempToken = jwt.sign(
-                { id: user.id, role: user.role, mfaPending: true },
-                JWT_SECRET,
-                { expiresIn: '5m' }
-            );
+            const mfaTempToken = issueMfaTempToken(user);
             return res.status(200).json({
                 message: 'MFA required',
                 mfaRequired: true,
@@ -1400,12 +1454,34 @@ router.put('/profile/:id', verifyToken, async (req, res) => {
     if (req.user.id !== req.params.id && !isAdmin) {
       return res.status(403).json({ message: 'Forbidden: Cannot update another user profile.' });
     }
+    const existingUser = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!existingUser) {
+      return res.status(404).json({ message: 'User not found.' });
+    }
+
     const { name, lastName, email, phone, address, pincode, city, state } = req.body;
     const updatePayload = {};
+    let emailChanged = false;
+
     if (name !== undefined) updatePayload.name = name;
     if (lastName !== undefined) updatePayload.lastName = lastName;
     if (email !== undefined && email !== null && String(email).trim() !== '') {
-      updatePayload.email = String(email).toLowerCase().trim();
+      const normalizedEmail = String(email).toLowerCase().trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        return res.status(400).json({ message: 'Invalid email address format.' });
+      }
+      if (normalizedEmail !== String(existingUser.email || '').toLowerCase().trim()) {
+        const conflict = await prisma.user.findFirst({
+          where: { email: normalizedEmail, id: { not: existingUser.id } },
+          select: { id: true }
+        });
+        if (conflict) {
+          return res.status(409).json({ message: 'This email address is already registered to another account.' });
+        }
+        updatePayload.email = normalizedEmail;
+        updatePayload.emailVerified = false;
+        emailChanged = true;
+      }
     }
     if (phone !== undefined) updatePayload.phone = phone;
     if (address !== undefined) updatePayload.address = address;
@@ -1418,20 +1494,33 @@ router.put('/profile/:id', verifyToken, async (req, res) => {
       data: updatePayload,
       include: { subscription: true, tags: true }
     });
-    
+
+    if (emailChanged) {
+      sendVerificationEmail(updatedUser).catch((err) => {
+        console.error('[Profile Email Change] Verification email failed:', err.message);
+      });
+    }
+
     const io = req.app.get('io');
     if (io) io.to(`user-room-${req.params.id}`).emit('account-updated');
 
     await prisma.auditLog.create({
         data: {
             adminId: req.user.id,
-            action: 'PROFILE_UPDATED',
+            action: emailChanged ? 'PROFILE_EMAIL_CHANGED' : 'PROFILE_UPDATED',
             entityId: req.params.id,
+            details: emailChanged ? JSON.stringify({ emailVerificationReset: true }) : undefined,
             ipAddress: req.ip || req.socket.remoteAddress
         }
     });
 
-    res.json({ message: 'Profile updated successfully', user: sanitizeUser(updatedUser) });
+    res.json({
+      message: emailChanged
+        ? 'Profile updated. Please verify your new email address via the link sent to your inbox.'
+        : 'Profile updated successfully',
+      emailVerificationRequired: emailChanged,
+      user: sanitizeUser(updatedUser)
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -1771,8 +1860,12 @@ router.post('/delete-account/request-otp', verifyToken, async (req, res) => {
       }
     });
 
-    await sendAccountDeletionEmail(user.email, otp);
-    console.log(`[Account Deletion] Confirmation OTP dispatched to ${user.email}`);
+    const emailResult = await sendAccountDeletionEmail(user.email, otp);
+    if (!emailResult || !emailResult.success) {
+      return res.status(503).json({
+        error: 'Unable to deliver confirmation code right now. Please try again shortly.'
+      });
+    }
 
     res.json({
       success: true,
@@ -2315,4 +2408,5 @@ router.post('/resend-verification', verifyToken, authLimiter, async (req, res) =
 });
 
 
+router._securityHelpers = { issueMfaTempToken, consumeMfaChallengeJti, consumeMfaTotpReplay };
 module.exports = router;

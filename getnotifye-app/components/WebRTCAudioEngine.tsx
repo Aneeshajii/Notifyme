@@ -985,8 +985,13 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
         {...({
           onPermissionRequest: (request: any) => {
             try {
-              const origin = String(request?.origin || '');
-              const originOk = !origin || TRUSTED_WEBRTC_HOSTS.has(new URL(origin).hostname.toLowerCase());
+              const origin = String(request?.origin || '').trim();
+              const parsedOrigin = origin ? new URL(origin) : null;
+              const originOk = Boolean(
+                parsedOrigin &&
+                parsedOrigin.protocol === 'https:' &&
+                TRUSTED_WEBRTC_HOSTS.has(parsedOrigin.hostname.toLowerCase())
+              );
               const resources = Array.isArray(request?.resources) ? request.resources : [];
               const audioOnly = resources.filter((r: string) => /AUDIO_CAPTURE/i.test(String(r)));
               if (originOk && audioOnly.length > 0) {

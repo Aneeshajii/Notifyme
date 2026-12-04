@@ -2,6 +2,8 @@ const jwt = require('jsonwebtoken');
 
 const { JWT_SECRET } = require('../middleware/auth');
 
+const isProduction = () => process.env.NODE_ENV === 'production';
+
 const sendVerificationEmail = async (user) => {
     const token = jwt.sign(
         { userId: user.id, email: user.email, type: 'email_verification' },
@@ -9,7 +11,9 @@ const sendVerificationEmail = async (user) => {
         { expiresIn: '1h' }
     );
 
-    const WEB_URL = process.env.WEB_URL && !process.env.WEB_URL.includes('localhost') ? process.env.WEB_URL : 'https://notifymehh.vercel.app';
+    const WEB_URL = process.env.WEB_URL && !process.env.WEB_URL.includes('localhost')
+        ? process.env.WEB_URL
+        : 'https://notifymehh.vercel.app';
     const verificationUrl = `${WEB_URL}/verify-email#token=${token}`;
 
     const htmlContent = `
@@ -28,11 +32,13 @@ const sendVerificationEmail = async (user) => {
 
     try {
         if (!process.env.SMTP_PASS) {
-            console.log('[DEV MODE] Email verification link:', verificationUrl);
+            if (isProduction()) {
+                throw new Error('Email service is not configured on the server.');
+            }
+            console.warn('[DEV MODE] SMTP_PASS not set; skipping verification email delivery.');
             return true;
         }
-        
-        // Fetch is built into Node.js 18+
+
         const response = await fetch('https://api.resend.com/emails', {
             method: 'POST',
             headers: {
@@ -46,15 +52,15 @@ const sendVerificationEmail = async (user) => {
                 html: htmlContent
             })
         });
-        
+
         if (!response.ok) {
             const errorText = await response.text();
             throw new Error(`Resend API error: ${response.status} ${errorText}`);
         }
-        
+
         return true;
     } catch (error) {
-        console.error('Failed to send verification email:', error);
+        console.error('Failed to send verification email:', error.message);
         throw error;
     }
 };
@@ -75,10 +81,14 @@ const sendOTPEmail = async (email, otp) => {
 
     try {
         if (!process.env.SMTP_PASS) {
-            console.log('[DEV MODE] Email OTP code:', otp);
+            if (isProduction()) {
+                console.error('[Security] Email service not configured in production; OTP email rejected.');
+                return false;
+            }
+            console.warn('[DEV MODE] SMTP_PASS not set; skipping registration OTP email delivery.');
             return true;
         }
-        
+
         const response = await fetch('https://api.resend.com/emails', {
             method: 'POST',
             headers: {
@@ -92,16 +102,16 @@ const sendOTPEmail = async (email, otp) => {
                 html: htmlContent
             })
         });
-        
+
         if (!response.ok) {
             const errBody = await response.text();
             console.error('Failed to send OTP email via Resend API:', response.status, errBody);
             return false;
         }
-        
+
         return true;
     } catch (error) {
-        console.error('Error sending OTP email:', error);
+        console.error('Error sending OTP email:', error.message);
         return false;
     }
 };
@@ -122,10 +132,14 @@ const sendPasswordResetEmail = async (email, otp) => {
 
     try {
         if (!process.env.SMTP_PASS) {
-            console.log('[DEV MODE] Password reset code:', otp);
+            if (isProduction()) {
+                console.error('[Security] Email service not configured in production; password reset OTP rejected.');
+                return { success: false, error: 'Email delivery service is not configured.' };
+            }
+            console.warn('[DEV MODE] SMTP_PASS not set; skipping password reset email delivery.');
             return { success: true };
         }
-        
+
         const response = await fetch('https://api.resend.com/emails', {
             method: 'POST',
             headers: {
@@ -139,41 +153,17 @@ const sendPasswordResetEmail = async (email, otp) => {
                 html: htmlContent
             })
         });
-        
+
         if (!response.ok) {
             const errBody = await response.text();
             console.error('Failed to send reset email via Resend API:', response.status, errBody);
-
-            // Resend Free Tier restriction: Can only send testing emails to verified account email (aneesha6868@gmail.com)
-            if (response.status === 403 && errBody.includes('aneesha6868@gmail.com') && email !== 'aneesha6868@gmail.com') {
-                console.log(`[Resend Fallback] Forwarding OTP for ${email} to verified recipient aneesha6868@gmail.com`);
-                try {
-                    await fetch('https://api.resend.com/emails', {
-                        method: 'POST',
-                        headers: {
-                            'Authorization': `Bearer ${process.env.SMTP_PASS}`,
-                            'Content-Type': 'application/json'
-                        },
-                        body: JSON.stringify({
-                            from: process.env.SMTP_FROM || 'GetNotify <onboarding@resend.dev>',
-                            to: 'aneesha6868@gmail.com',
-                            subject: `[For ${email}] Your GetNotifye Password Reset Code (${otp})`,
-                            html: `<p style="color:#d97706;font-weight:bold;margin-bottom:12px;">Test Mode: Password reset was requested for ${email}</p>` + htmlContent
-                        })
-                    });
-                    return { success: true, forwardedTo: 'aneesha6868@gmail.com' };
-                } catch (forwardErr) {
-                    console.error('Failed to forward email to aneesha6868@gmail.com:', forwardErr);
-                }
-            }
-
-            return { success: false, error: errBody };
+            return { success: false, error: 'Email delivery failed. Please try again shortly.' };
         }
-        
+
         return { success: true };
     } catch (error) {
-        console.error('Error sending reset email:', error);
-        return { success: false, error: error.message };
+        console.error('Error sending reset email:', error.message);
+        return { success: false, error: 'Email delivery failed. Please try again shortly.' };
     }
 };
 
@@ -186,7 +176,7 @@ const sendAccountDeletionEmail = async (email, otp) => {
             <div style="text-align: center; margin: 30px 0;">
                 <div style="background-color: #fef2f2; color: #dc2626; border: 1px solid #fecaca; padding: 20px; border-radius: 8px; font-weight: bold; font-size: 32px; letter-spacing: 6px;">${otp}</div>
             </div>
-            <p style="color: #dc2626; font-size: 14px; font-weight: bold;">⚠️ Warning: This action is permanent and cannot be undone.</p>
+            <p style="color: #dc2626; font-size: 14px; font-weight: bold;">Warning: This action is permanent and cannot be undone.</p>
             <p style="color: #64748b; font-size: 14px;">This code will expire in 15 minutes. If you did not request account deletion, please ignore this email and secure your account immediately.</p>
             <hr style="border: none; border-top: 1px solid #eee; margin: 30px 0;" />
             <p style="color: #94a3b8; font-size: 12px; text-align: center;">GetNotifye Security Team</p>
@@ -195,10 +185,14 @@ const sendAccountDeletionEmail = async (email, otp) => {
 
     try {
         if (!process.env.SMTP_PASS) {
-            console.log('[DEV MODE] Account Deletion OTP code:', otp, 'for', email);
+            if (isProduction()) {
+                console.error('[Security] Email service not configured in production; account deletion OTP rejected.');
+                return { success: false, error: 'Email delivery service is not configured.' };
+            }
+            console.warn('[DEV MODE] SMTP_PASS not set; skipping account deletion email delivery.');
             return { success: true };
         }
-        
+
         const response = await fetch('https://api.resend.com/emails', {
             method: 'POST',
             headers: {
@@ -212,42 +206,18 @@ const sendAccountDeletionEmail = async (email, otp) => {
                 html: htmlContent
             })
         });
-        
+
         if (!response.ok) {
             const errBody = await response.text();
             console.error('Failed to send account deletion email via Resend API:', response.status, errBody);
-
-            if (errBody.includes('can only send testing emails to your own email address')) {
-                try {
-                    await fetch('https://api.resend.com/emails', {
-                        method: 'POST',
-                        headers: {
-                            'Authorization': `Bearer ${process.env.SMTP_PASS}`,
-                            'Content-Type': 'application/json'
-                        },
-                        body: JSON.stringify({
-                            from: process.env.SMTP_FROM || 'GetNotify <onboarding@resend.dev>',
-                            to: 'aneesha6868@gmail.com',
-                            subject: `[For ${email}] Your GetNotifye Account Deletion Code (${otp})`,
-                            html: `<p style="color:#dc2626;font-weight:bold;margin-bottom:12px;">Test Mode: Account deletion requested for ${email}</p>` + htmlContent
-                        })
-                    });
-                    return { success: true, forwardedTo: 'aneesha6868@gmail.com' };
-                } catch (forwardErr) {
-                    console.error('Failed to forward email to aneesha6868@gmail.com:', forwardErr);
-                }
-            }
-
-            return { success: false, error: errBody };
+            return { success: false, error: 'Email delivery failed. Please try again shortly.' };
         }
-        
+
         return { success: true };
     } catch (error) {
-        console.error('Error sending account deletion email:', error);
-        return { success: false, error: error.message };
+        console.error('Error sending account deletion email:', error.message);
+        return { success: false, error: 'Email delivery failed. Please try again shortly.' };
     }
 };
 
 module.exports = { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccountDeletionEmail };
-
-

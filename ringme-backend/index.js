@@ -591,6 +591,14 @@ io.on('connection', (socket) => {
             String(decoded.tagId) === String(conv.tagId) &&
             String(decoded.scannerId) === String(conv.scannerId)
           ) {
+            // Immediately deny room join if this scanner has been blocked by the tag owner
+            const isBlocked = await prisma.blockedScanner.findUnique({
+              where: { ownerId_scannerId: { ownerId: conv.tag.ownerId, scannerId: conv.scannerId } }
+            });
+            if (isBlocked) {
+              socket.emit('scanner-blocked', { tagId: conv.tagId, scannerId: conv.scannerId });
+              return;
+            }
             socket.join(`conv-room-${conv.id}`);
             socket.join(`scanner-room-${conv.tagId}-${conv.scannerId}`);
           }
@@ -605,6 +613,18 @@ io.on('connection', (socket) => {
           String(decoded.tagId) === String(tagId) &&
           String(decoded.scannerId) === String(scannerId)
         ) {
+          const tag = await prisma.tag.findUnique({
+            where: { id: String(decoded.tagId) },
+            select: { id: true, ownerId: true }
+          });
+          if (!tag) return;
+          const isBlocked = await prisma.blockedScanner.findUnique({
+            where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId: String(decoded.scannerId) } }
+          });
+          if (isBlocked) {
+            socket.emit('scanner-blocked', { tagId: tag.id, scannerId: String(decoded.scannerId) });
+            return;
+          }
           socket.join(`scanner-room-${decoded.tagId}-${decoded.scannerId}`);
         }
       }
@@ -814,7 +834,28 @@ io.on('connection', (socket) => {
       });
 
       // 3. Always confirm ringing to the caller immediately along with their per-call callerToken
-      io.to(socket.id).emit('ringing', { callId, callerToken });
+      // Only mint a scannerToken for brand-new scanner sessions (no existing conversation yet) so call-first scanners can chat smoothly without allowing spoofing of existing conversations
+      let initialScannerToken = null;
+      try {
+        if (callerScannerId && callerScannerId !== 'anonymous') {
+          const existingConv = await prisma.conversation.findFirst({
+            where: { tagId: tag.id, scannerId: callerScannerId },
+            select: { id: true }
+          });
+          if (!existingConv) {
+            initialScannerToken = jwt.sign(
+              { type: 'scanner_session', tagId: String(tag.id), scannerId: String(callerScannerId) },
+              JWT_SECRET,
+              { expiresIn: '7d' }
+            );
+          }
+        }
+      } catch {}
+      io.to(socket.id).emit('ringing', {
+        callId,
+        callerToken,
+        ...(initialScannerToken ? { scannerToken: initialScannerToken } : {})
+      });
 
       // 4. Send High-Priority Push Notification (Expo Mobile Push + Web Push) to wake up screen
       // Never include raw WebRTC SDP/ICE signalData in third-party push payloads;

@@ -364,12 +364,19 @@ const sendMessageHandler = async (req, res) => {
             }
         }
         if (!conv) {
+            const effectiveScannerId = scannerId || "anonymous";
             conv = await prisma.conversation.findFirst({
-                where: { tagId: tag.id, scannerId: scannerId || "anonymous" }
+                where: { tagId: tag.id, scannerId: effectiveScannerId }
             });
-            if (!conv) {
+            if (conv) {
+                if (senderRole !== 'owner' && !verifyScannerToken(providedScannerToken, tag.id, conv.scannerId)) {
+                    return res.status(401).json({
+                        error: 'Unauthorized. Valid scanner session token required to continue an existing conversation.'
+                    });
+                }
+            } else {
                 conv = await prisma.conversation.create({
-                    data: { tagId: tag.id, scannerId: scannerId || "anonymous" }
+                    data: { tagId: tag.id, scannerId: effectiveScannerId }
                 });
             }
             conversationId = conv.id;
@@ -584,26 +591,38 @@ router.get('/scanner/:tagId/:scannerId', scannerHistoryRateLimiter, async (req, 
 
         if (!conv) return res.json([]);
 
-        // Verify authorization: signed scannerToken for (tag.id, scannerId) OR owner/admin Bearer JWT
-        let authorized = false;
-        const suppliedScannerToken = req.headers['x-scanner-token'] || req.query?.scannerToken;
-        if (verifyScannerToken(suppliedScannerToken, tag.id, req.params.scannerId)) {
-            authorized = true;
-        }
-        if (!authorized && req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
+        // Verify authorization: owner/admin Bearer JWT OR non-blocked signed scannerToken for (tag.id, scannerId)
+        let authorizedAsOwnerOrAdmin = false;
+        let authorizedAsScanner = false;
+
+        if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
             try {
                 const decoded = jwt.verify(req.headers.authorization.split(' ')[1], JWT_SECRET);
                 if (decoded?.id) {
                     const dbUser = await prisma.user.findUnique({ where: { id: decoded.id }, select: { id: true, role: true } });
                     const isAdmin = dbUser && ['MASTER_ADMIN', 'ADMIN', 'MODERATOR'].includes(dbUser.role);
                     if (dbUser && (String(dbUser.id) === String(tag.ownerId) || isAdmin)) {
-                        authorized = true;
+                        authorizedAsOwnerOrAdmin = true;
                     }
                 }
             } catch {}
         }
 
-        if (!authorized) {
+        if (!authorizedAsOwnerOrAdmin) {
+            const suppliedScannerToken = req.headers['x-scanner-token'] || req.query?.scannerToken;
+            if (verifyScannerToken(suppliedScannerToken, tag.id, req.params.scannerId)) {
+                // Immediately revoke history access if the owner has blocked this scanner
+                const isBlocked = await prisma.blockedScanner.findUnique({
+                    where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId: req.params.scannerId } }
+                });
+                if (isBlocked) {
+                    return res.status(403).json({ error: 'You have been blocked by the owner and cannot access this conversation.' });
+                }
+                authorizedAsScanner = true;
+            }
+        }
+
+        if (!authorizedAsOwnerOrAdmin && !authorizedAsScanner) {
             return res.status(401).json({ error: 'Unauthorized: Valid scanner session token required to access conversation history.' });
         }
 
@@ -727,6 +746,7 @@ router.delete('/conversation/:id', verifyToken, async (req, res) => {
 router.post('/block', verifyToken, async (req, res) => {
   try {
     const { scannerId } = req.body;
+    if (!scannerId) return res.status(400).json({ error: 'scannerId is required' });
     if (scannerId === 'ADMIN') return res.status(403).json({ error: 'Cannot block Master Admin' });
 
     await prisma.blockedScanner.upsert({
@@ -734,6 +754,46 @@ router.post('/block', verifyToken, async (req, res) => {
       update: {},
       create: { ownerId: req.user.id, scannerId }
     });
+
+    // Immediately revoke any live Socket.IO rooms for this blocked scanner across all of this owner's tags
+    const io = req.app.get('io');
+    if (io) {
+      try {
+        const ownerTags = await prisma.tag.findMany({
+          where: { ownerId: req.user.id },
+          select: { id: true }
+        });
+        const tagIds = ownerTags.map((t) => t.id);
+        for (const tId of tagIds) {
+          const sRoom = `scanner-room-${tId}-${scannerId}`;
+          io.in(sRoom).emit('scanner-blocked', { tagId: tId, scannerId });
+          io.in(sRoom).socketsLeave(sRoom);
+        }
+        if (tagIds.length > 0) {
+          const convs = await prisma.conversation.findMany({
+            where: { tagId: { in: tagIds }, scannerId },
+            select: { id: true }
+          });
+          for (const c of convs) {
+            const cRoom = `conv-room-${c.id}`;
+            // Only evict scanner sockets (keep owner/admin sockets intact)
+            const socketsInRoom = await io.in(cRoom).fetchSockets();
+            for (const s of socketsInRoom) {
+              const isOwnerOrStaff = s.userId && (
+                String(s.userId) === String(req.user.id) ||
+                ['MASTER_ADMIN', 'ADMIN', 'MODERATOR'].includes(s.userRole)
+              );
+              if (!isOwnerOrStaff) {
+                s.leave(cRoom);
+              }
+            }
+          }
+        }
+      } catch (evictErr) {
+        console.warn('[Block] Failed to evict blocked scanner sockets:', evictErr.message);
+      }
+    }
+
     res.json({ message: 'User blocked' });
   } catch (error) {
     res.status(500).json({ error: error.message });

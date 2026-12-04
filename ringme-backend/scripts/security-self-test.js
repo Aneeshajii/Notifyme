@@ -25,13 +25,12 @@ async function runTest(name, fn) {
     assert.strictEqual(fs.existsSync(path.join(root, 'prisma', 'dev.db')), false, 'prisma/dev.db must not exist');
   });
 
-  await runTest('2. No hardcoded production secrets or default admin passwords in backend source', () => {
-    const forbidden = [
-      'bnaQKx8K7a0O6PYbZoZ3vpQN',
-      'tRwgv6ZwHM-OwA2v39x7rtEX2UQbw_zUTydP_HJueIQ',
-      'npg_E2FwprRN7ldY',
-      "'admin123'",
-      "'password123'",
+  await runTest('2. No hardcoded production secrets, DB passwords, or default admin passwords in backend source', () => {
+    const forbiddenPatterns = [
+      { label: 'Hardcoded live Razorpay key', regex: /rzp_live_[A-Za-z0-9]{10,}/ },
+      { label: 'Hardcoded Neon Postgres credential URI', regex: /postgresql:\/\/[^'"\s]+:[^'"\s@]+@[^'"\s]*neon\.tech/i },
+      { label: 'Hardcoded VAPID key fallback', regex: /VAPID_PRIVATE_KEY\s*\|\|\s*['"][A-Za-z0-9_-]{20,}['"]/ },
+      { label: 'Hardcoded JWT secret fallback literal', regex: /JWT_SECRET\s*\|\|\s*['"][^'"]{8,}['"]/ },
     ];
     const checkFiles = [
       'index.js',
@@ -47,13 +46,22 @@ async function runTest(name, fn) {
     ];
     for (const rel of checkFiles) {
       const content = fs.readFileSync(path.join(root, rel), 'utf8');
-      for (const secret of forbidden) {
-        assert.strictEqual(content.includes(secret), false, `Found leaked credential ${secret} in ${rel}`);
+      for (const { label, regex } of forbiddenPatterns) {
+        assert.strictEqual(regex.test(content), false, `${label} detected in ${rel}`);
       }
+    }
+    // Admin seed scripts must read password from env, not hardcode a string literal
+    for (const seedFile of ['seedAdmin.js', 'create-admin.js']) {
+      const src = fs.readFileSync(path.join(root, seedFile), 'utf8');
+      assert.strictEqual(
+        /bcrypt\.hash\(\s*['"][^'"]+['"]/.test(src),
+        false,
+        `Hardcoded password literal passed to bcrypt.hash in ${seedFile}`
+      );
     }
   });
 
-  await runTest('3. JWT middleware fails closed in production when JWT_SECRET is missing or leaked', () => {
+  await runTest('3. JWT middleware fails closed in production when JWT_SECRET is missing or weak', () => {
     const resMissing = spawnSync(
       process.execPath,
       ['-e', "require('./middleware/auth')"],
@@ -61,29 +69,29 @@ async function runTest(name, fn) {
     );
     assert.notStrictEqual(resMissing.status, 0, 'Should throw when JWT_SECRET is empty in production');
 
-    const resLeaked = spawnSync(
+    const resWeak = spawnSync(
       process.execPath,
       ['-e', "require('./middleware/auth')"],
       {
         cwd: root,
-        env: { ...process.env, NODE_ENV: 'production', JWT_SECRET: 'super-secure-production-secret-replace-me' },
+        env: { ...process.env, NODE_ENV: 'production', JWT_SECRET: 'short-test-fixture' },
         encoding: 'utf8',
       }
     );
-    assert.notStrictEqual(resLeaked.status, 0, 'Should reject leaked fallback JWT_SECRET in production');
+    assert.notStrictEqual(resWeak.status, 0, 'Should reject short/weak JWT_SECRET in production');
   });
 
   await runTest('4. Crypto OTP generation, HMAC hashing, and timing-safe verification', () => {
     const { generateSecureOtp, hashOtp, verifyHashedOtp } = require('../utils/cryptoHelper');
     const otp = generateSecureOtp(6);
     assert.match(otp, /^\d{6}$/, 'OTP must be 6 digits');
-    const secret = 'test-secret-key-at-least-32-characters-long';
-    const hashed = hashOtp('password_reset', 'user@example.com', otp, secret);
+    const testSecret = 'synthetic-test-key-minimum-32-chars-ok';
+    const hashed = hashOtp('password_reset', 'user@example.com', otp, testSecret);
     assert.notStrictEqual(hashed, otp, 'Stored OTP must be hashed, not plaintext');
-    assert.strictEqual(verifyHashedOtp(hashed, 'password_reset', 'user@example.com', otp, secret), true);
-    assert.strictEqual(verifyHashedOtp(hashed, 'password_reset', 'user@example.com', '000000', secret), false);
-    assert.strictEqual(verifyHashedOtp(hashed, 'delete_account', 'user@example.com', otp, secret), false);
-    assert.strictEqual(verifyHashedOtp(hashed, 'password_reset', 'other@example.com', otp, secret), false);
+    assert.strictEqual(verifyHashedOtp(hashed, 'password_reset', 'user@example.com', otp, testSecret), true);
+    assert.strictEqual(verifyHashedOtp(hashed, 'password_reset', 'user@example.com', '000000', testSecret), false);
+    assert.strictEqual(verifyHashedOtp(hashed, 'delete_account', 'user@example.com', otp, testSecret), false);
+    assert.strictEqual(verifyHashedOtp(hashed, 'password_reset', 'other@example.com', otp, testSecret), false);
   });
 
   await runTest('5. MFA TOTP secret AES-256-GCM encryption/decryption and tamper detection', () => {
@@ -97,7 +105,6 @@ async function runTest(name, fn) {
     assert.strictEqual(decryptSecret(enc1), rawTotp);
     assert.strictEqual(decryptSecret(enc2), rawTotp);
 
-    // Tampered ciphertext must throw
     const tampered = enc1.slice(0, -2) + (enc1.endsWith('00') ? 'ff' : '00');
     assert.throws(() => decryptSecret(tampered), 'Tampered MFA ciphertext must fail authentication');
   });
@@ -158,10 +165,10 @@ async function runTest(name, fn) {
     assert.strictEqual(idxSrc.includes("app.use('/api', globalLimiter);"), true, 'Global limiter must be active');
     assert.strictEqual(idxSrc.includes('origin: true, credentials: true'), false, 'Reflected wildcard CORS must be removed');
     assert.strictEqual(idxSrc.includes('socket.userId || data?.userId'), false, 'Unauthenticated push-token fallback must be removed');
-    assert.strictEqual(idxSrc.includes('notifyme|getnotifye'), false, 'Broad Vercel regex CORS must be removed (B5)');
+    assert.strictEqual(idxSrc.includes('notifyme|getnotifye'), false, 'Broad Vercel regex CORS must be removed');
   });
 
-  await runTest('10. B1: MFA enforced strictly from DB user.mfaEnabled, never client role', () => {
+  await runTest('10. MFA enforced strictly from DB user.mfaEnabled, never client role', () => {
     const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
     assert.strictEqual(
       /user\.mfaEnabled\s*&&\s*role\s*===/.test(authSrc),
@@ -171,7 +178,7 @@ async function runTest(name, fn) {
     assert.strictEqual(authSrc.includes('if (user.mfaEnabled)'), true, 'DB user.mfaEnabled check must be present');
   });
 
-  await runTest('11. B2: Zero global io.emit() for private messages, calls, or tickets', () => {
+  await runTest('11. Zero global io.emit() for private messages, calls, or tickets', () => {
     const privateFiles = ['index.js', 'routes/messages.js', 'routes/calls.js', 'routes/tickets.js'];
     for (const rel of privateFiles) {
       const content = fs.readFileSync(path.join(root, rel), 'utf8');
@@ -182,31 +189,31 @@ async function runTest(name, fn) {
     assert.strictEqual(idxSrc.includes("socket.on('join-admin-room'"), true, 'Verified join-admin-room handler must exist');
   });
 
-  await runTest('12. B3: Conversation ID validated against tag, scannerId, and signed scannerToken', () => {
+  await runTest('12. Conversation ID validated against tag, scannerId, and signed scannerToken', () => {
     const msgSrc = fs.readFileSync(path.join(root, 'routes', 'messages.js'), 'utf8');
     assert.strictEqual(msgSrc.includes('String(conv.tagId) !== String(tag.id)'), true, 'Must validate conv.tagId === tag.id');
     assert.strictEqual(msgSrc.includes('String(conv.scannerId) !== String(scannerId)'), true, 'Must validate conv.scannerId === scannerId');
     assert.strictEqual(msgSrc.includes('verifyScannerToken(providedScannerToken, tag.id, conv.scannerId)'), true, 'Must verify scannerToken for existing conversationId');
   });
 
-  await runTest('13. B4 & B6: Call socket rate-limiting active and WebRTC signalData stripped from push payloads', () => {
+  await runTest('13. Call socket rate-limiting active and WebRTC signalData stripped from push payloads', () => {
     const idxSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
     assert.strictEqual(idxSrc.includes('checkCallRateLimit('), true, 'Call rate limiter must be active on call-ringing & call-owner');
     assert.strictEqual(idxSrc.includes('signal: data.signalData'), true, 'Socket incoming-call still sends signal');
     assert.strictEqual(idxSrc.includes('const fullPushData = { ...basePushData, signal: data.signalData }'), false, 'WebRTC signalData must NOT be included in push notification payloads');
   });
 
-  await runTest('14. A2: Admin ReportsTab neutralizes CSV formula injection and uses Blob export', () => {
+  await runTest('14. Admin ReportsTab neutralizes CSV formula injection and uses Blob export', () => {
     const reportsPath = path.resolve(root, '..', 'notifyme-admin-portal', 'src', 'components', 'ReportsTab.tsx');
     if (fs.existsSync(reportsPath)) {
       const src = fs.readFileSync(reportsPath, 'utf8');
       assert.strictEqual(src.includes('sanitizeCsvCell'), true, 'ReportsTab must use sanitizeCsvCell');
       assert.strictEqual(src.includes('encodeURI(csvContent)'), false, 'ReportsTab must not use encodeURI data URI');
-      assert.strictEqual(src.includes("new Blob([csvBody]"), true, 'ReportsTab must export CSV via Blob');
+      assert.strictEqual(src.includes('new Blob([csvBody]'), true, 'ReportsTab must export CSV via Blob');
     }
   });
 
-  await runTest('15. U1 & S1: Mobile Google auth pages lock redirect strictly to getnotifye://auth with single-use code', () => {
+  await runTest('15. Mobile Google auth pages lock redirect strictly to getnotifye://auth with single-use code', () => {
     const authPages = [
       path.resolve(root, '..', 'notifyme-web-portal', 'public', 'auth-mobile.html'),
       path.resolve(root, '..', 'notifyme-web-portal', 'public', 'auth-mobile.js'),
@@ -223,7 +230,7 @@ async function runTest(name, fn) {
     }
   });
 
-  await runTest('16. U3: Strict CSP script-src without unsafe-inline across all web apps', () => {
+  await runTest('16. Strict CSP script-src without unsafe-inline across all web apps', () => {
     const vercelFiles = [
       path.resolve(root, '..', 'notifyme-web-portal', 'vercel.json'),
       path.resolve(root, '..', 'notifyme-scanner', 'vercel.json'),
@@ -236,6 +243,111 @@ async function runTest(name, fn) {
         const scriptSrc = (csp.match(/script-src[^;]+/) || [''])[0];
         assert.strictEqual(scriptSrc.includes('unsafe-inline'), false, `script-src must not include unsafe-inline in ${vf}`);
       }
+    }
+  });
+
+  await runTest('17. Scanner blocking revokes history access, Socket.IO room join, and evicts active rooms immediately', () => {
+    const msgSrc = fs.readFileSync(path.join(root, 'routes', 'messages.js'), 'utf8');
+    const idxSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+    // History route checks blockedScanner
+    const historyBlock = msgSrc.slice(msgSrc.indexOf("router.get('/scanner/:tagId/:scannerId'"), msgSrc.indexOf('// POST /api/messages/admin/direct'));
+    assert.strictEqual(historyBlock.includes('prisma.blockedScanner.findUnique'), true, 'Scanner history endpoint must check blockedScanner');
+    // Block route evicts live sockets
+    const blockRoute = msgSrc.slice(msgSrc.indexOf("router.post('/block'"), msgSrc.indexOf("router.post('/unblock'"));
+    assert.strictEqual(blockRoute.includes('socketsLeave('), true, 'POST /block must evict blocked scanner sockets from rooms');
+    // join-conversation checks blockedScanner in both scanner token paths
+    const joinConvBlock = idxSrc.slice(idxSrc.indexOf("socket.on('join-conversation'"), idxSrc.indexOf("socket.on('leave-owner-room'"));
+    const blockChecks = (joinConvBlock.match(/prisma\.blockedScanner\.findUnique/g) || []).length;
+    assert.strictEqual(blockChecks >= 2, true, 'join-conversation must check blockedScanner in all scanner join paths');
+  });
+
+  await runTest('18. Reusing an existing conversation without conversationId requires valid scannerToken', () => {
+    const msgSrc = fs.readFileSync(path.join(root, 'routes', 'messages.js'), 'utf8');
+    assert.strictEqual(
+      msgSrc.includes('Valid scanner session token required to continue an existing conversation'),
+      true,
+      'Must enforce verifyScannerToken whenever reusing an existing conversation even when conversationId is omitted'
+    );
+  });
+
+  await runTest('19. Single-use MFA challenges and TOTP replay guard reject reuse (behavioral)', async () => {
+    const authRouter = require('../routes/auth');
+    const { issueMfaTempToken, consumeMfaChallengeJti, consumeMfaTotpReplay } = authRouter._securityHelpers;
+    const jwt = require('jsonwebtoken');
+    const { JWT_SECRET } = require('../middleware/auth');
+
+    const tempToken = issueMfaTempToken({ id: 'test-user-1', role: 'MASTER_ADMIN' });
+    const decoded = jwt.verify(tempToken, JWT_SECRET);
+    assert.strictEqual(decoded.mfaPending, true);
+    assert.ok(decoded.jti && decoded.jti.length >= 16, 'MFA temp token must carry unique jti');
+
+    const firstUse = await consumeMfaChallengeJti(decoded.jti);
+    const secondUse = await consumeMfaChallengeJti(decoded.jti);
+    assert.strictEqual(firstUse, true, 'First MFA challenge consumption must succeed');
+    assert.strictEqual(secondUse, false, 'Replaying the same MFA challenge jti must fail');
+
+    const firstTotp = await consumeMfaTotpReplay('test-user-1', '123456');
+    const replayTotp = await consumeMfaTotpReplay('test-user-1', '123456');
+    assert.strictEqual(firstTotp, true, 'First TOTP consumption must succeed');
+    assert.strictEqual(replayTotp, false, 'Replaying the same TOTP code within window must fail');
+  });
+
+  await runTest('20. Apple Sign-In restricts production audiences (excludes Expo Go audience in production)', () => {
+    const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
+    assert.strictEqual(
+      authSrc.includes("process.env.NODE_ENV !== 'production' ? ['host.exp.Exponent'] : []"),
+      true,
+      'Expo Go Apple audience must be excluded in production'
+    );
+  });
+
+  await runTest('21. Cloudflare TURN credential TTL reduced from 24h to <= 1h (3600s)', () => {
+    const callsSrc = fs.readFileSync(path.join(root, 'routes', 'calls.js'), 'utf8');
+    assert.strictEqual(callsSrc.includes('ttl: 86400'), false, 'TURN TTL must not be 86400s');
+    assert.strictEqual(callsSrc.includes('safeTurnTtl'), true, 'TURN TTL must be clamped to safeTurnTtl (<= 3600s)');
+  });
+
+  await runTest('22. Email delivery: zero developer-inbox OTP forwarding and fail-closed in production without SMTP_PASS', async () => {
+    const emailSrc = fs.readFileSync(path.join(root, 'utils', 'email.js'), 'utf8');
+    assert.strictEqual(emailSrc.includes('aneesha6868@gmail.com'), false, 'Must never forward customer OTPs to a developer inbox');
+    assert.strictEqual(emailSrc.includes('forwardedTo'), false, 'forwardedTo fallback must be removed');
+    assert.strictEqual(emailSrc.includes('console.log(\'[DEV MODE] Password reset code:\''), false, 'Must not log raw OTP codes');
+
+    // Behavioral check in production mode without SMTP_PASS
+    const resProd = spawnSync(
+      process.execPath,
+      [
+        '-e',
+        "const e=require('./utils/email'); Promise.all([e.sendPasswordResetEmail('user@example.com','123456'), e.sendAccountDeletionEmail('user@example.com','123456')]).then(([r1,r2])=>{ if(r1.success!==false || r2.success!==false) process.exit(2); })",
+      ],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          NODE_ENV: 'production',
+          JWT_SECRET: 'synthetic-prod-test-secret-at-least-32-chars',
+          SMTP_PASS: '',
+        },
+        encoding: 'utf8',
+      }
+    );
+    assert.strictEqual(resProd.status, 0, `Email helpers must fail closed in production without SMTP_PASS: ${resProd.stderr}`);
+  });
+
+  await runTest('23. Profile email update resets emailVerified=false and sends verification email', () => {
+    const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
+    const profileBlock = authSrc.slice(authSrc.indexOf("router.put('/profile/:id'"), authSrc.indexOf("router.post('/send-otp'"));
+    assert.strictEqual(profileBlock.includes('updatePayload.emailVerified = false;'), true, 'Changing email must reset emailVerified to false');
+    assert.strictEqual(profileBlock.includes('sendVerificationEmail(updatedUser)'), true, 'Changing email must send verification email to new address');
+    assert.strictEqual(profileBlock.includes('emailVerificationRequired: emailChanged'), true, 'Response must indicate email verification is required');
+  });
+
+  await runTest('24. Mobile WebRTCAudioEngine rejects empty WebView permission origins', () => {
+    const webRtcPath = path.resolve(root, '..', 'getnotifye-app', 'components', 'WebRTCAudioEngine.tsx');
+    if (fs.existsSync(webRtcPath)) {
+      const src = fs.readFileSync(webRtcPath, 'utf8');
+      assert.strictEqual(src.includes('!origin || TRUSTED_WEBRTC_HOSTS'), false, 'Empty origin must NOT be granted media permissions');
+      assert.strictEqual(src.includes("parsedOrigin.protocol === 'https:'"), true, 'WebView media permission must require HTTPS trusted origin');
     }
   });
 

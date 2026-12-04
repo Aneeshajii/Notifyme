@@ -107,9 +107,11 @@ async function resolveIceServers() {
     if (process.env.CF_TURN_KEY_ID && process.env.CF_TURN_API_TOKEN) {
         try {
             const cfUrl = `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(process.env.CF_TURN_KEY_ID)}/credentials/generate-ice-servers`;
+            const configuredTtl = parseInt(process.env.CF_TURN_TTL_SECONDS || '3600', 10);
+            const safeTurnTtl = Number.isFinite(configuredTtl) ? Math.min(Math.max(configuredTtl, 300), 3600) : 3600;
             const cfResp = await postJson(
                 cfUrl,
-                { ttl: 86400 },
+                { ttl: safeTurnTtl },
                 { Authorization: `Bearer ${process.env.CF_TURN_API_TOKEN}` },
                 3500
             );

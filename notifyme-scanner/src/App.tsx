@@ -545,6 +545,10 @@ function ScannerProfile() {
         if (data?.callerToken) {
           currentCallerTokenRef.current = data.callerToken;
         }
+        if (data?.scannerToken && !scannerTokenRef.current) {
+          scannerTokenRef.current = data.scannerToken;
+          if (uuid) localStorage.setItem(`scannerToken_${uuid}`, data.scannerToken);
+        }
         // Flush any early trickle ICE candidates that were gathered before callId returned
         const latestTag = tagDataRef.current;
         const toTarget = recipientTargetRef.current || latestTag?.ownerId;
