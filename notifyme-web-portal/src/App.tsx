@@ -2144,7 +2144,8 @@ function urlBase64ToUint8Array(base64String: string) {
               <form onSubmit={handleResetPassword} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                   {forgotMessage ? <p style={{ color: '#16a34a', fontSize: '13px', margin: '0 0 4px', fontWeight: '500' }}>{forgotMessage}</p> : null}
                   <input type="text" placeholder="Enter 6-digit Code" value={resetOtp} onChange={e => setResetOtp(e.target.value)} maxLength={6} required style={{ padding: '14px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '18px', letterSpacing: '4px', textAlign: 'center', outline: 'none' }} />
-                  <input type="password" placeholder="New Password" value={newPassword} onChange={e => setNewPassword(e.target.value)} required style={{ padding: '12px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '16px', outline: 'none' }} />
+                  <input type="password" placeholder="New Password (10-128 characters)" minLength={10} maxLength={128} value={newPassword} onChange={e => setNewPassword(e.target.value)} required style={{ padding: '12px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '16px', outline: 'none' }} />
+                  <span style={{ fontSize: '12px', color: '#64748b', marginTop: '-6px' }}>Must be 10-128 characters and not a common password.</span>
                   <button type="submit" disabled={forgotLoading || resetOtp.length !== 6 || !newPassword} style={{ padding: '12px', background: (resetOtp.length === 6 && newPassword) ? '#4f46e5' : '#94a3b8', color: 'white', border: 'none', borderRadius: '12px', fontSize: '16px', fontWeight: 'bold', cursor: (resetOtp.length === 6 && newPassword) ? 'pointer' : 'not-allowed' }}>
                       {forgotLoading ? 'Resetting Password...' : 'Reset Password'}
                   </button>
@@ -2174,7 +2175,8 @@ function urlBase64ToUint8Array(base64String: string) {
                     <form onSubmit={handleEmailAuth} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                         <input type="text" placeholder="Full Name" value={name} onChange={e => setName(e.target.value)} required style={{ padding: '12px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '16px', outline: 'none' }} />
                         <input type="email" placeholder="Email Address" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} required style={{ padding: '12px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '16px', outline: 'none' }} />
-                        <input type="password" placeholder="Password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} required style={{ padding: '12px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '16px', outline: 'none' }} />
+                        <input type="password" placeholder="Password (10-128 characters)" minLength={10} maxLength={128} autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} required style={{ padding: '12px', borderRadius: '12px', border: '1px solid #cbd5e1', fontSize: '16px', outline: 'none' }} />
+                        <span style={{ fontSize: '12px', color: '#64748b', marginTop: '-6px' }}>Use 10-128 characters (avoid common passwords).</span>
                         <button type="submit" style={{ padding: '12px', background: '#4f46e5', color: 'white', border: 'none', borderRadius: '12px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer' }}>Create Account</button>
                     </form>
                     <div style={{ textAlign: 'center', marginTop: '12px' }}>

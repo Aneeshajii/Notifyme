@@ -684,6 +684,21 @@ async function runTest(name, fn) {
     assert.strictEqual(getUuidBlock.includes('tag.owner.phoneVerified === true'), true, 'hasCellularCall must require owner.phoneVerified === true');
   });
 
+  await runTest('41. T5: Password policy enforces 10-128 chars and rejects common passwords on register & reset-password (behavioral)', () => {
+    const { validatePasswordPolicy } = require('../utils/passwordPolicy');
+    assert.strictEqual(validatePasswordPolicy('short99').valid, false, 'Password < 10 chars must fail');
+    assert.strictEqual(validatePasswordPolicy('a'.repeat(129)).valid, false, 'Password > 128 chars must fail');
+    assert.strictEqual(validatePasswordPolicy('1234567890').valid, false, 'Common password must fail');
+    assert.strictEqual(validatePasswordPolicy('aaaaaaaaaa').valid, false, 'Repeated character password must fail');
+    assert.strictEqual(validatePasswordPolicy('Strong!Vehicle#2026').valid, true, 'Strong 10+ char password must pass');
+
+    const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
+    const regBlock = authSrc.slice(authSrc.indexOf("router.post('/register'"), authSrc.indexOf("router.post('/verify-registration'"));
+    const resetBlock = authSrc.slice(authSrc.indexOf("router.post('/reset-password'"), authSrc.indexOf("router.post('/mfa/setup'"));
+    assert.strictEqual(regBlock.includes('validatePasswordPolicy(password)'), true, '/register must enforce validatePasswordPolicy');
+    assert.strictEqual(resetBlock.includes('validatePasswordPolicy(newPassword)'), true, '/reset-password must enforce validatePasswordPolicy');
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();

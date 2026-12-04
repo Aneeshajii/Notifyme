@@ -52,6 +52,7 @@ function clearOtpFailures(scope, key) {
 const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccountDeletionEmail, sendEmailChangeOtpEmail, sendEmailChangedNotice } = require('../utils/email');
 const { blockScannerForOwner } = require('../utils/blockScannerHelper');
 const { safeErrorMessage } = require('../utils/safeError');
+const { validatePasswordPolicy } = require('../utils/passwordPolicy');
 
 const MASTER_ADMIN_EMAIL = (process.env.MASTER_ADMIN_EMAIL || '').toLowerCase().trim();
 const MASTER_ADMIN_USER_ID = (process.env.MASTER_ADMIN_USER_ID || '').trim();
@@ -420,8 +421,9 @@ router.post('/register', authLimiter, async (req, res) => {
       }
 
       // Manual signup (email/password): initiate OTP flow
-      if (!password) {
-          return res.status(400).json({ message: 'Password is required' });
+      const pwCheck = validatePasswordPolicy(password);
+      if (!pwCheck.valid) {
+          return res.status(400).json({ message: pwCheck.message });
       }
 
       const hashedPassword = await argon2.hash(password);
@@ -795,7 +797,11 @@ router.post('/reset-password', loginLimiter, async (req, res) => {
         const { email, otp, newPassword } = req.body;
         const normalizedEmail = (email || '').toLowerCase().trim();
         if (!normalizedEmail || !otp || !newPassword) {
-            return res.status(400).json({ error: 'Email, OTP, and new password are required' });
+            return res.status(400).json({ message: 'Email, OTP, and new password are required', error: 'Email, OTP, and new password are required' });
+        }
+        const pwCheck = validatePasswordPolicy(newPassword);
+        if (!pwCheck.valid) {
+            return res.status(400).json({ message: pwCheck.message, error: pwCheck.message });
         }
 
         let user = await prisma.user.findFirst({

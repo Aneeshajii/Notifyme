@@ -244,7 +244,7 @@ export default function LoginScreen() {
 
                   <TextInput
                     style={styles.input}
-                    placeholder="New Password"
+                    placeholder="New Password (10-128 chars)"
                     placeholderTextColor="#64748b"
                     value={newPassword}
                     onChangeText={setNewPassword}
@@ -375,7 +375,7 @@ export default function LoginScreen() {
 
                 <TextInput
                   style={styles.input}
-                  placeholder="Password"
+                  placeholder={isRegister ? 'Password (10-128 chars)' : 'Password'}
                   placeholderTextColor="#64748b"
                   value={password}
                   onChangeText={setPassword}
