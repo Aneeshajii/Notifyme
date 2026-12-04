@@ -786,6 +786,16 @@ async function runTest(name, fn) {
     assert.ok(bumpCount >= 4, `Expected >= 4 tokenVersion bumps (reset-password, logout-all, block, email-change), found ${bumpCount}`);
   });
 
+  await runTest('46. T11: notifyme-enterprise removed, committed uploads PNG removed, unused mongoose removed', () => {
+    assert.strictEqual(fs.existsSync(path.resolve(root, '..', 'notifyme-enterprise')), false, 'notifyme-enterprise/ must be removed');
+    const uploadsFiles = fs.existsSync(path.join(root, 'uploads'))
+      ? fs.readdirSync(path.join(root, 'uploads')).filter((f) => f.endsWith('.png'))
+      : [];
+    assert.strictEqual(uploadsFiles.length, 0, 'No committed PNG files should remain in ringme-backend/uploads');
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    assert.strictEqual(Boolean(pkg.dependencies?.mongoose), false, 'Unused mongoose dependency must be removed');
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();
