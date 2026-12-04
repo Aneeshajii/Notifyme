@@ -796,6 +796,17 @@ async function runTest(name, fn) {
     assert.strictEqual(Boolean(pkg.dependencies?.mongoose), false, 'Unused mongoose dependency must be removed');
   });
 
+  await runTest('47. T12: redisClient uses REDIS_URL only (no localhost fallback), never stops retrying, enableOfflineQueue=false (behavioral)', () => {
+    const redisSrc = fs.readFileSync(path.join(root, 'redisClient.js'), 'utf8');
+    assert.strictEqual(redisSrc.includes('localhost:6379'), false, 'Must not hardcode localhost:6379 fallback');
+    assert.strictEqual(redisSrc.includes('maxRetriesPerRequest: 2'), true);
+    assert.strictEqual(redisSrc.includes('enableOfflineQueue: false'), true);
+    const redis = require('../redisClient');
+    assert.strictEqual(redis._retryStrategy(1), 200);
+    assert.strictEqual(redis._retryStrategy(10), 2000);
+    assert.strictEqual(redis._retryStrategy(500), 5000, 'Retry strategy must never give up and cap at 5000ms');
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();
