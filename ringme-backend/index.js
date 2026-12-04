@@ -495,7 +495,7 @@ io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
 
   const jwt = require('jsonwebtoken');
-  const { JWT_SECRET, isValidAccessTokenPayload } = require('./middleware/auth');
+  const { JWT_SECRET, isValidAccessTokenPayload, getCachedUserAuth } = require('./middleware/auth');
 
   // Car owner securely joins a private room with their userId and valid signed access JWT
   socket.on('join-owner-room', async (payload) => {
@@ -515,12 +515,11 @@ io.on('connection', (socket) => {
       }
 
       const userIdStr = decoded.id.toString();
-      const dbUser = await prisma.user.findUnique({
-        where: { id: userIdStr },
-        select: { id: true, role: true, isBlocked: true }
-      });
-      if (!dbUser || (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN')) {
-        console.log(`Blocked or missing user rejected for join-owner-room: ${userIdStr}`);
+      const dbUser = await getCachedUserAuth(userIdStr);
+      const tokenVer = typeof decoded.tokenVersion === 'number' ? decoded.tokenVersion : 0;
+      const dbVer = typeof dbUser?.tokenVersion === 'number' ? dbUser.tokenVersion : 0;
+      if (!dbUser || (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN') || tokenVer !== dbVer) {
+        console.log(`Blocked, revoked, or missing user rejected for join-owner-room: ${userIdStr}`);
         return;
       }
 
@@ -548,11 +547,10 @@ io.on('connection', (socket) => {
       const decoded = jwt.verify(token, JWT_SECRET);
       if (!isValidAccessTokenPayload(decoded)) return;
 
-      const dbUser = await prisma.user.findUnique({
-        where: { id: String(decoded.id) },
-        select: { id: true, role: true, isBlocked: true }
-      });
-      if (!dbUser || (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN')) return;
+      const dbUser = await getCachedUserAuth(String(decoded.id));
+      const tokenVer = typeof decoded.tokenVersion === 'number' ? decoded.tokenVersion : 0;
+      const dbVer = typeof dbUser?.tokenVersion === 'number' ? dbUser.tokenVersion : 0;
+      if (!dbUser || (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN') || tokenVer !== dbVer) return;
       if (!['MASTER_ADMIN', 'ADMIN', 'MODERATOR'].includes(dbUser.role)) return;
 
       socket.userId = String(dbUser.id);

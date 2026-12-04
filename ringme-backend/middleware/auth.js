@@ -1,6 +1,50 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const prisma = require('../prismaClient');
+const redis = require('../redisClient');
+
+const USER_AUTH_CACHE_TTL_SEC = 30;
+const userAuthCacheKey = (userId) => `u:auth:${String(userId)}`;
+
+async function getCachedUserAuth(userId, deps = {}) {
+    if (!userId) return null;
+    const idStr = String(userId);
+    const cacheClient = deps.redis !== undefined ? deps.redis : redis;
+    const dbClient = deps.prisma !== undefined ? deps.prisma : prisma;
+
+    if (cacheClient && cacheClient.status === 'ready') {
+        try {
+            const raw = await cacheClient.get(userAuthCacheKey(idStr));
+            if (raw) {
+                const parsed = JSON.parse(raw);
+                if (parsed && parsed.id) return parsed;
+            }
+        } catch {}
+    }
+
+    const dbUser = await dbClient.user.findUnique({
+        where: { id: idStr },
+        select: { id: true, role: true, isBlocked: true, tokenVersion: true }
+    });
+
+    if (dbUser && cacheClient && cacheClient.status === 'ready') {
+        try {
+            await cacheClient.set(userAuthCacheKey(idStr), JSON.stringify(dbUser), 'EX', USER_AUTH_CACHE_TTL_SEC);
+        } catch {}
+    }
+
+    return dbUser;
+}
+
+async function invalidateUserAuthCache(userId, deps = {}) {
+    if (!userId) return;
+    const cacheClient = deps.redis !== undefined ? deps.redis : redis;
+    if (cacheClient && cacheClient.status === 'ready') {
+        try {
+            await cacheClient.del(userAuthCacheKey(userId));
+        } catch {}
+    }
+}
 
 const WEAK_SECRET_HASHES = new Set([
     // SHA-256 of deprecated placeholder secret (never stored verbatim)
@@ -58,10 +102,7 @@ const verifyToken = async (req, res, next) => {
         if (!isValidAccessTokenPayload(decoded)) {
             return res.status(401).json({ message: 'Invalid token purpose. Full authentication required.' });
         }
-        const dbUser = await prisma.user.findUnique({
-            where: { id: decoded.id },
-            select: { id: true, role: true, isBlocked: true, tokenVersion: true }
-        });
+        const dbUser = await getCachedUserAuth(decoded.id);
         if (!dbUser) {
             return res.status(401).json({ message: 'User not found' });
         }
@@ -120,6 +161,8 @@ module.exports = {
     requireRole,
     JWT_SECRET,
     isValidAccessTokenPayload,
-    requireVerifiedEmail
+    requireVerifiedEmail,
+    getCachedUserAuth,
+    invalidateUserAuthCache
 };
 

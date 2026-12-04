@@ -832,6 +832,53 @@ async function runTest(name, fn) {
     assert.strictEqual(authSrc.includes('auth:handoff:jti:'), true, 'Handoff JTI replay guard must use Redis');
   });
 
+  await runTest('49. T14: verifyToken & sockets use 30s Redis user auth cache (u:auth:<id>) with immediate invalidation (behavioral)', async () => {
+    const { getCachedUserAuth, invalidateUserAuthCache } = require('../middleware/auth');
+    const store = new Map();
+    let lastTtl = null;
+    const fakeRedis = {
+      status: 'ready',
+      async get(k) { return store.has(k) ? store.get(k) : null; },
+      async set(k, v, exFlag, ttl) { store.set(k, v); if (exFlag === 'EX') lastTtl = ttl; return 'OK'; },
+      async del(k) { store.delete(k); return 1; }
+    };
+    let dbCalls = 0;
+    let dbState = { id: 'u-cache-1', role: 'FREE_USER', isBlocked: false, tokenVersion: 1 };
+    const fakePrisma = {
+      user: {
+        async findUnique() { dbCalls += 1; return { ...dbState }; }
+      }
+    };
+
+    const first = await getCachedUserAuth('u-cache-1', { redis: fakeRedis, prisma: fakePrisma });
+    assert.strictEqual(dbCalls, 1, 'First lookup must hit DB');
+    assert.strictEqual(lastTtl, 30, 'Cache TTL must be 30 seconds');
+    assert.strictEqual(first.tokenVersion, 1);
+
+    const second = await getCachedUserAuth('u-cache-1', { redis: fakeRedis, prisma: fakePrisma });
+    assert.strictEqual(dbCalls, 1, 'Second lookup within TTL must hit Redis cache without DB query');
+    assert.strictEqual(second.role, 'FREE_USER');
+
+    dbState = { id: 'u-cache-1', role: 'FREE_USER', isBlocked: true, tokenVersion: 2 };
+    await invalidateUserAuthCache('u-cache-1', { redis: fakeRedis });
+    const third = await getCachedUserAuth('u-cache-1', { redis: fakeRedis, prisma: fakePrisma });
+    assert.strictEqual(dbCalls, 2, 'Lookup after invalidation must query DB');
+    assert.strictEqual(third.isBlocked, true);
+    assert.strictEqual(third.tokenVersion, 2);
+
+    // Fallback when Redis is down
+    const downRedis = { status: 'end', async get() { throw new Error('down'); } };
+    const fourth = await getCachedUserAuth('u-cache-1', { redis: downRedis, prisma: fakePrisma });
+    assert.strictEqual(dbCalls, 3, 'Must fall back cleanly to DB when Redis is down');
+    assert.strictEqual(fourth.tokenVersion, 2);
+
+    const indexSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+    assert.strictEqual(indexSrc.includes('getCachedUserAuth'), true, 'Socket room joins must use getCachedUserAuth');
+    const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
+    const invCount = (authSrc.match(/invalidateUserAuthCache\(/g) || []).length;
+    assert.ok(invCount >= 8, `Expected >= 8 invalidateUserAuthCache calls in auth.js, found ${invCount}`);
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();

@@ -10,7 +10,7 @@ const multer = require('multer');
 const path = require('path');
 const otplib = require('otplib');
 const qrcode = require('qrcode');
-const { JWT_SECRET, verifyToken, requireRole } = require('../middleware/auth');
+const { JWT_SECRET, verifyToken, requireRole, invalidateUserAuthCache } = require('../middleware/auth');
 const {
     encryptSecret,
     decryptSecret,
@@ -406,6 +406,7 @@ async function normalizeExpiredUser(user) {
             },
             include: { subscription: true, tags: true }
         });
+        await invalidateUserAuthCache(user.id);
         await cleanupExcessTags(user.id).catch(() => {});
         return updated;
     }
@@ -989,6 +990,7 @@ router.post('/reset-password', loginLimiter, async (req, res) => {
             where: { id: user.id },
             data: { password: hashedPassword, tokenVersion: { increment: 1 } }
         });
+        await invalidateUserAuthCache(user.id);
 
         // Revoke ALL existing sessions/refresh tokens after password reset
         await prisma.session.deleteMany({
@@ -1647,6 +1649,7 @@ router.delete('/sessions/all', verifyToken, async (req, res) => {
     try {
         await prisma.session.deleteMany({ where: { userId: req.user.id } });
         await prisma.user.update({ where: { id: req.user.id }, data: { tokenVersion: { increment: 1 } } });
+        await invalidateUserAuthCache(req.user.id);
         res.json({ message: 'All sessions terminated' });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -2121,6 +2124,7 @@ router.post('/email-change/confirm', verifyToken, loginLimiter, async (req, res)
       },
       include: { subscription: true, tags: true }
     });
+    await invalidateUserAuthCache(user.id);
 
     // Delete all sessions except the current one (if currentRefreshToken provided)
     await prisma.session.deleteMany({
@@ -2312,6 +2316,7 @@ router.post('/upgrade', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async
       where: { id: userId },
       data: { isPremium: true }
     });
+    await invalidateUserAuthCache(userId);
     res.json({ message: 'Upgraded to Premium', user: sanitizeUser(updatedUser) });
   } catch (error) {
     console.error("Upgrade Error:", error);
@@ -2389,6 +2394,7 @@ router.post('/users/:id/block', verifyToken, requireRole('MASTER_ADMIN', 'MODERA
         ...(isBlocked ? { tokenVersion: { increment: 1 } } : {})
       }
     });
+    await invalidateUserAuthCache(req.params.id);
     if (isBlocked) {
       await prisma.session.deleteMany({ where: { userId: req.params.id } }).catch(() => {});
     }
@@ -2458,6 +2464,7 @@ router.delete('/users/:id/terminate', verifyToken, requireRole('MASTER_ADMIN'), 
     await prisma.user.delete({
       where: { id: userId }
     });
+    await invalidateUserAuthCache(userId);
     
     const io = req.app.get('io');
     if (io) io.to(`user-room-${userId}`).emit('account-updated');
@@ -2587,6 +2594,7 @@ router.delete('/me', verifyToken, async (req, res) => {
     await prisma.user.delete({
       where: { id: userId }
     });
+    await invalidateUserAuthCache(userId);
     
     const io = req.app.get('io');
     if (io) io.to(`user-room-${userId}`).emit('account-deleted');
@@ -2677,6 +2685,7 @@ router.post('/users/:id/grant-premium', verifyToken, requireRole('MASTER_ADMIN')
         }).catch((err) => console.warn('[GrantPremium] Physical sticker order sync skipped:', err.message));
       }
 
+      await invalidateUserAuthCache(req.params.id);
       // Automatically unpause any tags if the new/extended plan allows more tags
       await cleanupExcessTags(req.params.id).catch(() => {});
       
@@ -2723,6 +2732,7 @@ router.post('/users/:id/revoke-premium', verifyToken, requireRole('MASTER_ADMIN'
         data: { isPremium: false, subscriptionId: null, premiumGrantType: null, premiumExpiresAt: null },
         include: { subscription: true }
       });
+      await invalidateUserAuthCache(req.params.id);
       
       await cleanupExcessTags(req.params.id);
       
