@@ -735,6 +735,22 @@ async function runTest(name, fn) {
     assert.strictEqual(authSrc.includes('emailChangeOtpLimiter'), true);
   });
 
+  await runTest('43. T8: IAP ignores client packageName, ticket priority/length validated, production 5xx sanitized', () => {
+    const subSrc = fs.readFileSync(path.join(root, 'routes', 'subscriptions.js'), 'utf8');
+    const iapSrc = fs.readFileSync(path.join(root, 'utils', 'iapVerifier.js'), 'utf8');
+    assert.strictEqual(subSrc.includes('effectivePackageName'), false, 'IAP route must ignore client-sent packageName');
+    assert.strictEqual(iapSrc.includes('const pkg = packageName'), false, 'iapVerifier must not use client-supplied packageName');
+    assert.strictEqual(iapSrc.includes('process.env.GOOGLE_PLAY_PACKAGE_NAME'), true, 'iapVerifier must use GOOGLE_PLAY_PACKAGE_NAME env var');
+    assert.strictEqual(iapSrc.includes('process.env.APPLE_BUNDLE_ID'), true, 'iapVerifier must use APPLE_BUNDLE_ID env var');
+
+    const ticketsSrc = fs.readFileSync(path.join(root, 'routes', 'tickets.js'), 'utf8');
+    assert.strictEqual(ticketsSrc.includes("new Set(['low', 'medium', 'high'])"), true, 'Tickets priority must be low|medium|high');
+    assert.strictEqual(ticketsSrc.includes('MAX_DESCRIPTION_LENGTH = 4000'), true, 'Tickets description limit must be 4000');
+
+    const idxSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+    assert.strictEqual(idxSrc.includes('if (res.statusCode >= 500'), true, 'Production 5xx error sanitizer middleware must be active');
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();

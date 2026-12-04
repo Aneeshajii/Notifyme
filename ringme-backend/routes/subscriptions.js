@@ -310,7 +310,6 @@ router.post('/in-app-purchase', verifyToken, async (req, res) => {
         }
         const effectiveProductId = productId || purchaseData?.productId || null;
         const effectivePurchaseToken = purchaseToken || purchaseData?.purchaseToken || null;
-        const effectivePackageName = packageName || purchaseData?.packageName || null;
         const cleanTxId = storeTransactionId.trim();
 
         let plan = null;
@@ -336,7 +335,6 @@ router.post('/in-app-purchase', verifyToken, async (req, res) => {
                 receiptData,
                 productId: effectiveProductId || plan.googlePlayProductId || undefined,
                 storeTransactionId: cleanTxId,
-                packageName: effectivePackageName,
                 isOneTimeProduct: Boolean(isOneTimeProduct || plan.billingPeriod === '3_days'),
             });
         } catch (verifyErr) {

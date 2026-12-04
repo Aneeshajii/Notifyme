@@ -5,10 +5,10 @@ const prisma = require('../prismaClient');
 const { verifyToken, requireRole } = require('../middleware/auth');
 const { safeErrorMessage } = require('../utils/safeError');
 
-const ALLOWED_PRIORITIES = new Set(['low', 'medium', 'high', 'urgent']);
+const ALLOWED_PRIORITIES = new Set(['low', 'medium', 'high']);
 const MAX_SUBJECT_LENGTH = 150;
-const MAX_DESCRIPTION_LENGTH = 3000;
-const MAX_REPLY_LENGTH = 3000;
+const MAX_DESCRIPTION_LENGTH = 4000;
+const MAX_REPLY_LENGTH = 4000;
 
 const ticketCreateLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
@@ -82,7 +82,7 @@ router.post('/', verifyToken, ticketCreateLimiter, async (req, res) => {
         if (priority !== undefined && priority !== null && String(priority).trim() !== '') {
             const normPriority = String(priority).trim().toLowerCase();
             if (!ALLOWED_PRIORITIES.has(normPriority)) {
-                return res.status(400).json({ error: 'Invalid ticket priority. Allowed values: low, medium, high, urgent.' });
+                return res.status(400).json({ error: 'Invalid ticket priority. Allowed values: low, medium, high.' });
             }
             cleanPriority = normPriority;
         }

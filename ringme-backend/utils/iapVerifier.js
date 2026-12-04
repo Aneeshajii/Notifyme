@@ -54,12 +54,13 @@ function getGoogleAuthClient() {
  * Verifies a Google Play purchase token authoritatively via Google Play Developer API v3.
  * Fails closed whenever credentials are missing or Google Play reports an invalid/inactive purchase.
  */
-async function verifyGooglePlayPurchase({ purchaseToken, productId, packageName, isOneTimeProduct }) {
+async function verifyGooglePlayPurchase({ purchaseToken, productId, isOneTimeProduct }) {
   if (!purchaseToken || typeof purchaseToken !== 'string' || !purchaseToken.trim()) {
     throw createHttpError(400, 'Valid Google Play purchaseToken is required.');
   }
 
-  const pkg = packageName || DEFAULT_ANDROID_PACKAGE;
+  // Always use server-configured package name (never trust client-supplied packageName)
+  const pkg = (process.env.GOOGLE_PLAY_PACKAGE_NAME || DEFAULT_ANDROID_PACKAGE).trim();
   const auth = getGoogleAuthClient();
   const client = await auth.getClient();
   const tokenResp = await client.getAccessToken();
@@ -181,7 +182,8 @@ async function verifyApplePurchase({ receiptData, productId, storeTransactionId 
     throw createHttpError(403, `Apple receipt verification failed (status: ${data?.status ?? 'unknown'}).`);
   }
 
-  if (data.receipt?.bundle_id && data.receipt.bundle_id !== DEFAULT_IOS_BUNDLE) {
+  const expectedBundleId = (process.env.APPLE_BUNDLE_ID || DEFAULT_IOS_BUNDLE).trim();
+  if (!data.receipt?.bundle_id || data.receipt.bundle_id !== expectedBundleId) {
     throw createHttpError(403, 'Apple receipt bundle ID does not match this application.');
   }
 

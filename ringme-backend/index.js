@@ -89,6 +89,23 @@ app.use(express.json({
   }
 }));
 
+// In production, never leak raw internal/Prisma error.message strings in 5xx responses
+app.use((req, res, next) => {
+  if (process.env.NODE_ENV !== 'production') return next();
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    if (res.statusCode >= 500 && body && typeof body === 'object') {
+      const sanitized = { ...body };
+      if (typeof sanitized.error === 'string') sanitized.error = 'An unexpected server error occurred.';
+      if (typeof sanitized.message === 'string') sanitized.message = 'An unexpected server error occurred.';
+      delete sanitized.stack;
+      return origJson(sanitized);
+    }
+    return origJson(body);
+  };
+  next();
+});
+
 const { verifyToken: verifyJwtToken, requireRole: requireAdminRole } = require('./middleware/auth');
 
 if (process.env.NODE_ENV === 'production' && !(process.env.MASTER_ADMIN_EMAIL || '').trim()) {
