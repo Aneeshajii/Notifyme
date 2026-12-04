@@ -735,12 +735,12 @@ router.get('/user/:userId', verifyToken, async (req, res) => {
         const tags = await prisma.tag.findMany({ where: { ownerId: req.params.userId } });
         const tagIds = tags.map(t => t.id);
 
-        const limit = req.query.limit === 'all' ? undefined : (parseInt(req.query.limit, 10) || 100);
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 200);
         const messages = await prisma.message.findMany({
             where: { tagId: { in: tagIds } },
             include: { tag: true, conversation: true },
             orderBy: { createdAt: 'desc' },
-            ...(limit ? { take: limit } : {})
+            take: limit
         });
         res.json(messages);
     } catch (error) {

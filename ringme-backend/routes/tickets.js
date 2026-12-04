@@ -21,7 +21,7 @@ const ticketCreateLimiter = createRedisLimiter({
 // GET /api/tickets (Admin)
 router.get('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
     try {
-        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 500);
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
         const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
         const skip = (page - 1) * limit;
 
@@ -30,10 +30,18 @@ router.get('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, r
             skip,
             take: limit
         });
-        const ticketsWithUsers = await Promise.all(tickets.map(async (t) => {
-            const user = await prisma.user.findUnique({ where: { id: t.userId }, select: { name: true, email: true } });
+        const userIds = [...new Set(tickets.map((t) => t.userId).filter(Boolean))];
+        const users = userIds.length > 0
+            ? await prisma.user.findMany({
+                where: { id: { in: userIds } },
+                select: { id: true, name: true, email: true }
+            })
+            : [];
+        const userMap = new Map(users.map((u) => [u.id, u]));
+        const ticketsWithUsers = tickets.map((t) => {
+            const user = userMap.get(t.userId);
             return { ...t, user: user ? user.name || user.email : 'Unknown' };
-        }));
+        });
         res.json(ticketsWithUsers);
     } catch (error) {
         console.error('Tickets list error:', error);
@@ -44,10 +52,11 @@ router.get('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, r
 // GET /api/tickets/my (User)
 router.get('/my', verifyToken, async (req, res) => {
     try {
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
         const tickets = await prisma.supportTicket.findMany({
             where: { userId: req.user.id },
             orderBy: { createdAt: 'desc' },
-            take: 100
+            take: limit
         });
         res.json(tickets);
     } catch (error) {

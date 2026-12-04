@@ -44,12 +44,18 @@ router.post('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, 
 });
 
 // GET /api/notifications
-// Get all notifications for the authenticated user
+// Get paginated notifications for the authenticated user (default 50, max 200, optional cursor)
 router.get('/', verifyToken, async (req, res) => {
     try {
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
+        const cursorId = typeof req.query.cursor === 'string' && req.query.cursor.trim()
+            ? req.query.cursor.trim()
+            : null;
         const notifications = await prisma.notification.findMany({
             where: { userId: req.user.id },
-            orderBy: { createdAt: 'desc' }
+            orderBy: { createdAt: 'desc' },
+            take: limit,
+            ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {})
         });
         res.json(notifications);
     } catch (error) {

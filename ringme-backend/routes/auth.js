@@ -1675,17 +1675,19 @@ router.delete('/sessions/:sessionId', verifyToken, async (req, res) => {
 // (Admin Route) Get all users for the Master Admin Panel
 router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
   try {
-    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 500, 1), 1000);
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200);
     const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
     const skip = (page - 1) * limit;
     const userQueryArgs = {
       include: {
         subscription: true,
         payments: {
-          orderBy: { createdAt: 'desc' }
+          orderBy: { createdAt: 'desc' },
+          take: 5
         },
         physicalStickerOrders: {
-          orderBy: { createdAt: 'desc' }
+          orderBy: { createdAt: 'desc' },
+          take: 5
         }
       },
       orderBy: { createdAt: 'desc' },

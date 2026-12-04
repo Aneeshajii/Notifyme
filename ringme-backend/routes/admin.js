@@ -56,21 +56,35 @@ router.put('/security-alerts/:id/status', verifyMasterAdmin, async (req, res) =>
 // GET /api/admin/revenue
 router.get('/revenue', verifyMasterAdmin, async (req, res) => {
     try {
-        const completedPayments = await prisma.payment.findMany({
-            where: { status: 'completed' },
-            include: {
-                user: {
-                    select: { id: true, name: true, lastName: true, email: true }
-                }
-            },
-            orderBy: { createdAt: 'desc' }
-        });
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 200);
+        const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+        const skip = (page - 1) * limit;
 
-        const totalRevenue = completedPayments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0);
+        const [agg, completedPayments] = await Promise.all([
+            prisma.payment.aggregate({
+                where: { status: 'completed' },
+                _sum: { amount: true },
+                _count: { id: true }
+            }),
+            prisma.payment.findMany({
+                where: { status: 'completed' },
+                include: {
+                    user: {
+                        select: { id: true, name: true, lastName: true, email: true }
+                    }
+                },
+                orderBy: { createdAt: 'desc' },
+                skip,
+                take: limit
+            })
+        ]);
+
+        const totalRevenue = Number(agg._sum?.amount || 0);
+        const totalCount = Number(agg._count?.id || 0);
 
         res.json({
             totalRevenue,
-            totalCount: completedPayments.length,
+            totalCount,
             currency: 'INR',
             payments: completedPayments
         });

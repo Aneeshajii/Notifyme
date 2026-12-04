@@ -953,6 +953,28 @@ async function runTest(name, fn) {
     assert.strictEqual(indexSrc.includes("withLock('cron:retention-cleanup'"), true, 'Operational retention cleanup must run in Redis-locked cron');
   });
 
+  await runTest('52. T17: Unbounded queries capped (users, messages, notifications, tickets) and revenue uses SQL aggregate', () => {
+    const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
+    const usersBlock = authSrc.slice(authSrc.indexOf("router.get('/users'"), authSrc.indexOf("router.get('/users'") + 900);
+    assert.strictEqual(usersBlock.includes('|| 50, 1), 200)'), true, 'GET /auth/users must default to 50 and cap at 200');
+    assert.strictEqual(usersBlock.includes('take: 5'), true, 'Nested payments/orders in GET /auth/users must be capped');
+
+    const adminSrc = fs.readFileSync(path.join(root, 'routes', 'admin.js'), 'utf8');
+    assert.strictEqual(adminSrc.includes('prisma.payment.aggregate'), true, 'GET /admin/revenue must use prisma.payment.aggregate');
+    const subSrc = fs.readFileSync(path.join(root, 'routes', 'subscriptions.js'), 'utf8');
+    assert.strictEqual(subSrc.includes('prisma.payment.aggregate'), true, 'GET /subscriptions/revenue must use prisma.payment.aggregate');
+
+    const msgSrc = fs.readFileSync(path.join(root, 'routes', 'messages.js'), 'utf8');
+    assert.strictEqual(msgSrc.includes("req.query.limit === 'all'"), false, 'Messages endpoint must not allow unbounded limit=all');
+
+    const notifSrc = fs.readFileSync(path.join(root, 'routes', 'notifications.js'), 'utf8');
+    assert.strictEqual(notifSrc.includes('take: limit'), true, 'GET /notifications must enforce take limit');
+
+    const ticketSrc = fs.readFileSync(path.join(root, 'routes', 'tickets.js'), 'utf8');
+    assert.strictEqual(ticketSrc.includes('|| 50, 1), 200)'), true, 'GET /tickets must default to 50 and cap at 200');
+    assert.strictEqual(ticketSrc.includes('prisma.user.findMany'), true, 'GET /tickets must batch-fetch users (no N+1)');
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();
