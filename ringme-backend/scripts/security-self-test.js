@@ -673,6 +673,17 @@ async function runTest(name, fn) {
     assert.notStrictEqual(resMissingMaster.status, 0, 'index.js must fail startup in production without MASTER_ADMIN_EMAIL');
   });
 
+  await runTest('40. T4: Cellular calls & tag hasCellularCall strictly require owner.phoneVerified === true', () => {
+    const callsSrc = fs.readFileSync(path.join(root, 'routes', 'calls.js'), 'utf8');
+    const cellularBlock = callsSrc.slice(callsSrc.indexOf("router.post('/cellular-call'"));
+    assert.strictEqual(cellularBlock.includes('tag.owner.phoneVerified !== true'), true, '/cellular-call must reject unverified owner phone with 403');
+
+    const tagsSrc = fs.readFileSync(path.join(root, 'routes', 'tags.js'), 'utf8');
+    const getUuidBlock = tagsSrc.slice(tagsSrc.indexOf("router.get('/:uuid'"), tagsSrc.indexOf("router.post('/admin/:tagId/status'"));
+    assert.strictEqual(getUuidBlock.includes('phoneVerified: true'), true, 'GET /tags/:uuid must select owner.phoneVerified');
+    assert.strictEqual(getUuidBlock.includes('tag.owner.phoneVerified === true'), true, 'hasCellularCall must require owner.phoneVerified === true');
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();

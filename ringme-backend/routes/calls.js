@@ -666,6 +666,10 @@ router.post('/cellular-call', cellularCallLimiter, async (req, res) => {
             return res.status(403).json({ error: 'Cellular calling is a premium feature.' });
         }
 
+        if (tag.owner.phoneVerified !== true) {
+            return res.status(403).json({ error: 'The owner has not verified their phone number for cellular calling.' });
+        }
+
         const normOwner = exotelService.normalizeIndianPhone(tag.owner.phone);
         if (!normOwner) {
             return res.status(400).json({ error: 'The owner has not registered a valid mobile number for cellular calling.' });
