@@ -107,7 +107,8 @@ app.use((req, res, next) => {
   next();
 });
 
-const { verifyToken: verifyJwtToken, requireRole: requireAdminRole } = require('./middleware/auth');
+const { verifyToken: verifyJwtToken, requireRole: requireAdminRole, invalidateUserAuthCache } = require('./middleware/auth');
+const { withLock } = require('./utils/cronLock');
 
 if (process.env.NODE_ENV === 'production' && !(process.env.MASTER_ADMIN_EMAIL || '').trim()) {
   throw new Error('FATAL SECURITY ERROR: MASTER_ADMIN_EMAIL environment variable is required in production.');
@@ -1420,109 +1421,219 @@ const fs = require('fs');
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 app.use(express.static(path.join(__dirname, 'public')));
 
-// --- Automated Subscription Expiration Job ---
-async function autoExpireSubscriptions() {
-    try {
-        const now = new Date();
-        const expiredUsers = await prisma.user.findMany({
-            where: {
-                isPremium: true,
-                premiumExpiresAt: { lt: now }
-            },
-            include: { subscription: true }
-        });
+// --- Automated Subscription Expiration Job (Batched + Redis-locked) ---
+const STAFF_ROLES_CRON = ['MASTER_ADMIN', 'ADMIN', 'MODERATOR'];
+const shouldRunCron =
+  process.env.RUN_CRON === 'true' ||
+  (process.env.NODE_ENV !== 'production' && process.env.RUN_CRON !== 'false');
 
-        if (expiredUsers.length > 0) {
-            console.log(`[AutoExpire] Found ${expiredUsers.length} expired subscription(s). Reverting to Free...`);
-            for (const user of expiredUsers) {
-                const isStaff = user.role === 'MASTER_ADMIN' || user.role === 'ADMIN' || user.role === 'MODERATOR';
-                await prisma.user.update({
-                    where: { id: user.id },
-                    data: {
-                        isPremium: false,
-                        // Preserve premiumExpiresAt and subscriptionId for billing history & grace-period tracking
-                        role: isStaff ? user.role : 'FREE_USER'
-                    }
-                });
-
-                // Gracefully pause excess tags beyond Free limit (1) instead of deleting user history
-                const basicMaxQrs = 1;
-                const activeTags = await prisma.tag.findMany({
-                    where: { ownerId: user.id, status: { not: 'deleted' } },
-                    orderBy: { createdAt: 'asc' }
-                });
-                if (activeTags.length > basicMaxQrs) {
-                    const tagsToPause = activeTags.slice(basicMaxQrs);
-                    for (const tag of tagsToPause) {
-                        if (tag.status !== 'paused') {
-                            await prisma.tag.update({
-                                where: { id: tag.id },
-                                data: { status: 'paused', isActive: false, adminReason: 'Plan tag limit exceeded' }
-                            });
-                        }
-                    }
-                }
-
-                // Notify online client
-                io.to(`user-room-${user.id}`).emit('account-updated');
-            }
-            console.log(`[AutoExpire] Successfully processed ${expiredUsers.length} expired subscription(s).`);
-        }
-    } catch (err) {
-        console.error('[AutoExpire] Error during auto-expiry check:', err.message);
-    }
+async function deleteInChunks(modelDelegate, where, chunkSize = 5000, maxBatches = 20) {
+  let totalDeleted = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const rows = await modelDelegate.findMany({ where, select: { id: true }, take: chunkSize });
+    if (!rows.length) break;
+    const res = await modelDelegate.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } });
+    totalDeleted += res.count || 0;
+    if (rows.length < chunkSize) break;
+  }
+  return totalDeleted;
 }
 
-// Background Cleanup Job (Runs every 30 minutes)
-setInterval(async () => {
-    await autoExpireSubscriptions();
+async function autoExpireSubscriptions() {
+  return withLock('cron:auto-expire', 300, async () => {
     try {
-        console.log('Running auto-cleanup for old chat messages and media...');
-        const now = new Date();
-        const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-        const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const now = new Date();
+      const BATCH_SIZE = 500;
+      let totalProcessed = 0;
 
-        // 1. Find and delete local media files older than 24 hours (strictly scoped inside /uploads)
-        const oldMediaMessages = await prisma.message.findMany({
-            where: { createdAt: { lt: oneDayAgo }, mediaUrl: { not: null } }
+      for (let page = 0; page < 40; page++) {
+        const expiredUsers = await prisma.user.findMany({
+          where: { isPremium: true, premiumExpiresAt: { lt: now } },
+          select: { id: true, role: true },
+          take: BATCH_SIZE
         });
-        const uploadsRoot = path.resolve(__dirname, 'uploads');
+        if (expiredUsers.length === 0) break;
+
+        const staffIds = [];
+        const regularIds = [];
+        for (const u of expiredUsers) {
+          if (STAFF_ROLES_CRON.includes(u.role)) staffIds.push(u.id);
+          else regularIds.push(u.id);
+        }
+
+        if (regularIds.length > 0) {
+          await prisma.user.updateMany({
+            where: { id: { in: regularIds } },
+            data: { isPremium: false, role: 'FREE_USER' }
+          });
+        }
+        if (staffIds.length > 0) {
+          await prisma.user.updateMany({
+            where: { id: { in: staffIds } },
+            data: { isPremium: false }
+          });
+        }
+
+        // Batch-fetch tags for all expired users in this page to pause excess tags beyond Free limit (1) without deleting
+        const batchIds = expiredUsers.map((u) => u.id);
+        const batchTags = await prisma.tag.findMany({
+          where: { ownerId: { in: batchIds }, status: { not: 'deleted' } },
+          select: { id: true, ownerId: true, status: true, createdAt: true },
+          orderBy: { createdAt: 'asc' }
+        });
+
+        const tagsByOwner = new Map();
+        for (const t of batchTags) {
+          if (!tagsByOwner.has(t.ownerId)) tagsByOwner.set(t.ownerId, []);
+          tagsByOwner.get(t.ownerId).push(t);
+        }
+
+        const tagIdsToPause = [];
+        for (const [, tags] of tagsByOwner.entries()) {
+          if (tags.length > 1) {
+            for (const extra of tags.slice(1)) {
+              if (extra.status !== 'paused') tagIdsToPause.push(extra.id);
+            }
+          }
+        }
+        if (tagIdsToPause.length > 0) {
+          await prisma.tag.updateMany({
+            where: { id: { in: tagIdsToPause } },
+            data: { status: 'paused', isActive: false, adminReason: 'Plan tag limit exceeded' }
+          });
+        }
+
+        for (const uid of batchIds) {
+          await invalidateUserAuthCache(uid);
+          io.to(`user-room-${uid}`).emit('account-updated');
+        }
+
+        totalProcessed += expiredUsers.length;
+        if (expiredUsers.length < BATCH_SIZE) break;
+      }
+
+      if (totalProcessed > 0) {
+        console.log(`[AutoExpire] Successfully processed ${totalProcessed} expired subscription(s).`);
+      }
+    } catch (err) {
+      console.error('[AutoExpire] Error during auto-expiry check:', err.message);
+    }
+  });
+}
+
+async function cleanupOldMessagesAndMedia() {
+  return withLock('cron:media-cleanup', 600, async () => {
+    try {
+      const now = new Date();
+      const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+      const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const uploadsRoot = path.resolve(__dirname, 'uploads');
+
+      // 1. Paginated local media cleanup (>24h)
+      let totalMediaCleaned = 0;
+      for (let page = 0; page < 40; page++) {
+        const oldMediaMessages = await prisma.message.findMany({
+          where: { createdAt: { lt: oneDayAgo }, mediaUrl: { not: null } },
+          select: { id: true, mediaUrl: true },
+          take: 500
+        });
+        if (oldMediaMessages.length === 0) break;
 
         for (const msg of oldMediaMessages) {
-            if (typeof msg.mediaUrl === 'string' && msg.mediaUrl.startsWith('/uploads/')) {
-                const candidatePath = path.resolve(uploadsRoot, msg.mediaUrl.slice('/uploads/'.length));
-                if (candidatePath.startsWith(uploadsRoot + path.sep)) {
-                    try {
-                        await fs.promises.unlink(candidatePath);
-                    } catch (e) {
-                        // Ignore if already deleted or path missing
-                    }
-                }
+          if (typeof msg.mediaUrl === 'string' && msg.mediaUrl.startsWith('/uploads/')) {
+            const candidatePath = path.resolve(uploadsRoot, msg.mediaUrl.slice('/uploads/'.length));
+            if (candidatePath.startsWith(uploadsRoot + path.sep)) {
+              try {
+                await fs.promises.unlink(candidatePath);
+              } catch {}
             }
-        }
-        
-        // Remove media links from db for >24hr messages
-        if (oldMediaMessages.length > 0) {
-            await prisma.message.updateMany({
-                where: { createdAt: { lt: oneDayAgo }, mediaUrl: { not: null } },
-                data: { mediaUrl: null, mediaType: null, content: '[Media Expired]' }
-            });
-            console.log(`Cleaned up media for ${oldMediaMessages.length} messages.`);
+          }
         }
 
-        // 2. Delete all messages older than 7 days
-        const deletedMsgs = await prisma.message.deleteMany({
-            where: { createdAt: { lt: sevenDaysAgo } }
+        await prisma.message.updateMany({
+          where: { id: { in: oldMediaMessages.map((m) => m.id) } },
+          data: { mediaUrl: null, mediaType: null, content: '[Media Expired]' }
         });
-        if (deletedMsgs.count > 0) {
-            console.log(`Deleted ${deletedMsgs.count} messages older than 7 days.`);
-        }
+        totalMediaCleaned += oldMediaMessages.length;
+        if (oldMediaMessages.length < 500) break;
+      }
+      if (totalMediaCleaned > 0) {
+        console.log(`[Cleanup] Cleaned up media for ${totalMediaCleaned} messages.`);
+      }
+
+      // 2. Chunked deletion of messages older than 7 days
+      const deletedMsgs = await deleteInChunks(prisma.message, { createdAt: { lt: sevenDaysAgo } }, 5000);
+      if (deletedMsgs > 0) {
+        console.log(`[Cleanup] Deleted ${deletedMsgs} messages older than 7 days.`);
+      }
     } catch (err) {
-        console.error('Error during auto-cleanup:', err);
+      console.error('[Cleanup] Error during media/message cleanup:', err.message);
     }
-}, 1000 * 60 * 30); // 30 mins
+  });
+}
+
+async function cleanupExpiredOperationalData() {
+  return withLock('cron:retention-cleanup', 600, async () => {
+    try {
+      const now = new Date();
+      const retentionDays = Math.max(7, Number.parseInt(process.env.AUDIT_RETENTION_DAYS || '180', 10) || 180);
+      const auditCutoff = new Date(now.getTime() - retentionDays * 24 * 60 * 60 * 1000);
+
+      const sessionsDeleted = await deleteInChunks(prisma.session, { expiresAt: { lt: now } }, 5000);
+      const otpsDeleted = await deleteInChunks(prisma.otpVerification, { expiresAt: { lt: now } }, 5000);
+      const auditsDeleted = await deleteInChunks(prisma.auditLog, { createdAt: { lt: auditCutoff } }, 5000);
+
+      if (sessionsDeleted || otpsDeleted || auditsDeleted) {
+        console.log(
+          `[Retention] Pruned expired rows: sessions=${sessionsDeleted}, otps=${otpsDeleted}, auditLogs=${auditsDeleted} (>${retentionDays}d).`
+        );
+      }
+    } catch (err) {
+      console.error('[Retention] Error during operational retention cleanup:', err.message);
+    }
+  });
+}
+
+async function syncAnnouncementStatuses() {
+  return withLock('cron:announcements-sync', 55, async () => {
+    try {
+      const now = new Date();
+      await prisma.announcement.updateMany({
+        where: { status: 'ACTIVE', expiresAt: { lt: now } },
+        data: { status: 'EXPIRED' }
+      });
+      await prisma.announcement.updateMany({
+        where: { status: 'SCHEDULED', publishAt: { lte: now } },
+        data: { status: 'ACTIVE' }
+      });
+    } catch (err) {
+      console.error('[AnnouncementsCron] Error syncing announcement statuses:', err.message);
+    }
+  });
+}
+
+const cronIntervals = [];
+if (shouldRunCron) {
+  cronIntervals.push(
+    setInterval(async () => {
+      await autoExpireSubscriptions();
+      await cleanupOldMessagesAndMedia();
+    }, 1000 * 60 * 30), // every 30 mins
+    setInterval(async () => {
+      await cleanupExpiredOperationalData();
+    }, 1000 * 60 * 60), // every 60 mins
+    setInterval(async () => {
+      await syncAnnouncementStatuses();
+    }, 1000 * 60) // every 1 min
+  );
+} else {
+  console.log('[Cron] Background cron jobs disabled on this instance (set RUN_CRON=true to enable).');
+}
 
 server.listen(PORT, () => {
-  autoExpireSubscriptions();
+  if (shouldRunCron) {
+    autoExpireSubscriptions();
+    syncAnnouncementStatuses();
+  }
   console.log(`Server running on port ${PORT} with WebRTC enabled`);
 });

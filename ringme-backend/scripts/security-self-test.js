@@ -910,6 +910,49 @@ async function runTest(name, fn) {
     assert.strictEqual(pkg.scripts.start.includes('prisma db push'), false, 'start script must not use prisma db push');
   });
 
+  await runTest('51. T16: Redis cronLock prevents concurrent runs (behavioral), crons gated by RUN_CRON & batched, announcements/active is read-only', async () => {
+    const { withLock } = require('../utils/cronLock');
+    const locks = new Map();
+    const fakeRedis = {
+      status: 'ready',
+      async set(k, v, exFlag, ttl, nxFlag) {
+        if (nxFlag === 'NX' && locks.has(k)) return null;
+        locks.set(k, v);
+        return 'OK';
+      },
+      async get(k) { return locks.get(k) || null; },
+      async del(k) { locks.delete(k); return 1; }
+    };
+
+    let ranCount = 0;
+    let releaseFirst;
+    const firstDone = withLock('job-test', 60, async () => {
+      ranCount += 1;
+      await new Promise((r) => { releaseFirst = r; });
+    }, { redis: fakeRedis });
+
+    // Second concurrent invocation must be skipped
+    const secondRes = await withLock('job-test', 60, async () => { ranCount += 1; }, { redis: fakeRedis });
+    assert.strictEqual(secondRes.skipped, true, 'Concurrent cron run must be skipped by Redis NX lock');
+    assert.strictEqual(ranCount, 1);
+
+    releaseFirst();
+    const firstRes = await firstDone;
+    assert.strictEqual(firstRes.ran, true);
+    assert.strictEqual(locks.has('lock:job-test'), false, 'Lock must be released in finally');
+
+    const annSrc = fs.readFileSync(path.join(root, 'routes', 'announcements.js'), 'utf8');
+    const activeBlock = annSrc.slice(annSrc.indexOf("router.get('/active'"), annSrc.indexOf("router.post('/:id/dismiss'"));
+    assert.strictEqual(activeBlock.includes('announcement.updateMany'), false, 'GET /announcements/active must not execute updateMany writes on hot path');
+    assert.strictEqual(activeBlock.includes('userAnnouncementState.findMany'), true, 'GET /announcements/active must batch-fetch user states (no N+1)');
+
+    const indexSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+    assert.strictEqual(indexSrc.includes('RUN_CRON'), true, 'Crons must be gated by RUN_CRON');
+    assert.strictEqual(indexSrc.includes('AUDIT_RETENTION_DAYS'), true, 'AuditLog retention cron must exist');
+    assert.strictEqual(indexSrc.includes("withLock('cron:announcements-sync'"), true, 'Announcement status sync must run in Redis-locked cron');
+    assert.strictEqual(indexSrc.includes("withLock('cron:retention-cleanup'"), true, 'Operational retention cleanup must run in Redis-locked cron');
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();

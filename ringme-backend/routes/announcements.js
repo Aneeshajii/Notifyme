@@ -244,27 +244,27 @@ router.get('/active', verifyToken, async (req, res) => {
 
         if (!user) return res.status(404).json({ error: 'User not found' });
 
-        // Update scheduled -> active and active -> expired
-        await prisma.announcement.updateMany({
-            where: { status: 'ACTIVE', expiresAt: { lt: new Date() } },
-            data: { status: 'EXPIRED' }
-        });
-        await prisma.announcement.updateMany({
-            where: { status: 'SCHEDULED', publishAt: { lte: new Date() } },
-            data: { status: 'ACTIVE' }
-        });
+        const now = new Date();
 
-        // Find active announcements
+        // Read-only query (status transitions are handled by the 1-min background cron job)
         const activeAnnouncements = await prisma.announcement.findMany({
-            where: { status: 'ACTIVE' },
-            orderBy: { createdAt: 'desc' }
+            where: {
+                status: 'ACTIVE',
+                publishAt: { lte: now },
+                OR: [
+                    { expiresAt: null },
+                    { expiresAt: { gte: now } }
+                ]
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 50
         });
 
-        const isUserPremium = Boolean(user.isPremium && (!user.premiumExpiresAt || new Date(user.premiumExpiresAt) >= new Date()));
+        const isUserPremium = Boolean(user.isPremium && (!user.premiumExpiresAt || new Date(user.premiumExpiresAt) >= now));
 
-        // Filter by audience
-        let validAnnouncements = [];
-        for (let ann of activeAnnouncements) {
+        // Filter by audience first, then batch-fetch user states in a single query (no N+1)
+        const matchedAnnouncements = [];
+        for (const ann of activeAnnouncements) {
             let include = false;
             if (ann.targetAudience === 'ALL') {
                 include = true;
@@ -282,34 +282,34 @@ router.get('/active', verifyToken, async (req, res) => {
                     include = false;
                 }
             }
-
-            if (include) {
-                // Fetch user interaction state
-                const state = await prisma.userAnnouncementState.findUnique({
-                    where: {
-                        userId_announcementId: {
-                            userId: user.id,
-                            announcementId: ann.id
-                        }
-                    }
-                });
-
-                // Show announcement properly until admin pauses or deletes it
-                let parsedDelivery = [];
-                try {
-                    parsedDelivery = JSON.parse(ann.deliveryTypes || '[]');
-                } catch {
-                    parsedDelivery = ['IN_APP'];
-                }
-
-                validAnnouncements.push({
-                    ...ann,
-                    deliveryTypes: parsedDelivery,
-                    dismissed: state?.dismissed || false,
-                    seen: state?.seen || false
-                });
-            }
+            if (include) matchedAnnouncements.push(ann);
         }
+
+        const states = matchedAnnouncements.length > 0
+            ? await prisma.userAnnouncementState.findMany({
+                where: {
+                    userId: user.id,
+                    announcementId: { in: matchedAnnouncements.map((a) => a.id) }
+                }
+            })
+            : [];
+        const stateByAnnId = new Map(states.map((s) => [s.announcementId, s]));
+
+        const validAnnouncements = matchedAnnouncements.map((ann) => {
+            const state = stateByAnnId.get(ann.id);
+            let parsedDelivery = [];
+            try {
+                parsedDelivery = JSON.parse(ann.deliveryTypes || '[]');
+            } catch {
+                parsedDelivery = ['IN_APP'];
+            }
+            return {
+                ...ann,
+                deliveryTypes: parsedDelivery,
+                dismissed: state?.dismissed || false,
+                seen: state?.seen || false
+            };
+        });
 
         res.json(validAnnouncements);
     } catch (err) {
