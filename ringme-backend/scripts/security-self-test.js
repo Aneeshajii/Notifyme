@@ -906,7 +906,12 @@ async function runTest(name, fn) {
     assert.strictEqual(/DROP\s+TABLE|DROP\s+COLUMN/i.test(migSql), false, 'Migration must be non-destructive');
 
     const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-    assert.strictEqual(pkg.scripts.start.includes('prisma migrate deploy'), true, 'start script must use prisma migrate deploy');
+    const startProdSrc = fs.readFileSync(path.join(root, 'scripts', 'start-prod.js'), 'utf8');
+    assert.strictEqual(
+      pkg.scripts.start.includes('prisma migrate deploy') || (pkg.scripts.start.includes('start-prod.js') && startProdSrc.includes("'migrate', 'deploy'")),
+      true,
+      'start script must run prisma migrate deploy'
+    );
     assert.strictEqual(pkg.scripts.start.includes('prisma db push'), false, 'start script must not use prisma db push');
   });
 

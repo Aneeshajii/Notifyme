@@ -253,7 +253,7 @@ const FloatingAssistant: React.FC<FloatingAssistantProps> = ({ onNavigate }) => 
                             style={{ flex: 1, padding: '12px 16px', borderRadius: '100px', border: '1px solid #cbd5e1', outline: 'none', background: '#f8fafc' }}
                         />
                         <button
-                            onClick={handleSend}
+                            onClick={() => handleSend()}
                             disabled={!inputValue.trim() || isTyping}
                             style={{ width: '44px', height: '44px', borderRadius: '50%', background: inputValue.trim() && !isTyping ? '#4f46e5' : '#e2e8f0', color: 'white', border: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: inputValue.trim() && !isTyping ? 'pointer' : 'default', transition: 'background 0.2s' }}
                         >

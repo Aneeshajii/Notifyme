@@ -4,7 +4,7 @@ const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const prisma = require('../prismaClient');
 const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
-const { verifyToken } = require('../middleware/auth');
+const { verifyToken, invalidateUserAuthCache } = require('../middleware/auth');
 const { safeErrorMessage } = require('../utils/safeError');
 
 const paymentOrderLimiter = createRedisLimiter({
@@ -467,6 +467,7 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], verifyToken, a
         },
         include: { tags: true }
       });
+      await invalidateUserAuthCache(payment.userId);
 
       if (isPhysical && plan) {
         await ensurePhysicalStickerOrder(prisma, {

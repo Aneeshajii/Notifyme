@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const prisma = require('../prismaClient');
-const { verifyToken, requireRole, requireVerifiedEmail } = require('../middleware/auth');
+const { verifyToken, requireRole, requireVerifiedEmail, invalidateUserAuthCache } = require('../middleware/auth');
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
@@ -242,6 +242,7 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
             },
             include: { subscription: true }
         });
+        await invalidateUserAuthCache(req.user.id);
 
         if (isPhysical) {
             try {
@@ -393,6 +394,7 @@ router.post('/in-app-purchase', verifyToken, async (req, res) => {
             },
             include: { subscription: true }
         });
+        await invalidateUserAuthCache(req.user.id);
 
         const iapPayment = await prisma.payment.create({
             data: {

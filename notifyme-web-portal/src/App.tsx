@@ -125,6 +125,16 @@ interface UserType {
   state?: string;
   isPremium: boolean;
   isOnboarded?: boolean;
+  requiresPhoneVerification?: boolean;
+  requiresDeliveryAddress?: boolean;
+  tags?: TagType[];
+  subscription?: {
+    id?: string;
+    name?: string;
+    maxQrCodes?: number;
+    hasPhysicalSticker?: boolean;
+    [key: string]: any;
+  } | null;
 }
 
 interface TagType {
@@ -133,6 +143,8 @@ interface TagType {
   name: string;
   plateNumber: string;
   status: string;
+  isActive?: boolean;
+  adminReason?: string | null;
   qrCodeDataUrl: string;
 }
 
@@ -380,7 +392,7 @@ function App() {
   const [isWebAudioConnected, setIsWebAudioConnected] = useState(false);
   const [webCallDuration, setWebCallDuration] = useState(0);
   const callerAudio = useRef<HTMLAudioElement>(null);
-  const connectionRef = useRef<any>();
+  const connectionRef = useRef<any>(null);
   const webIceServersRef = useRef<RTCIceServer[]>(loadCachedWebIceServers());
   const pendingWebCandidatesRef = useRef<any[]>([]);
   const appliedWebCandidatesRef = useRef<Set<string>>(new Set());
@@ -1967,7 +1979,7 @@ function urlBase64ToUint8Array(base64String: string) {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      const vid = document.getElementById('intro-video-element');
+                      const vid = document.getElementById('intro-video-element') as HTMLVideoElement | null;
                       if (vid) {
                         vid.muted = !vid.muted;
                         setIsVideoMuted(vid.muted);

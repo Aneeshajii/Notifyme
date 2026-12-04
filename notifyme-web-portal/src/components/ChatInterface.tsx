@@ -294,7 +294,7 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
     const [isRecording, setIsRecording] = useState<boolean>(false);
     const [recordingTime, setRecordingTime] = useState<number>(0);
     const [typingUsers, setTypingUsers] = useState<Set<string>>(new Set());
-    const typingTimeoutRef = React.useRef<NodeJS.Timeout | null>(null);
+    const typingTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
     const audioChunksRef = React.useRef<Blob[]>([]);
