@@ -3,16 +3,15 @@ const router = express.Router();
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const prisma = require('../prismaClient');
-const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
 const { verifyToken } = require('../middleware/auth');
 const { safeErrorMessage } = require('../utils/safeError');
 
-const paymentOrderLimiter = rateLimit({
+const paymentOrderLimiter = createRedisLimiter({
+  prefix: 'rl:pay:order:',
   windowMs: 15 * 60 * 1000,
   max: 20,
   keyGenerator: (req) => (req.user?.id ? `pay:order:${req.user.id}` : ipKeyGenerator(req.ip || '')),
-  standardHeaders: true,
-  legacyHeaders: false,
   message: { error: 'Too many checkout attempts. Please wait a few minutes before retrying.' }
 });
 const { calculatePlanExpiry } = require('../utils/subscriptionUtils');

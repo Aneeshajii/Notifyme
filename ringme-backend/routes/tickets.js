@@ -1,6 +1,6 @@
 const express = require('express');
 const router = express.Router();
-const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
 const prisma = require('../prismaClient');
 const { verifyToken, requireRole } = require('../middleware/auth');
 const { safeErrorMessage } = require('../utils/safeError');
@@ -10,12 +10,11 @@ const MAX_SUBJECT_LENGTH = 150;
 const MAX_DESCRIPTION_LENGTH = 4000;
 const MAX_REPLY_LENGTH = 4000;
 
-const ticketCreateLimiter = rateLimit({
+const ticketCreateLimiter = createRedisLimiter({
+    prefix: 'rl:ticket:create:',
     windowMs: 15 * 60 * 1000,
     max: 5,
     keyGenerator: (req) => (req.user?.id ? `ticket:user:${req.user.id}` : ipKeyGenerator(req.ip || '')),
-    standardHeaders: true,
-    legacyHeaders: false,
     message: { error: 'Too many support tickets submitted recently. Please wait before submitting another.' }
 });
 

@@ -45,24 +45,27 @@ function verifyCallParticipant(req, session) {
     return { authorized: false, role: null };
 }
 const https = require('https');
-const rateLimit = require('express-rate-limit');
+const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
 const exotelService = require('../services/exotelService');
 
-const cellularCallLimiter = rateLimit({
+const cellularCallLimiter = createRedisLimiter({
+    prefix: 'rl:call:cellular:',
     windowMs: 15 * 60 * 1000,
     max: 10,
-    standardHeaders: true,
-    legacyHeaders: false,
+    keyGenerator: (req) => {
+        const sc = (req.body?.scannerId || req.headers['x-scanner-id'] || '').toString().trim();
+        const ip = ipKeyGenerator(req.ip || '');
+        return sc ? `cell:${sc}:${ip}` : ip;
+    },
     message: { error: 'Too many cellular call attempts. Please wait a few minutes before trying again.' }
 });
 
 const recentCellularCalls = new Map();
 
-const iceServersLimiter = rateLimit({
+const iceServersLimiter = createRedisLimiter({
+    prefix: 'rl:call:ice:',
     windowMs: 5 * 60 * 1000,
     max: 60,
-    standardHeaders: true,
-    legacyHeaders: false,
     message: { iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' },

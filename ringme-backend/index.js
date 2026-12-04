@@ -4,7 +4,7 @@ const express = require('express');
 const cors = require('cors');
 const prisma = require('./prismaClient');
 const redis = require('./redisClient');
-const rateLimit = require('express-rate-limit');
+const { createRedisLimiter } = require('./utils/rateLimitHelper');
 const helmet = require('helmet');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -23,8 +23,9 @@ if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
 
 const app = express();
 
-// Trust the first proxy (Render/Heroku/Load Balancers) to allow rate-limiting by real IPs
-app.set('trust proxy', 1);
+// Trust upstream proxy hops (1 for Render/Heroku; set TRUST_PROXY_HOPS=2 behind Cloudflare + Render)
+const trustProxyHops = Number.parseInt(process.env.TRUST_PROXY_HOPS || '1', 10);
+app.set('trust proxy', Number.isFinite(trustProxyHops) && trustProxyHops >= 0 ? trustProxyHops : 1);
 
 // Explicit CORS origin allowlist (no unrestricted wildcard with credentials)
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -113,13 +114,12 @@ if (process.env.NODE_ENV === 'production' && !(process.env.MASTER_ADMIN_EMAIL ||
 }
 
 
-// Global Rate Limiting
-const globalLimiter = rateLimit({
+// Global Rate Limiting (Redis-backed, raised default to 2000/15m for CGNAT safety; sensitive routes have stricter per-user/email limiters)
+const globalLimiter = createRedisLimiter({
+  prefix: 'rl:global:',
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: Number(process.env.GLOBAL_RATE_LIMIT_MAX || 300), // Limit each IP to 300 API requests per 15 min
+  max: Number(process.env.GLOBAL_RATE_LIMIT_MAX || 2000),
   message: { error: 'Too many requests from this IP, please try again later.' },
-  standardHeaders: true,
-  legacyHeaders: false,
   skip: (req) => req.path === '/health' || req.path === '/calls/exotel-callback',
 });
 app.use('/api', globalLimiter);

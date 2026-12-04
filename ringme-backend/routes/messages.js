@@ -5,7 +5,6 @@ const prisma = require('../prismaClient');
 const { verifyToken, requireRole, JWT_SECRET, isValidAccessTokenPayload } = require('../middleware/auth');
 const { blockScannerForOwner } = require('../utils/blockScannerHelper');
 const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
-const rateLimit = require('express-rate-limit');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
@@ -46,9 +45,16 @@ const upload = multer({
     }
 });
 
-const messageRateLimiter = rateLimit({
+const messageRateLimiter = createRedisLimiter({
+    prefix: 'rl:msg:send:',
     windowMs: 1 * 60 * 1000, // 1 minute
-    max: 10, // Max 10 messages per minute per IP
+    max: 10, // Max 10 messages per minute per sender
+    keyGenerator: (req) => {
+        if (req.user?.id) return `u:${req.user.id}`;
+        const sc = (req.body?.scannerId || req.headers['x-scanner-id'] || '').toString().trim();
+        const ip = ipKeyGenerator(req.ip || '');
+        return sc ? `sc:${sc}:${ip}` : ip;
+    },
     message: { error: 'You are sending messages too quickly. Please wait a moment.' }
 });
 
@@ -82,11 +88,15 @@ const uploadScannerLimiter = createRedisLimiter({
     message: { error: 'You have uploaded too many files recently. Please wait before uploading more.' }
 });
 
-const scannerHistoryRateLimiter = rateLimit({
+const scannerHistoryRateLimiter = createRedisLimiter({
+    prefix: 'rl:msg:hist:',
     windowMs: 1 * 60 * 1000, // 1 minute
     max: 60,
-    standardHeaders: true,
-    legacyHeaders: false,
+    keyGenerator: (req) => {
+        const sc = (req.query?.scannerId || req.headers['x-scanner-id'] || '').toString().trim();
+        const ip = ipKeyGenerator(req.ip || '');
+        return sc ? `sc:${sc}:${ip}` : ip;
+    },
     message: { error: 'Too many requests. Please slow down.' }
 });
 

@@ -80,8 +80,8 @@ function createSafeRedisStore(prefix) {
   };
 }
 
-function createRedisLimiter({ prefix, windowMs, max, keyGenerator, message }) {
-  return rateLimit({
+function createRedisLimiter({ prefix, windowMs, max, keyGenerator, message, skip }) {
+  const opts = {
     windowMs,
     max,
     store: createSafeRedisStore(prefix),
@@ -89,7 +89,9 @@ function createRedisLimiter({ prefix, windowMs, max, keyGenerator, message }) {
     standardHeaders: true,
     legacyHeaders: false,
     message: message || { message: 'Too many requests. Please try again later.' }
-  });
+  };
+  if (typeof skip === 'function') opts.skip = skip;
+  return rateLimit(opts);
 }
 
 module.exports = { createRedisLimiter, createSafeRedisStore, ipKeyGenerator };

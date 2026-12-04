@@ -20,13 +20,22 @@ const {
     verifyHashedOtp
 } = require('../utils/cryptoHelper');
 
-// Strict OTP failed-attempt tracker (max 5 failed attempts per 15-min window)
+// Strict OTP failed-attempt tracker (max 5 failed attempts per 15-min window; Redis-backed with in-memory fallback)
+const redis = require('../redisClient');
 const otpFailedAttempts = new Map();
 const MAX_OTP_ATTEMPTS = 5;
 const OTP_LOCKOUT_MS = 15 * 60 * 1000;
+const OTP_LOCKOUT_SEC = Math.ceil(OTP_LOCKOUT_MS / 1000);
 
-function checkOtpAttempts(scope, key) {
+async function checkOtpAttempts(scope, key) {
     const mapKey = `${scope}:${String(key || '').toLowerCase().trim()}`;
+    if (redis && redis.status === 'ready') {
+        try {
+            const raw = await redis.get(`auth:otp:fail:${mapKey}`);
+            const attempts = raw ? parseInt(raw, 10) || 0 : 0;
+            return { locked: attempts >= MAX_OTP_ATTEMPTS, attempts };
+        } catch {}
+    }
     const entry = otpFailedAttempts.get(mapKey);
     if (!entry) return { locked: false, attempts: 0 };
     if (Date.now() > entry.expiresAt) {
@@ -36,8 +45,16 @@ function checkOtpAttempts(scope, key) {
     return { locked: entry.attempts >= MAX_OTP_ATTEMPTS, attempts: entry.attempts };
 }
 
-function recordOtpFailure(scope, key) {
+async function recordOtpFailure(scope, key) {
     const mapKey = `${scope}:${String(key || '').toLowerCase().trim()}`;
+    if (redis && redis.status === 'ready') {
+        try {
+            const redisKey = `auth:otp:fail:${mapKey}`;
+            const attempts = await redis.incr(redisKey);
+            await redis.expire(redisKey, OTP_LOCKOUT_SEC);
+            return attempts;
+        } catch {}
+    }
     const existing = otpFailedAttempts.get(mapKey);
     const now = Date.now();
     const attempts = existing && now <= existing.expiresAt ? existing.attempts + 1 : 1;
@@ -45,8 +62,13 @@ function recordOtpFailure(scope, key) {
     return attempts;
 }
 
-function clearOtpFailures(scope, key) {
+async function clearOtpFailures(scope, key) {
     const mapKey = `${scope}:${String(key || '').toLowerCase().trim()}`;
+    if (redis && redis.status === 'ready') {
+        try {
+            await redis.del(`auth:otp:fail:${mapKey}`);
+        } catch {}
+    }
     otpFailedAttempts.delete(mapKey);
 }
 const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccountDeletionEmail, sendEmailChangeOtpEmail, sendEmailChangedNotice } = require('../utils/email');
@@ -185,7 +207,6 @@ async function verifyGoogleToken(token, clientOverride) {
     };
 }
 const crypto = require('crypto');
-const rateLimit = require('express-rate-limit');
 const appleSignin = require('apple-signin-auth');
 const { OAuth2Client } = require('google-auth-library');
 const googleOAuthClient = new OAuth2Client();
@@ -200,20 +221,80 @@ const STAFF_ROLES = new Set(['MASTER_ADMIN', 'ADMIN', 'MODERATOR']);
 const MAX_PENDING_EMAIL_ATTEMPTS = 5;
 const PENDING_EMAIL_RESEND_COOLDOWN_MS = 60 * 1000;
 
-const loginLimiter = rateLimit({
+const loginLimiter = createRedisLimiter({
+    prefix: 'rl:login:',
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 8, // Max 8 attempts per IP per 15 mins
-    message: { message: 'Too many login attempts. Your IP has been temporarily locked out for 15 minutes for security.' },
-    standardHeaders: true,
-    legacyHeaders: false
+    max: 8, // Max 8 attempts per email+IP per 15 mins
+    keyGenerator: (req) => {
+        const em = (req.body?.email || '').toString().toLowerCase().trim();
+        const ip = ipKeyGenerator(req.ip || '');
+        return em ? `login:${em}:${ip}` : `login:ip:${ip}`;
+    },
+    message: { message: 'Too many login attempts. Your IP has been temporarily locked out for 15 minutes for security.' }
 });
 
-// In-memory failed attempts tracker for targeted brute-force protection
+// Account-level brute-force tracker (Redis-backed with in-memory Map fallback)
 const accountFailedAttempts = new Map();
+const ACCOUNT_LOCKOUT_MS = 15 * 60 * 1000;
+const ACCOUNT_LOCKOUT_SEC = Math.ceil(ACCOUNT_LOCKOUT_MS / 1000);
 
-const authLimiter = rateLimit({
+async function getAccountLockInfo(emailKey) {
+    if (redis && redis.status === 'ready') {
+        try {
+            const raw = await redis.get(`auth:acct:lock:${emailKey}`);
+            if (raw) {
+                const lockedUntil = parseInt(raw, 10);
+                if (lockedUntil && Date.now() < lockedUntil) return { lockedUntil };
+            }
+            return null;
+        } catch {}
+    }
+    return accountFailedAttempts.get(emailKey) || null;
+}
+
+async function recordAccountFailedAttempt(emailKey, maxAttempts = 5) {
+    if (redis && redis.status === 'ready') {
+        try {
+            const failKey = `auth:acct:fail:${emailKey}`;
+            const count = await redis.incr(failKey);
+            await redis.expire(failKey, ACCOUNT_LOCKOUT_SEC);
+            if (count >= maxAttempts) {
+                const lockedUntil = Date.now() + ACCOUNT_LOCKOUT_MS;
+                await redis.set(`auth:acct:lock:${emailKey}`, String(lockedUntil), 'EX', ACCOUNT_LOCKOUT_SEC);
+                return { count, lockedUntil };
+            }
+            return { count, lockedUntil: null };
+        } catch {}
+    }
+    const record = accountFailedAttempts.get(emailKey) || { count: 0 };
+    record.count += 1;
+    record.lastAttempt = Date.now();
+    if (record.count >= maxAttempts) {
+        record.lockedUntil = Date.now() + ACCOUNT_LOCKOUT_MS;
+    }
+    accountFailedAttempts.set(emailKey, record);
+    return record;
+}
+
+async function clearAccountFailedAttempts(emailKey) {
+    if (redis && redis.status === 'ready') {
+        try {
+            await redis.del(`auth:acct:fail:${emailKey}`, `auth:acct:lock:${emailKey}`);
+        } catch {}
+    }
+    accountFailedAttempts.delete(emailKey);
+}
+
+const authLimiter = createRedisLimiter({
+    prefix: 'rl:auth:',
     windowMs: 60 * 60 * 1000, // 1 hour
     max: 10,
+    keyGenerator: (req) => {
+        if (req.user?.id) return `auth:u:${req.user.id}`;
+        const em = (req.body?.email || '').toString().toLowerCase().trim();
+        const ip = ipKeyGenerator(req.ip || '');
+        return em ? `auth:${em}:${ip}` : `auth:ip:${ip}`;
+    },
     message: { message: 'Too many requests from this IP, please try again after an hour' }
 });
 
@@ -344,9 +425,16 @@ const generateTokens = (user) => {
     return { accessToken, refreshToken };
 };
 
-// Single-use handoff token jti cache (prevents replay within the 60s window)
+// Single-use handoff token jti cache (Redis NX when available, in-memory Map fallback)
 const consumedHandoffJtis = new Map();
-function consumeHandoffJti(jti) {
+async function consumeHandoffJti(jti) {
+    if (!jti || typeof jti !== 'string') return false;
+    if (redis && redis.status === 'ready') {
+        try {
+            const setRes = await redis.set(`auth:handoff:jti:${jti}`, '1', 'EX', 120, 'NX');
+            return setRes === 'OK';
+        } catch {}
+    }
     const now = Date.now();
     for (const [k, exp] of consumedHandoffJtis.entries()) {
         if (exp <= now) consumedHandoffJtis.delete(k);
@@ -429,7 +517,7 @@ router.post('/web-handoff/exchange', loginLimiter, async (req, res) => {
         if (!decoded.handoff || !decoded.jti) {
             return res.status(400).json({ message: 'Invalid token type' });
         }
-        if (!consumeHandoffJti(decoded.jti)) {
+        if (!(await consumeHandoffJti(decoded.jti))) {
             return res.status(401).json({ message: 'Handoff token has already been used.' });
         }
 
@@ -492,7 +580,7 @@ router.post('/register', authLimiter, registerEmailLimiter, verifyTurnstileIfCon
       // Generate cryptographically secure 6-digit OTP and store only its HMAC hash
       const otp = generateSecureOtp(6);
       const otpHash = hashOtp('signup', normalizedEmail, otp, JWT_SECRET);
-      clearOtpFailures('signup', normalizedEmail);
+      await clearOtpFailures('signup', normalizedEmail);
       
       // Send OTP to email
       const emailSent = await sendOTPEmail(normalizedEmail, otp);
@@ -536,7 +624,7 @@ router.post('/verify-registration', authLimiter, async (req, res) => {
         }
 
         const signupEmailKey = (decoded.email || '').toLowerCase().trim();
-        if (checkOtpAttempts('signup', signupEmailKey).locked) {
+        if ((await checkOtpAttempts('signup', signupEmailKey)).locked) {
             return res.status(429).json({ message: 'Too many invalid OTP attempts. Please request a new signup code.' });
         }
 
@@ -545,10 +633,10 @@ router.post('/verify-registration', authLimiter, async (req, res) => {
             : false;
 
         if (!isSignupOtpValid) {
-            recordOtpFailure('signup', signupEmailKey);
+            await recordOtpFailure('signup', signupEmailKey);
             return res.status(400).json({ message: 'Invalid OTP code. Please check your email and try again.' });
         }
-        clearOtpFailures('signup', signupEmailKey);
+        await clearOtpFailures('signup', signupEmailKey);
 
         // OTP is valid! Create the user in the database
         const { email, passwordHash, name, lastName, phone } = decoded;
@@ -617,7 +705,7 @@ router.post('/login', loginLimiter, async (req, res) => {
         }
 
         // 2. Account-Level Brute Force Lockout Guard
-        const lockInfo = accountFailedAttempts.get(normalizedEmail);
+        const lockInfo = await getAccountLockInfo(normalizedEmail);
         if (lockInfo && lockInfo.lockedUntil && Date.now() < lockInfo.lockedUntil) {
             const minutesLeft = Math.ceil((lockInfo.lockedUntil - Date.now()) / 60000);
             return res.status(429).json({
@@ -654,14 +742,9 @@ router.post('/login', loginLimiter, async (req, res) => {
         const isValid = await argon2.verify(user.password, password);
         if (!isValid) {
             // Brute-force tracking per account
-            const record = accountFailedAttempts.get(normalizedEmail) || { count: 0 };
-            record.count += 1;
-            record.lastAttempt = Date.now();
-
             const MAX_FAILED_ATTEMPTS = 5;
+            const record = await recordAccountFailedAttempt(normalizedEmail, MAX_FAILED_ATTEMPTS);
             if (record.count >= MAX_FAILED_ATTEMPTS) {
-                record.lockedUntil = Date.now() + 15 * 60 * 1000; // 15-minute lockout
-                accountFailedAttempts.set(normalizedEmail, record);
 
                 // Create High/Critical Security Alert in database
                 try {
@@ -693,7 +776,6 @@ router.post('/login', loginLimiter, async (req, res) => {
                     retryAfterMinutes: 15
                 });
             } else {
-                accountFailedAttempts.set(normalizedEmail, record);
                 const remaining = MAX_FAILED_ATTEMPTS - record.count;
                 return res.status(401).json({
                     message: `Invalid credentials. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining before account lockout.`
@@ -702,7 +784,7 @@ router.post('/login', loginLimiter, async (req, res) => {
         }
 
         // Successful password verification: clear failed attempts
-        accountFailedAttempts.delete(normalizedEmail);
+        await clearAccountFailedAttempts(normalizedEmail);
 
         if (user.isBlocked && user.role !== 'MASTER_ADMIN') return res.status(403).json({ message: 'Account is blocked' });
 
@@ -814,7 +896,7 @@ router.post('/forgot-password', authLimiter, forgotEmailLimiter, verifyTurnstile
         const otp = generateSecureOtp(6);
         const otpHash = hashOtp('password_reset', normalizedEmail, otp, JWT_SECRET);
         const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes
-        clearOtpFailures('password_reset', normalizedEmail);
+        await clearOtpFailures('password_reset', normalizedEmail);
 
         // Invalidate old OTPs for this user
         await prisma.otpVerification.deleteMany({
@@ -870,7 +952,7 @@ router.post('/reset-password', loginLimiter, async (req, res) => {
         });
         if (!user) return res.status(400).json({ error: 'Invalid request' });
 
-        if (checkOtpAttempts('password_reset', normalizedEmail).locked) {
+        if ((await checkOtpAttempts('password_reset', normalizedEmail)).locked) {
             await prisma.otpVerification.deleteMany({
                 where: { userId: user.id, phone: { equals: normalizedEmail, mode: 'insensitive' } }
             }).catch(() => {});
@@ -889,7 +971,7 @@ router.post('/reset-password', loginLimiter, async (req, res) => {
 
         const isResetOtpValid = otpRecord && verifyHashedOtp(otpRecord.otp, 'password_reset', normalizedEmail, cleanOtp, JWT_SECRET);
         if (!isResetOtpValid) {
-            const failures = recordOtpFailure('password_reset', normalizedEmail);
+            const failures = await recordOtpFailure('password_reset', normalizedEmail);
             if (failures >= MAX_OTP_ATTEMPTS) {
                 await prisma.otpVerification.deleteMany({
                     where: { userId: user.id, phone: { equals: normalizedEmail, mode: 'insensitive' } }
@@ -897,7 +979,7 @@ router.post('/reset-password', loginLimiter, async (req, res) => {
             }
             return res.status(400).json({ error: 'Invalid or expired reset code' });
         }
-        clearOtpFailures('password_reset', normalizedEmail);
+        await clearOtpFailures('password_reset', normalizedEmail);
 
         // Hash new password
         const hashedPassword = await argon2.hash(newPassword);
@@ -919,7 +1001,7 @@ router.post('/reset-password', loginLimiter, async (req, res) => {
         });
 
         // Clear brute-force lockout for this account
-        accountFailedAttempts.delete(normalizedEmail);
+        await clearAccountFailedAttempts(normalizedEmail);
 
         res.json({ message: 'Password has been successfully reset' });
     } catch (error) {
@@ -1703,7 +1785,7 @@ async function initiatePendingEmailChange(user, newEmail, reauthOpts = {}) {
       err.statusCode = 401;
       throw err;
     }
-    if (checkOtpAttempts('email_change_reauth', user.id).locked) {
+    if ((await checkOtpAttempts('email_change_reauth', user.id)).locked) {
       const err = new Error('Too many invalid attempts. Please request a new code.');
       err.statusCode = 429;
       throw err;
@@ -1713,12 +1795,12 @@ async function initiatePendingEmailChange(user, newEmail, reauthOpts = {}) {
       orderBy: { createdAt: 'desc' }
     });
     if (!reauthRecord || !verifyHashedOtp(reauthRecord.otp, 'email_change_reauth', user.id, String(oldEmailOtp).trim(), JWT_SECRET)) {
-      recordOtpFailure('email_change_reauth', user.id);
+      await recordOtpFailure('email_change_reauth', user.id);
       const err = new Error('Invalid or expired verification code for your current email.');
       err.statusCode = 401;
       throw err;
     }
-    clearOtpFailures('email_change_reauth', user.id);
+    await clearOtpFailures('email_change_reauth', user.id);
     await prisma.otpVerification.deleteMany({ where: { userId: user.id, phone: 'email_change_reauth' } });
   }
 
@@ -1919,7 +2001,7 @@ router.post('/email-change/request-reauth-otp', verifyToken, authLimiter, emailC
     const otp = generateSecureOtp(6);
     const otpHash = hashOtp('email_change_reauth', user.id, otp, JWT_SECRET);
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
-    clearOtpFailures('email_change_reauth', user.id);
+    await clearOtpFailures('email_change_reauth', user.id);
 
     await prisma.otpVerification.deleteMany({
       where: { userId: user.id, phone: 'email_change_reauth' }
@@ -2105,7 +2187,7 @@ router.post('/send-otp', verifyToken, authLimiter, sendPhoneOtpLimiter, async (r
     const otp = generateSecureOtp(6);
     const otpHash = hashOtp('phone', `${userId}:${formattedPhone}`, otp, JWT_SECRET);
     const expiresAt = new Date(Date.now() + 5 * 60000); // 5 mins
-    clearOtpFailures('phone', `${userId}:${formattedPhone}`);
+    await clearOtpFailures('phone', `${userId}:${formattedPhone}`);
     
     await prisma.otpVerification.create({
       data: {
@@ -2160,7 +2242,7 @@ router.post('/verify-otp', verifyToken, loginLimiter, async (req, res) => {
     else if (formattedPhone.startsWith('+')) formattedPhone = formattedPhone.replace('+', '');
     
     const phoneOtpKey = `${req.user.id}:${formattedPhone}`;
-    if (checkOtpAttempts('phone', phoneOtpKey).locked) {
+    if ((await checkOtpAttempts('phone', phoneOtpKey)).locked) {
       await prisma.otpVerification.deleteMany({ where: { userId: req.user.id, phone: formattedPhone } }).catch(() => {});
       return res.status(429).json({ error: 'Too many invalid OTP attempts. Please request a new OTP.' });
     }
@@ -2176,13 +2258,13 @@ router.post('/verify-otp', verifyToken, loginLimiter, async (req, res) => {
 
     const isPhoneOtpValid = verification && verifyHashedOtp(verification.otp, 'phone', phoneOtpKey, String(otp).trim(), JWT_SECRET);
     if (!isPhoneOtpValid) {
-      const failures = recordOtpFailure('phone', phoneOtpKey);
+      const failures = await recordOtpFailure('phone', phoneOtpKey);
       if (failures >= MAX_OTP_ATTEMPTS) {
         await prisma.otpVerification.deleteMany({ where: { userId: req.user.id, phone: formattedPhone } }).catch(() => {});
       }
       return res.status(400).json({ error: 'Invalid or expired OTP' });
     }
-    clearOtpFailures('phone', phoneOtpKey);
+    await clearOtpFailures('phone', phoneOtpKey);
 
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
     let updateData = { phone, phoneVerified: true };
@@ -2404,7 +2486,7 @@ router.post('/delete-account/request-otp', verifyToken, authLimiter, async (req,
     const otp = generateSecureOtp(6);
     const otpHash = hashOtp('delete_account', user.id, otp, JWT_SECRET);
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
-    clearOtpFailures('delete_account', user.id);
+    await clearOtpFailures('delete_account', user.id);
 
     await prisma.otpVerification.deleteMany({
       where: { userId: user.id, phone: user.email }
@@ -2451,7 +2533,7 @@ router.delete('/me', verifyToken, async (req, res) => {
     const user = await prisma.user.findUnique({ where: { id: userId } });
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    if (checkOtpAttempts('delete_account', user.id).locked) {
+    if ((await checkOtpAttempts('delete_account', user.id)).locked) {
       await prisma.otpVerification.deleteMany({ where: { userId: user.id, phone: user.email } }).catch(() => {});
       return res.status(429).json({
         error: 'Too many invalid confirmation attempts. Please request a new deletion code.'
@@ -2470,7 +2552,7 @@ router.delete('/me', verifyToken, async (req, res) => {
 
     const isDeletionOtpValid = otpRecord && verifyHashedOtp(otpRecord.otp, 'delete_account', user.id, cleanOtp, JWT_SECRET);
     if (!isDeletionOtpValid) {
-      const failures = recordOtpFailure('delete_account', user.id);
+      const failures = await recordOtpFailure('delete_account', user.id);
       if (failures >= MAX_OTP_ATTEMPTS) {
         await prisma.otpVerification.deleteMany({ where: { userId: user.id, phone: user.email } }).catch(() => {});
       }
@@ -2478,7 +2560,7 @@ router.delete('/me', verifyToken, async (req, res) => {
         error: 'Invalid or expired confirmation code. Please check your email and try again.'
       });
     }
-    clearOtpFailures('delete_account', user.id);
+    await clearOtpFailures('delete_account', user.id);
     
     // 1. Delete all non-tag user dependencies
     await prisma.otpVerification.deleteMany({ where: { userId } });

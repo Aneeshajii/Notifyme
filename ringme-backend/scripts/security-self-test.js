@@ -807,6 +807,31 @@ async function runTest(name, fn) {
     assert.strictEqual(redis._retryStrategy(500), 5000, 'Retry strategy must never give up and cap at 5000ms');
   });
 
+  await runTest('48. T13: All rate limiters use Redis store (createRedisLimiter), CGNAT global cap >= 2000, configurable TRUST_PROXY_HOPS, Redis auth counters', () => {
+    const filesToCheck = [
+      'index.js',
+      path.join('routes', 'auth.js'),
+      path.join('routes', 'calls.js'),
+      path.join('routes', 'messages.js'),
+      path.join('routes', 'payment.js'),
+      path.join('routes', 'tags.js'),
+      path.join('routes', 'tickets.js'),
+      path.join('routes', 'ai.js')
+    ];
+    for (const rel of filesToCheck) {
+      const src = fs.readFileSync(path.join(root, rel), 'utf8');
+      assert.strictEqual(src.includes("require('express-rate-limit')"), false, `${rel} must use createRedisLimiter instead of bare express-rate-limit`);
+    }
+    const indexSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+    assert.strictEqual(indexSrc.includes("process.env.TRUST_PROXY_HOPS || '1'"), true, 'index.js must support configurable TRUST_PROXY_HOPS');
+    assert.strictEqual(indexSrc.includes('GLOBAL_RATE_LIMIT_MAX || 2000'), true, 'Global limiter default must be 2000 for CGNAT safety');
+
+    const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
+    assert.strictEqual(authSrc.includes('auth:otp:fail:'), true, 'OTP failure counter must use Redis');
+    assert.strictEqual(authSrc.includes('auth:acct:lock:'), true, 'Account lockout counter must use Redis');
+    assert.strictEqual(authSrc.includes('auth:handoff:jti:'), true, 'Handoff JTI replay guard must use Redis');
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();

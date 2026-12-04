@@ -5,14 +5,20 @@ const crypto = require('crypto');
 const prisma = require('../prismaClient');
 const { verifyToken, requireRole, requireVerifiedEmail } = require('../middleware/auth');
 
-const rateLimit = require('express-rate-limit');
+const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
 
 const generateTagId = () => Math.random().toString(36).substring(2, 8).toUpperCase();
 
-// Rate limiter for QR scans
-const qrScanLimiter = rateLimit({
+// Rate limiter for QR scans (Redis-backed, keyed by scannerId + IP for CGNAT friendliness)
+const qrScanLimiter = createRedisLimiter({
+    prefix: 'rl:qr:scan:',
     windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 30, // Limit each IP to 30 requests per window
+    max: 30, // Limit each scanner/IP to 30 requests per window
+    keyGenerator: (req) => {
+        const sc = (req.query?.scannerId || req.headers['x-scanner-id'] || '').toString().trim();
+        const ip = ipKeyGenerator(req.ip || '');
+        return sc ? `scan:${sc}:${ip}` : ip;
+    },
     message: { error: 'Too many QR scan attempts from this IP, please try again later.' }
 });
 
