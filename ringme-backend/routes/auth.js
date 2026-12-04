@@ -53,7 +53,7 @@ const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccount
 const { blockScannerForOwner } = require('../utils/blockScannerHelper');
 const { safeErrorMessage } = require('../utils/safeError');
 
-const MASTER_ADMIN_EMAIL = (process.env.MASTER_ADMIN_EMAIL || 'aneesha6868@gmail.com').toLowerCase().trim();
+const MASTER_ADMIN_EMAIL = (process.env.MASTER_ADMIN_EMAIL || '').toLowerCase().trim();
 const MASTER_ADMIN_USER_ID = (process.env.MASTER_ADMIN_USER_ID || '').trim();
 
 function isDesignatedMasterAdmin(user, normalizedEmail) {

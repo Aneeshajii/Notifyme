@@ -91,32 +91,9 @@ app.use(express.json({
 
 const { verifyToken: verifyJwtToken, requireRole: requireAdminRole } = require('./middleware/auth');
 
-const MASTER_ADMIN_EMAIL = (process.env.MASTER_ADMIN_EMAIL || 'aneesha6868@gmail.com').toLowerCase().trim();
-
-// Admin setup route - restricted to MASTER_ADMIN
-app.get('/api/admin-setup', verifyJwtToken, requireAdminRole('MASTER_ADMIN'), async (req, res) => {
-   try {
-       await prisma.user.updateMany({ where: { email: MASTER_ADMIN_EMAIL }, data: { role: 'MASTER_ADMIN' } });
-       await prisma.user.updateMany({ where: { email: { not: MASTER_ADMIN_EMAIL }, role: 'MASTER_ADMIN' }, data: { role: 'FREE_USER' } });
-       res.send('Sole master admin verified.');
-   } catch(err) {
-       res.status(500).json({ error: 'Admin setup failed.' });
-   }
-});
-
-app.get('/api/seed-plans', verifyJwtToken, requireAdminRole('MASTER_ADMIN'), async (req, res) => {
-    try {
-        await prisma.subscriptionPlan.create({
-            data: { name: 'Basic', price: 0, maxQrCodes: 1, benefits: JSON.stringify(['1 QR Code', 'Basic Analytics']), isActive: true }
-        });
-        await prisma.subscriptionPlan.create({
-            data: { name: 'Gold', price: 9, maxQrCodes: 5, benefits: JSON.stringify(['5 QR Codes', 'Advanced Analytics', 'Premium Support']), isActive: true }
-        });
-        res.send('Basic and Gold plans created successfully! You can go check your mobile app now.');
-    } catch(err) {
-        res.send('Error: ' + err.message);
-    }
-});
+if (process.env.NODE_ENV === 'production' && !(process.env.MASTER_ADMIN_EMAIL || '').trim()) {
+  throw new Error('FATAL SECURITY ERROR: MASTER_ADMIN_EMAIL environment variable is required in production.');
+}
 
 
 // Global Rate Limiting

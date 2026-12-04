@@ -311,7 +311,7 @@ async function runTest(name, fn) {
 
   await runTest('22. Email delivery: zero developer-inbox OTP forwarding and fail-closed in production without SMTP_PASS', async () => {
     const emailSrc = fs.readFileSync(path.join(root, 'utils', 'email.js'), 'utf8');
-    assert.strictEqual(emailSrc.includes('aneesha6868@gmail.com'), false, 'Must never forward customer OTPs to a developer inbox');
+    assert.strictEqual(/@gmail\.com/i.test(emailSrc), false, 'Must never forward customer OTPs to a personal/developer inbox');
     assert.strictEqual(emailSrc.includes('forwardedTo'), false, 'forwardedTo fallback must be removed');
     assert.strictEqual(emailSrc.includes('console.log(\'[DEV MODE] Password reset code:\''), false, 'Must not log raw OTP codes');
 
@@ -645,6 +645,32 @@ async function runTest(name, fn) {
     } finally {
       process.env.NODE_ENV = origEnv;
     }
+  });
+
+  await runTest('39. T3: /api/admin-setup & /api/seed-plans removed, no hardcoded personal master admin email, fails closed in prod', () => {
+    const idxSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+    const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
+    assert.strictEqual(idxSrc.includes('/api/admin-setup'), false, '/api/admin-setup must be removed');
+    assert.strictEqual(idxSrc.includes('/api/seed-plans'), false, '/api/seed-plans must be removed');
+    assert.strictEqual(idxSrc.includes('MASTER_ADMIN_EMAIL environment variable is required in production'), true, 'Must fail startup in prod when MASTER_ADMIN_EMAIL is missing');
+    assert.strictEqual(/@gmail\.com/i.test(idxSrc), false, 'index.js must not hardcode a personal gmail address');
+    assert.strictEqual(/@gmail\.com/i.test(authSrc), false, 'routes/auth.js must not hardcode a personal gmail address');
+
+    const resMissingMaster = spawnSync(
+      process.execPath,
+      ['-e', "require('./index.js')"],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          NODE_ENV: 'production',
+          JWT_SECRET: 'synthetic-prod-test-secret-at-least-32-chars',
+          MASTER_ADMIN_EMAIL: '',
+        },
+        encoding: 'utf8',
+      }
+    );
+    assert.notStrictEqual(resMissingMaster.status, 0, 'index.js must fail startup in production without MASTER_ADMIN_EMAIL');
   });
 
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
