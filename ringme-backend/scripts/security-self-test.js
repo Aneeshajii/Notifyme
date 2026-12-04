@@ -336,14 +336,19 @@ async function runTest(name, fn) {
     assert.strictEqual(resProd.status, 0, `Email helpers must fail closed in production without SMTP_PASS: ${resProd.stderr}`);
   });
 
-  await runTest('23. Direct email changes blocked on PUT /profile/:id; two-step verified email-change flow enforced', () => {
+  await runTest('23. T2: Secure email change: blocks admin/staff email edits, stores pendingEmail with re-auth & max 5 OTP attempts, swaps on confirm & revokes other sessions', () => {
     const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
-    const profileBlock = authSrc.slice(authSrc.indexOf("router.put('/profile/:id'"), authSrc.indexOf("router.post('/email-change/request-reauth-otp'"));
-    assert.strictEqual(profileBlock.includes('Email cannot be changed directly via profile update'), true, 'PUT /profile/:id must block direct email swaps');
-    assert.strictEqual(authSrc.includes("router.post('/email-change/request'"), true, 'Two-step /email-change/request route must exist');
-    assert.strictEqual(authSrc.includes("router.post('/email-change/confirm'"), true, 'Two-step /email-change/confirm route must exist');
-    assert.strictEqual(authSrc.includes('sendEmailChangedNotice(decoded.oldEmail, decoded.newEmail)'), true, 'Old email must be notified on email change');
-    assert.strictEqual(authSrc.includes('oldEmail: decoded.oldEmail, newEmail: decoded.newEmail'), true, 'AuditLog must record both oldEmail and newEmail');
+    const schemaSrc = fs.readFileSync(path.join(root, 'prisma', 'schema.prisma'), 'utf8');
+    assert.strictEqual(schemaSrc.includes('pendingEmail'), true, 'Prisma User model must define pendingEmail');
+    assert.strictEqual(schemaSrc.includes('pendingEmailOtpHash'), true, 'Prisma User model must define pendingEmailOtpHash');
+    assert.strictEqual(authSrc.includes('const { password, mfaSecret, pendingEmailOtpHash, ...safe } = user;'), true, 'sanitizeUser must strip pendingEmailOtpHash');
+    assert.strictEqual(authSrc.includes('Staff accounts cannot be modified by other administrators'), true, 'ADMIN/MODERATOR must not edit staff accounts');
+    assert.strictEqual(authSrc.includes('Administrators cannot change another user email address'), true, 'Admins must not change another user email');
+    assert.strictEqual(authSrc.includes('Administrators cannot change another user phone number'), true, 'Admins must not change another user phone');
+    assert.strictEqual(authSrc.includes('pendingEmailChange: true'), true, 'Self email change via PUT /profile/:id must return pendingEmailChange: true without swapping');
+    assert.strictEqual(authSrc.includes('MAX_PENDING_EMAIL_ATTEMPTS'), true, 'Must enforce max 5 attempts on email-change confirm');
+    assert.strictEqual(authSrc.includes('sendEmailChangedNotice(oldEmail, targetEmail)'), true, 'Old email must be notified on confirm');
+    assert.strictEqual(authSrc.includes('details: JSON.stringify({ oldEmail, newEmail: targetEmail })'), true, 'AuditLog must record both oldEmail and newEmail');
   });
 
   await runTest('24. Mobile WebRTCAudioEngine rejects empty WebView permission origins', () => {

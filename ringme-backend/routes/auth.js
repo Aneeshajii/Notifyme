@@ -136,9 +136,13 @@ const googleOAuthClient = new OAuth2Client();
 
 const sanitizeUser = (user) => {
     if (!user || typeof user !== 'object') return user;
-    const { password, mfaSecret, ...safe } = user;
+    const { password, mfaSecret, pendingEmailOtpHash, ...safe } = user;
     return safe;
 };
+
+const STAFF_ROLES = new Set(['MASTER_ADMIN', 'ADMIN', 'MODERATOR']);
+const MAX_PENDING_EMAIL_ATTEMPTS = 5;
+const PENDING_EMAIL_RESEND_COOLDOWN_MS = 60 * 1000;
 
 const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000, // 15 minutes
@@ -1580,36 +1584,199 @@ router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (r
   }
 });
 
+// Shared helper to start a verified two-step pending email change for the account owner
+async function initiatePendingEmailChange(user, newEmail, reauthOpts = {}) {
+  const { currentPassword, mfaCode, oldEmailOtp } = reauthOpts;
+  const normalizedNewEmail = typeof newEmail === 'string' ? newEmail.toLowerCase().trim() : '';
+  if (!normalizedNewEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedNewEmail)) {
+    const err = new Error('A valid new email address is required.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const oldEmail = String(user.email || '').toLowerCase().trim();
+  if (normalizedNewEmail === oldEmail) {
+    const err = new Error('New email must be different from your current email.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  // Prevent Master Admin lockout unless MASTER_ADMIN_USER_ID is configured
+  if (user.role === 'MASTER_ADMIN' && !MASTER_ADMIN_USER_ID) {
+    const err = new Error('Configure MASTER_ADMIN_USER_ID before changing the Master Admin email address.');
+    err.statusCode = 403;
+    throw err;
+  }
+
+  // Per-user resend cooldown (60 seconds)
+  if (user.pendingEmailLastSentAt && (Date.now() - new Date(user.pendingEmailLastSentAt).getTime()) < PENDING_EMAIL_RESEND_COOLDOWN_MS) {
+    const waitSecs = Math.ceil((PENDING_EMAIL_RESEND_COOLDOWN_MS - (Date.now() - new Date(user.pendingEmailLastSentAt).getTime())) / 1000);
+    const err = new Error(`Please wait ${waitSecs}s before requesting another email-change code.`);
+    err.statusCode = 429;
+    throw err;
+  }
+
+  // 1. Re-authenticate the owner
+  if (user.password) {
+    if (!currentPassword || typeof currentPassword !== 'string') {
+      const err = new Error('Current password is required to change your email address.');
+      err.statusCode = 401;
+      throw err;
+    }
+    const validPass = await argon2.verify(user.password, currentPassword);
+    if (!validPass) {
+      const err = new Error('Current password is incorrect.');
+      err.statusCode = 401;
+      throw err;
+    }
+  } else {
+    if (!oldEmailOtp) {
+      const err = new Error('Verification code sent to your current email is required.');
+      err.statusCode = 401;
+      throw err;
+    }
+    if (checkOtpAttempts('email_change_reauth', user.id).locked) {
+      const err = new Error('Too many invalid attempts. Please request a new code.');
+      err.statusCode = 429;
+      throw err;
+    }
+    const reauthRecord = await prisma.otpVerification.findFirst({
+      where: { userId: user.id, phone: 'email_change_reauth', expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: 'desc' }
+    });
+    if (!reauthRecord || !verifyHashedOtp(reauthRecord.otp, 'email_change_reauth', user.id, String(oldEmailOtp).trim(), JWT_SECRET)) {
+      recordOtpFailure('email_change_reauth', user.id);
+      const err = new Error('Invalid or expired verification code for your current email.');
+      err.statusCode = 401;
+      throw err;
+    }
+    clearOtpFailures('email_change_reauth', user.id);
+    await prisma.otpVerification.deleteMany({ where: { userId: user.id, phone: 'email_change_reauth' } });
+  }
+
+  // 2. If MFA is enabled, also require a valid TOTP code
+  if (user.mfaEnabled && user.mfaSecret) {
+    if (!mfaCode) {
+      const err = new Error('MFA verification code is required to change your email address.');
+      err.statusCode = 401;
+      throw err;
+    }
+    const decryptedSecret = decryptSecret(user.mfaSecret);
+    const trimmedCode = String(mfaCode).trim();
+    const verifyResult = await otplib.verify({ token: trimmedCode, secret: decryptedSecret });
+    if (!verifyResult || !verifyResult.valid) {
+      const err = new Error('Invalid MFA verification code.');
+      err.statusCode = 401;
+      throw err;
+    }
+    const freshTotp = await consumeMfaTotpReplay(user.id, trimmedCode);
+    if (!freshTotp) {
+      const err = new Error('This MFA code was already used. Please wait for the next code.');
+      err.statusCode = 401;
+      throw err;
+    }
+  }
+
+  // 3. Ensure newEmail is unused (case-insensitive)
+  const conflict = await prisma.user.findFirst({
+    where: { email: { equals: normalizedNewEmail, mode: 'insensitive' }, id: { not: user.id } },
+    select: { id: true }
+  });
+  if (conflict) {
+    const err = new Error('This email address is already registered to another account.');
+    err.statusCode = 409;
+    throw err;
+  }
+
+  // 4. Generate OTP, store pendingEmail* fields on User (do NOT swap email yet), and email OTP to new address
+  const newOtp = generateSecureOtp(6);
+  const otpHash = hashOtp('email_change_new', `${user.id}:${normalizedNewEmail}`, newOtp, JWT_SECRET);
+  const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+  const mailRes = await sendEmailChangeOtpEmail(normalizedNewEmail, newOtp);
+  if (!mailRes || !mailRes.success) {
+    const err = new Error('Unable to deliver verification code to the new email address. Please retry.');
+    err.statusCode = 503;
+    throw err;
+  }
+
+  const updatedUser = await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      pendingEmail: normalizedNewEmail,
+      pendingEmailOtpHash: otpHash,
+      pendingEmailExpiresAt: expiresAt,
+      pendingEmailAttempts: 0,
+      pendingEmailLastSentAt: new Date()
+    },
+    include: { subscription: true, tags: true }
+  });
+
+  return { updatedUser, pendingEmail: normalizedNewEmail };
+}
+
 // PUT /api/auth/profile/:id
-// Update user profile fields
+// Update user profile fields (self or authorized admin with strict staff & credential protections)
 router.put('/profile/:id', verifyToken, async (req, res) => {
   try {
+    const isSelf = String(req.user.id) === String(req.params.id);
     const isAdmin = req.user.role === 'MASTER_ADMIN' || req.user.role === 'ADMIN';
-    if (req.user.id !== req.params.id && !isAdmin) {
+    if (!isSelf && !isAdmin) {
       return res.status(403).json({ message: 'Forbidden: Cannot update another user profile.' });
     }
+
     const existingUser = await prisma.user.findUnique({ where: { id: req.params.id } });
     if (!existingUser) {
       return res.status(404).json({ message: 'User not found.' });
     }
 
-    const { name, lastName, email, phone, address, pincode, city, state } = req.body || {};
-    const updatePayload = {};
+    // ADMIN / MODERATOR can NEVER edit MASTER_ADMIN or any other staff account
+    if (!isSelf && req.user.role !== 'MASTER_ADMIN' && STAFF_ROLES.has(existingUser.role)) {
+      return res.status(403).json({ message: 'Forbidden: Staff accounts cannot be modified by other administrators.' });
+    }
 
-    // Never allow direct email swaps on profile update (blocks ADMIN takeover & typo lockouts)
-    if (email !== undefined && email !== null && String(email).trim() !== '') {
-      const normalizedEmail = String(email).toLowerCase().trim();
-      const currentEmail = String(existingUser.email || '').toLowerCase().trim();
-      if (normalizedEmail !== currentEmail) {
-        return res.status(403).json({
-          message: 'Email cannot be changed directly via profile update. Use the verified email-change flow (/api/auth/email-change/request).'
-        });
+    const {
+      name,
+      lastName,
+      email,
+      phone,
+      password,
+      address,
+      pincode,
+      city,
+      state,
+      currentPassword,
+      mfaCode,
+      oldEmailOtp
+    } = req.body || {};
+
+    const currentEmail = String(existingUser.email || '').toLowerCase().trim();
+    const requestedEmail = (email !== undefined && email !== null && String(email).trim() !== '')
+      ? String(email).toLowerCase().trim()
+      : null;
+    const isEmailChangeRequested = Boolean(requestedEmail && requestedEmail !== currentEmail);
+
+    // Admins editing other users may NEVER change email, phone, or password
+    if (!isSelf) {
+      if (isEmailChangeRequested) {
+        return res.status(403).json({ message: 'Forbidden: Administrators cannot change another user email address.' });
+      }
+      if (password !== undefined) {
+        return res.status(403).json({ message: 'Forbidden: Administrators cannot modify another user password.' });
+      }
+      if (phone !== undefined) {
+        const normalizedPhone = phone === null ? '' : String(phone).trim();
+        const existingPhone = existingUser.phone ? String(existingUser.phone).trim() : '';
+        if (normalizedPhone !== existingPhone) {
+          return res.status(403).json({ message: 'Forbidden: Administrators cannot change another user phone number.' });
+        }
       }
     }
 
+    const updatePayload = {};
     if (name !== undefined) updatePayload.name = name;
     if (lastName !== undefined) updatePayload.lastName = lastName;
-    if (phone !== undefined) {
+    if (isSelf && phone !== undefined) {
       const normalizedPhone = phone === null ? '' : String(phone).trim();
       const existingPhone = existingUser.phone ? String(existingUser.phone).trim() : '';
       updatePayload.phone = normalizedPhone || null;
@@ -1622,26 +1789,51 @@ router.put('/profile/:id', verifyToken, async (req, res) => {
     if (city !== undefined) updatePayload.city = city;
     if (state !== undefined) updatePayload.state = state;
 
-    const updatedUser = await prisma.user.update({
-      where: { id: req.params.id },
-      data: updatePayload,
-      include: { subscription: true, tags: true }
-    });
+    let updatedUser = existingUser;
+    if (Object.keys(updatePayload).length > 0) {
+      updatedUser = await prisma.user.update({
+        where: { id: req.params.id },
+        data: updatePayload,
+        include: { subscription: true, tags: true }
+      });
+    }
+
+    // Self email change: keep PUT /profile/:id compatible by initiating pendingEmail OTP without swapping email yet
+    let pendingEmailChange = false;
+    let pendingEmail = null;
+    if (isSelf && isEmailChangeRequested) {
+      try {
+        const pendingRes = await initiatePendingEmailChange(updatedUser, requestedEmail, {
+          currentPassword,
+          mfaCode,
+          oldEmailOtp
+        });
+        updatedUser = pendingRes.updatedUser;
+        pendingEmailChange = true;
+        pendingEmail = pendingRes.pendingEmail;
+      } catch (emailErr) {
+        return res.status(emailErr.statusCode || 400).json({ message: emailErr.message });
+      }
+    }
 
     const io = req.app.get('io');
     if (io) io.to(`user-room-${req.params.id}`).emit('account-updated');
 
     await prisma.auditLog.create({
-        data: {
-            adminId: req.user.id,
-            action: 'PROFILE_UPDATED',
-            entityId: req.params.id,
-            ipAddress: req.ip || req.socket.remoteAddress
-        }
+      data: {
+        adminId: req.user.id,
+        action: pendingEmailChange ? 'EMAIL_CHANGE_REQUESTED' : 'PROFILE_UPDATED',
+        entityId: req.params.id,
+        details: pendingEmailChange ? JSON.stringify({ oldEmail: currentEmail, pendingEmail }) : undefined,
+        ipAddress: req.ip || req.socket.remoteAddress
+      }
     });
 
     res.json({
-      message: 'Profile updated successfully',
+      message: pendingEmailChange
+        ? 'A 6-digit confirmation code has been sent to your new email address. Enter it to complete the change.'
+        : 'Profile updated successfully',
+      ...(pendingEmailChange ? { pendingEmailChange: true, pendingEmail } : {}),
       user: sanitizeUser(updatedUser)
     });
   } catch (error) {
@@ -1654,7 +1846,7 @@ router.put('/profile/:id', verifyToken, async (req, res) => {
 router.post('/email-change/request-reauth-otp', verifyToken, authLimiter, async (req, res) => {
   try {
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
-    if (!user) return res.status(404).json({ error: 'User not found.' });
+    if (!user) return res.status(404).json({ message: 'User not found.' });
 
     const otp = generateSecureOtp(6);
     const otpHash = hashOtp('email_change_reauth', user.id, otp, JWT_SECRET);
@@ -1670,171 +1862,116 @@ router.post('/email-change/request-reauth-otp', verifyToken, authLimiter, async 
 
     const mailRes = await sendEmailChangeOtpEmail(user.email, otp);
     if (!mailRes || !mailRes.success) {
-      return res.status(503).json({ error: 'Unable to send verification code right now. Please try again shortly.' });
+      return res.status(503).json({ message: 'Unable to send verification code right now. Please try again shortly.' });
     }
     res.json({ message: 'A re-authentication code has been sent to your current email address.' });
   } catch (error) {
     console.error('Email change reauth OTP error:', error);
-    res.status(500).json({ error: safeErrorMessage(error, 'Failed to send re-authentication code.') });
+    res.status(500).json({ message: safeErrorMessage(error, 'Failed to send re-authentication code.') });
   }
 });
 
-// POST /api/auth/email-change/request (Step 1: owner-only, requires re-auth, sends OTP to new email without swapping yet)
+// POST /api/auth/email-change/request (Step 1: owner-only, requires re-auth, stores pendingEmail + hashed OTP)
 router.post('/email-change/request', verifyToken, authLimiter, async (req, res) => {
   try {
     const { newEmail, currentPassword, mfaCode, oldEmailOtp } = req.body || {};
-    const normalizedNewEmail = typeof newEmail === 'string' ? newEmail.toLowerCase().trim() : '';
-    if (!normalizedNewEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedNewEmail)) {
-      return res.status(400).json({ error: 'A valid new email address is required.' });
-    }
-
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
-    if (!user) return res.status(404).json({ error: 'User not found.' });
+    if (!user) return res.status(404).json({ message: 'User not found.' });
 
-    const oldEmail = String(user.email || '').toLowerCase().trim();
-    if (normalizedNewEmail === oldEmail) {
-      return res.status(400).json({ error: 'New email must be different from your current email.' });
-    }
-
-    // Prevent Master Admin self-lockout unless MASTER_ADMIN_USER_ID is configured
-    if (user.role === 'MASTER_ADMIN' && !MASTER_ADMIN_USER_ID) {
-      return res.status(403).json({ error: 'Configure MASTER_ADMIN_USER_ID before changing the Master Admin email address.' });
-    }
-
-    // 1. Re-authenticate the owner
-    if (user.password) {
-      if (!currentPassword || typeof currentPassword !== 'string') {
-        return res.status(401).json({ error: 'Current password is required to change your email address.' });
-      }
-      const validPass = await argon2.verify(user.password, currentPassword);
-      if (!validPass) {
-        return res.status(401).json({ error: 'Current password is incorrect.' });
-      }
-    } else {
-      // Passwordless Google/Apple account: require OTP sent to current email
-      if (!oldEmailOtp) {
-        return res.status(401).json({ error: 'Verification code sent to your current email is required.' });
-      }
-      if (checkOtpAttempts('email_change_reauth', user.id).locked) {
-        return res.status(429).json({ error: 'Too many invalid attempts. Please request a new code.' });
-      }
-      const reauthRecord = await prisma.otpVerification.findFirst({
-        where: { userId: user.id, phone: 'email_change_reauth', expiresAt: { gt: new Date() } },
-        orderBy: { createdAt: 'desc' }
-      });
-      if (!reauthRecord || !verifyHashedOtp(reauthRecord.otp, 'email_change_reauth', user.id, String(oldEmailOtp).trim(), JWT_SECRET)) {
-        recordOtpFailure('email_change_reauth', user.id);
-        return res.status(401).json({ error: 'Invalid or expired verification code for your current email.' });
-      }
-      clearOtpFailures('email_change_reauth', user.id);
-      await prisma.otpVerification.deleteMany({ where: { userId: user.id, phone: 'email_change_reauth' } });
-    }
-
-    // 2. If MFA is enabled, also require a valid TOTP code
-    if (user.mfaEnabled && user.mfaSecret) {
-      if (!mfaCode) {
-        return res.status(401).json({ error: 'MFA verification code is required to change your email address.' });
-      }
-      const decryptedSecret = decryptSecret(user.mfaSecret);
-      const trimmedCode = String(mfaCode).trim();
-      const verifyResult = await otplib.verify({ token: trimmedCode, secret: decryptedSecret });
-      if (!verifyResult || !verifyResult.valid) {
-        return res.status(401).json({ error: 'Invalid MFA verification code.' });
-      }
-      const freshTotp = await consumeMfaTotpReplay(user.id, trimmedCode);
-      if (!freshTotp) {
-        return res.status(401).json({ error: 'This MFA code was already used. Please wait for the next code.' });
-      }
-    }
-
-    // 3. Ensure newEmail is not already taken
-    const conflict = await prisma.user.findFirst({
-      where: { email: { equals: normalizedNewEmail, mode: 'insensitive' }, id: { not: user.id } },
-      select: { id: true }
+    const { updatedUser, pendingEmail } = await initiatePendingEmailChange(user, newEmail, {
+      currentPassword,
+      mfaCode,
+      oldEmailOtp
     });
-    if (conflict) {
-      return res.status(409).json({ error: 'This email address is already registered to another account.' });
-    }
-
-    // 4. Issue signed pending email-change token & send OTP to newEmail (never swap email before confirmation)
-    const newOtp = generateSecureOtp(6);
-    const otpHash = hashOtp('email_change_new', `${user.id}:${normalizedNewEmail}`, newOtp, JWT_SECRET);
-    clearOtpFailures('email_change_new', `${user.id}:${normalizedNewEmail}`);
-
-    const emailChangeToken = jwt.sign(
-      { userId: user.id, oldEmail, newEmail: normalizedNewEmail, otpHash, tokenType: 'email_change' },
-      JWT_SECRET,
-      { expiresIn: '15m' }
-    );
-
-    const mailRes = await sendEmailChangeOtpEmail(normalizedNewEmail, newOtp);
-    if (!mailRes || !mailRes.success) {
-      return res.status(503).json({ error: 'Unable to deliver verification code to the new email address. Please retry.' });
-    }
 
     res.json({
+      pendingEmailChange: true,
+      pendingEmail,
       message: 'A 6-digit confirmation code has been sent to your new email address. Enter it to complete the change.',
-      emailChangeToken
+      user: sanitizeUser(updatedUser)
     });
   } catch (error) {
-    console.error('Email change request error:', error);
-    res.status(500).json({ error: safeErrorMessage(error, 'Failed to initiate email change.') });
+    const status = error.statusCode || 500;
+    if (status >= 500) console.error('Email change request error:', error);
+    res.status(status).json({
+      message: status >= 500 ? safeErrorMessage(error, 'Failed to initiate email change.') : error.message
+    });
   }
 });
 
-// POST /api/auth/email-change/confirm (Step 2: verify OTP on new email, swap atomically, notify old email, revoke other sessions, log old & new emails)
+// POST /api/auth/email-change/confirm (Step 2: verify { otp } against DB pendingEmail*, swap email, revoke other sessions, notify old email)
 router.post('/email-change/confirm', verifyToken, loginLimiter, async (req, res) => {
   try {
-    const { emailChangeToken, otp, currentRefreshToken } = req.body || {};
-    if (!emailChangeToken || !otp) {
-      return res.status(400).json({ error: 'emailChangeToken and otp are required.' });
-    }
-
-    let decoded;
-    try {
-      decoded = jwt.verify(emailChangeToken, JWT_SECRET);
-    } catch {
-      return res.status(400).json({ error: 'Invalid or expired email-change request. Please start again.' });
-    }
-
-    if (decoded.tokenType !== 'email_change' || String(decoded.userId) !== String(req.user.id)) {
-      return res.status(403).json({ error: 'Unauthorized email-change token.' });
+    const { otp, currentRefreshToken } = req.body || {};
+    if (!otp || typeof otp !== 'string' || !otp.trim()) {
+      return res.status(400).json({ message: 'Verification OTP is required.' });
     }
 
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
-    if (!user) return res.status(404).json({ error: 'User not found.' });
+    if (!user) return res.status(404).json({ message: 'User not found.' });
 
-    const currentEmail = String(user.email || '').toLowerCase().trim();
-    if (currentEmail !== decoded.oldEmail) {
-      return res.status(409).json({ error: 'Account email has already changed. Please start a new request.' });
+    if (!user.pendingEmail || !user.pendingEmailOtpHash || !user.pendingEmailExpiresAt) {
+      return res.status(400).json({ message: 'No pending email change found. Please request a new email change.' });
     }
 
-    const attemptKey = `${user.id}:${decoded.newEmail}`;
-    if (checkOtpAttempts('email_change_new', attemptKey).locked) {
-      return res.status(429).json({ error: 'Too many invalid attempts. Please start a new email-change request.' });
+    if (new Date(user.pendingEmailExpiresAt) <= new Date()) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { pendingEmail: null, pendingEmailOtpHash: null, pendingEmailExpiresAt: null, pendingEmailAttempts: 0 }
+      });
+      return res.status(400).json({ message: 'Email change verification code has expired. Please start again.' });
     }
 
-    if (!verifyHashedOtp(decoded.otpHash, 'email_change_new', attemptKey, String(otp).trim(), JWT_SECRET)) {
-      recordOtpFailure('email_change_new', attemptKey);
-      return res.status(400).json({ error: 'Invalid verification code.' });
+    if ((user.pendingEmailAttempts || 0) >= MAX_PENDING_EMAIL_ATTEMPTS) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { pendingEmail: null, pendingEmailOtpHash: null, pendingEmailExpiresAt: null, pendingEmailAttempts: 0 }
+      });
+      return res.status(429).json({ message: 'Too many invalid verification attempts. Please start a new email-change request.' });
     }
-    clearOtpFailures('email_change_new', attemptKey);
 
+    const oldEmail = String(user.email || '').toLowerCase().trim();
+    const targetEmail = String(user.pendingEmail).toLowerCase().trim();
+    const attemptKey = `${user.id}:${targetEmail}`;
+
+    if (!verifyHashedOtp(user.pendingEmailOtpHash, 'email_change_new', attemptKey, otp.trim(), JWT_SECRET)) {
+      const nextAttempts = (user.pendingEmailAttempts || 0) + 1;
+      await prisma.user.update({
+        where: { id: user.id },
+        data: nextAttempts >= MAX_PENDING_EMAIL_ATTEMPTS
+          ? { pendingEmail: null, pendingEmailOtpHash: null, pendingEmailExpiresAt: null, pendingEmailAttempts: 0 }
+          : { pendingEmailAttempts: nextAttempts }
+      });
+      return res.status(nextAttempts >= MAX_PENDING_EMAIL_ATTEMPTS ? 429 : 400).json({
+        message: nextAttempts >= MAX_PENDING_EMAIL_ATTEMPTS
+          ? 'Too many invalid verification attempts. Please start a new email-change request.'
+          : 'Invalid verification code.'
+      });
+    }
+
+    // Verify new email is still unused (case-insensitive)
     const conflict = await prisma.user.findFirst({
-      where: { email: { equals: decoded.newEmail, mode: 'insensitive' }, id: { not: user.id } },
+      where: { email: { equals: targetEmail, mode: 'insensitive' }, id: { not: user.id } },
       select: { id: true }
     });
     if (conflict) {
-      return res.status(409).json({ error: 'This email address is already in use.' });
+      return res.status(409).json({ message: 'This email address is already in use.' });
     }
 
     const updatedUser = await prisma.user.update({
       where: { id: user.id },
-      data: { email: decoded.newEmail, emailVerified: true },
+      data: {
+        email: targetEmail,
+        emailVerified: true,
+        pendingEmail: null,
+        pendingEmailOtpHash: null,
+        pendingEmailExpiresAt: null,
+        pendingEmailAttempts: 0
+      },
       include: { subscription: true, tags: true }
     });
 
-    // Revoke all other sessions (keep current session alive if caller supplied currentRefreshToken)
+    // Delete all sessions except the current one (if currentRefreshToken provided)
     await prisma.session.deleteMany({
       where: {
         userId: user.id,
@@ -1844,16 +1981,16 @@ router.post('/email-change/confirm', verifyToken, loginLimiter, async (req, res)
       }
     });
 
-    // Notify the OLD email address about the change
-    sendEmailChangedNotice(decoded.oldEmail, decoded.newEmail).catch(() => {});
+    // Notify the OLD email address
+    sendEmailChangedNotice(oldEmail, targetEmail).catch(() => {});
 
-    // Record both old and new email in AuditLog for full traceability
+    // Record both old and new email in AuditLog
     await prisma.auditLog.create({
       data: {
         adminId: user.id,
         action: 'USER_EMAIL_CHANGED',
         entityId: user.id,
-        details: JSON.stringify({ oldEmail: decoded.oldEmail, newEmail: decoded.newEmail }),
+        details: JSON.stringify({ oldEmail, newEmail: targetEmail }),
         ipAddress: req.ip || req.socket.remoteAddress
       }
     });
@@ -1867,7 +2004,7 @@ router.post('/email-change/confirm', verifyToken, loginLimiter, async (req, res)
     });
   } catch (error) {
     console.error('Email change confirm error:', error);
-    res.status(500).json({ error: safeErrorMessage(error, 'Failed to confirm email change.') });
+    res.status(500).json({ message: safeErrorMessage(error, 'Failed to confirm email change.') });
   }
 });
 

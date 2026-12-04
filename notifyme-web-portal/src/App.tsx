@@ -278,6 +278,15 @@ function App() {
   // Profile Form State
   const [profileData, setProfileData] = useState<Partial<UserType>>({});
   const [isSaving, setIsSaving] = useState(false);
+  const [showEmailChangeBox, setShowEmailChangeBox] = useState(false);
+  const [emailChangeStep, setEmailChangeStep] = useState<'request' | 'confirm'>('request');
+  const [newEmailInput, setNewEmailInput] = useState('');
+  const [emailCurrentPassword, setEmailCurrentPassword] = useState('');
+  const [emailOldOtp, setEmailOldOtp] = useState('');
+  const [emailMfaCode, setEmailMfaCode] = useState('');
+  const [emailNewOtp, setEmailNewOtp] = useState('');
+  const [emailChangeBusy, setEmailChangeBusy] = useState(false);
+  const [emailChangeStatus, setEmailChangeStatus] = useState('');
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
@@ -1107,11 +1116,81 @@ function urlBase64ToUint8Array(base64String: string) {
       const mergedUser = { ...user, ...res.data.user, tags: res.data.user?.tags || user.tags };
       setUser(mergedUser);
       setProfileData(mergedUser);
-      alert("Profile saved successfully!");
-    } catch (error) {
-      alert("Failed to save profile.");
+      if (res.data?.pendingEmailChange) {
+        setEmailChangeStep('confirm');
+        setShowEmailChangeBox(true);
+        setEmailChangeStatus(res.data.message || 'Enter the 6-digit code sent to your new email.');
+      } else {
+        alert("Profile saved successfully!");
+      }
+    } catch (error: any) {
+      alert(error?.response?.data?.message || "Failed to save profile.");
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleRequestOldEmailReauthOtp = async () => {
+    setEmailChangeBusy(true);
+    setEmailChangeStatus('');
+    try {
+      const res = await axios.post(`${API_BASE}/auth/email-change/request-reauth-otp`);
+      setEmailChangeStatus(res.data?.message || 'Verification code sent to your current email.');
+    } catch (err: any) {
+      setEmailChangeStatus(err?.response?.data?.message || 'Failed to send code to current email.');
+    } finally {
+      setEmailChangeBusy(false);
+    }
+  };
+
+  const handleRequestEmailChange = async () => {
+    if (!newEmailInput.trim()) return;
+    setEmailChangeBusy(true);
+    setEmailChangeStatus('');
+    try {
+      const res = await axios.post(`${API_BASE}/auth/email-change/request`, {
+        newEmail: newEmailInput.trim(),
+        currentPassword: emailCurrentPassword || undefined,
+        oldEmailOtp: emailOldOtp || undefined,
+        mfaCode: emailMfaCode || undefined
+      });
+      setEmailChangeStep('confirm');
+      setEmailChangeStatus(res.data?.message || 'Enter the 6-digit code sent to your new email address.');
+    } catch (err: any) {
+      setEmailChangeStatus(err?.response?.data?.message || 'Could not start email change.');
+    } finally {
+      setEmailChangeBusy(false);
+    }
+  };
+
+  const handleConfirmEmailChange = async () => {
+    if (!emailNewOtp.trim()) return;
+    setEmailChangeBusy(true);
+    setEmailChangeStatus('');
+    try {
+      const currentRefreshToken = localStorage.getItem('refreshToken') || undefined;
+      const res = await axios.post(`${API_BASE}/auth/email-change/confirm`, {
+        otp: emailNewOtp.trim(),
+        currentRefreshToken
+      });
+      if (res.data?.user && user) {
+        const mergedUser = { ...user, ...res.data.user, tags: res.data.user?.tags || user.tags };
+        setUser(mergedUser);
+        setProfileData(mergedUser);
+      }
+      setShowEmailChangeBox(false);
+      setEmailChangeStep('request');
+      setNewEmailInput('');
+      setEmailCurrentPassword('');
+      setEmailOldOtp('');
+      setEmailMfaCode('');
+      setEmailNewOtp('');
+      setEmailChangeStatus('');
+      alert(res.data?.message || 'Email address updated successfully!');
+    } catch (err: any) {
+      setEmailChangeStatus(err?.response?.data?.message || 'Invalid verification code.');
+    } finally {
+      setEmailChangeBusy(false);
     }
   };
 
@@ -1480,17 +1559,24 @@ function urlBase64ToUint8Array(base64String: string) {
                     <div className="form-group">
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
                             <label style={{ margin: 0, color: '#475569', fontWeight: 'bold' }}>Email Address</label>
-                            <span style={{ fontSize: '12px', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                🔒 Permanent
-                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowEmailChangeBox(!showEmailChangeBox);
+                                setEmailChangeStep('request');
+                                setEmailChangeStatus('');
+                              }}
+                              style={{ background: 'none', border: 'none', color: '#4f46e5', fontWeight: 600, fontSize: '12px', cursor: 'pointer', padding: 0 }}
+                            >
+                              {showEmailChangeBox ? 'Cancel' : 'Change Email'}
+                            </button>
                         </div>
-                        <div title="Email address cannot be changed once created." style={{ position: 'relative', width: '100%' }}>
+                        <div style={{ position: 'relative', width: '100%' }}>
                             <input 
                               type="email" 
                               value={user?.email || profileData.email || ''} 
                               disabled 
                               readOnly 
-                              title="Email address cannot be changed once created." 
                               style={{ 
                                 width: '100%', 
                                 padding: '12px 16px', 
@@ -1503,9 +1589,83 @@ function urlBase64ToUint8Array(base64String: string) {
                               }} 
                             />
                         </div>
-                        <span style={{ display: 'block', fontSize: '12px', color: '#94a3b8', marginTop: '6px' }}>
-                            Email address is permanently linked to your account and cannot be modified.
-                        </span>
+                        {showEmailChangeBox && (
+                          <div style={{ marginTop: '10px', padding: '14px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            {emailChangeStep === 'request' ? (
+                              <>
+                                <input
+                                  type="email"
+                                  placeholder="New email address"
+                                  value={newEmailInput}
+                                  onChange={(e) => setNewEmailInput(e.target.value)}
+                                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+                                />
+                                <input
+                                  type="password"
+                                  placeholder="Current password (if set)"
+                                  value={emailCurrentPassword}
+                                  onChange={(e) => setEmailCurrentPassword(e.target.value)}
+                                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+                                />
+                                <div style={{ display: 'flex', gap: '8px' }}>
+                                  <input
+                                    type="text"
+                                    placeholder="Or current-email OTP (Google/Apple accounts)"
+                                    value={emailOldOtp}
+                                    onChange={(e) => setEmailOldOtp(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                                    style={{ flex: 1, padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={emailChangeBusy}
+                                    onClick={handleRequestOldEmailReauthOtp}
+                                    style={{ padding: '8px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+                                  >
+                                    Send Code
+                                  </button>
+                                </div>
+                                {(user as any)?.mfaEnabled && (
+                                  <input
+                                    type="text"
+                                    placeholder="6-digit MFA code"
+                                    value={emailMfaCode}
+                                    onChange={(e) => setEmailMfaCode(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+                                  />
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={emailChangeBusy || !newEmailInput.trim()}
+                                  onClick={handleRequestEmailChange}
+                                  style={{ padding: '10px 14px', borderRadius: '8px', border: 'none', background: '#4f46e5', color: '#fff', fontWeight: 600, cursor: 'pointer' }}
+                                >
+                                  {emailChangeBusy ? 'Sending...' : 'Send Verification Code to New Email'}
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <input
+                                  type="text"
+                                  placeholder="Enter 6-digit code sent to new email"
+                                  value={emailNewOtp}
+                                  onChange={(e) => setEmailNewOtp(e.target.value.replace(/[^0-9]/g, '').slice(0, 6))}
+                                  style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={emailChangeBusy || emailNewOtp.trim().length < 6}
+                                  onClick={handleConfirmEmailChange}
+                                  style={{ padding: '10px 14px', borderRadius: '8px', border: 'none', background: '#10b981', color: '#fff', fontWeight: 600, cursor: 'pointer' }}
+                                >
+                                  {emailChangeBusy ? 'Confirming...' : 'Confirm Email Change'}
+                                </button>
+                              </>
+                            )}
+                            {emailChangeStatus && (
+                              <span style={{ fontSize: '12px', color: '#475569' }}>{emailChangeStatus}</span>
+                            )}
+                          </div>
+                        )}
                     </div>
                     <div className="form-group">
                         <label style={{ display: 'block', marginBottom: '8px', color: '#475569', fontWeight: 'bold' }}>Contact Number</label>

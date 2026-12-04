@@ -6,16 +6,25 @@ import { useAuth } from '../../context/AuthContext';
 import { WEB_APP_URL } from '../../constants/config';
 import { useRouter } from 'expo-router';
 import api from '../../services/api';
+import * as SecureStore from 'expo-secure-store';
 import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 
 export default function ProfileScreen() {
-  const { user, logout } = useAuth();
+  const { user, logout, refreshUserData } = useAuth();
   const router = useRouter();
 
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteOtp, setDeleteOtp] = useState('');
   const [isSendingOtp, setIsSendingOtp] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  const [showEmailModal, setShowEmailModal] = useState(false);
+  const [emailStep, setEmailStep] = useState<'request' | 'confirm'>('request');
+  const [newEmail, setNewEmail] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [oldEmailOtp, setOldEmailOtp] = useState('');
+  const [newEmailOtp, setNewEmailOtp] = useState('');
+  const [emailBusy, setEmailBusy] = useState(false);
 
   const handleLogout = useCallback(() => {
     Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
@@ -167,6 +176,25 @@ export default function ProfileScreen() {
             <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
           </ApplePressable>
           
+          <ApplePressable
+            style={styles.menuItem}
+            onPress={() => {
+              setEmailStep('request');
+              setNewEmail('');
+              setCurrentPassword('');
+              setOldEmailOtp('');
+              setNewEmailOtp('');
+              setShowEmailModal(true);
+            }}
+            activeScale={0.98}
+          >
+            <View style={styles.menuIconBox}>
+              <Ionicons name="at-outline" size={20} color="#0f172a" />
+            </View>
+            <Text style={styles.menuText}>Change Email Address</Text>
+            <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
+          </ApplePressable>
+
           <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/contact?from=profile')} activeScale={0.98}>
             <View style={styles.menuIconBox}>
               <Ionicons name="mail-outline" size={20} color="#0f172a" />
@@ -261,6 +289,145 @@ export default function ProfileScreen() {
               onPress={() => setShowDeleteModal(false)}
               disabled={isDeleting}
               activeScale={0.97}
+            >
+              <Text style={styles.cancelDeleteBtnText}>Cancel</Text>
+            </ApplePressable>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      {/* Verified Two-Step Email Change Modal */}
+      <Modal
+        visible={showEmailModal}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={() => !emailBusy && setShowEmailModal(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.deleteModalOverlay}
+        >
+          <View style={styles.deleteModalCard}>
+            <Text style={styles.deleteModalTitle}>Change Email Address</Text>
+            <Text style={styles.deleteModalSubtitle}>
+              {emailStep === 'request'
+                ? 'Enter your new email and verify your identity. Your email will only update after confirming the OTP sent to the new address.'
+                : `Enter the 6-digit verification code sent to ${newEmail}.`}
+            </Text>
+
+            {emailStep === 'request' ? (
+              <>
+                <TextInput
+                  style={[styles.deleteOtpInput, { fontSize: 15, letterSpacing: 0, textAlign: 'left', paddingHorizontal: 14, marginBottom: 10 }]}
+                  placeholder="New email address"
+                  placeholderTextColor="#94a3b8"
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  value={newEmail}
+                  onChangeText={setNewEmail}
+                  editable={!emailBusy}
+                />
+                <TextInput
+                  style={[styles.deleteOtpInput, { fontSize: 15, letterSpacing: 0, textAlign: 'left', paddingHorizontal: 14, marginBottom: 10 }]}
+                  placeholder="Current password (if set)"
+                  placeholderTextColor="#94a3b8"
+                  secureTextEntry
+                  value={currentPassword}
+                  onChangeText={setCurrentPassword}
+                  editable={!emailBusy}
+                />
+                <TextInput
+                  style={[styles.deleteOtpInput, { fontSize: 15, letterSpacing: 2, textAlign: 'center', marginBottom: 8 }]}
+                  placeholder="Or current-email OTP (Google/Apple)"
+                  placeholderTextColor="#94a3b8"
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  value={oldEmailOtp}
+                  onChangeText={(t) => setOldEmailOtp(t.replace(/[^0-9]/g, '').slice(0, 6))}
+                  editable={!emailBusy}
+                />
+                <ApplePressable
+                  style={styles.resendCodeBtn}
+                  disabled={emailBusy}
+                  onPress={async () => {
+                    setEmailBusy(true);
+                    try {
+                      const res = await api.post('/auth/email-change/request-reauth-otp');
+                      Alert.alert('Code Sent', res.data?.message || 'Check your current email inbox.');
+                    } catch (err: any) {
+                      Alert.alert('Error', err?.response?.data?.message || 'Failed to send code.');
+                    } finally {
+                      setEmailBusy(false);
+                    }
+                  }}
+                >
+                  <Text style={styles.resendCodeText}>No password? Send code to current email</Text>
+                </ApplePressable>
+                <ApplePressable
+                  style={[styles.confirmDeleteBtn, { backgroundColor: '#4f46e5' }, (!newEmail.trim() || emailBusy) && styles.confirmDeleteBtnDisabled]}
+                  disabled={!newEmail.trim() || emailBusy}
+                  onPress={async () => {
+                    setEmailBusy(true);
+                    try {
+                      const res = await api.post('/auth/email-change/request', {
+                        newEmail: newEmail.trim(),
+                        currentPassword: currentPassword || undefined,
+                        oldEmailOtp: oldEmailOtp || undefined
+                      });
+                      setEmailStep('confirm');
+                      Alert.alert('Verify New Email', res.data?.message || 'Check your new email inbox for the 6-digit code.');
+                    } catch (err: any) {
+                      Alert.alert('Error', err?.response?.data?.message || 'Unable to start email change.');
+                    } finally {
+                      setEmailBusy(false);
+                    }
+                  }}
+                >
+                  {emailBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.confirmDeleteBtnText}>Send Code to New Email</Text>}
+                </ApplePressable>
+              </>
+            ) : (
+              <>
+                <TextInput
+                  style={styles.deleteOtpInput}
+                  placeholder="000000"
+                  placeholderTextColor="#cbd5e1"
+                  keyboardType="number-pad"
+                  maxLength={6}
+                  value={newEmailOtp}
+                  onChangeText={(t) => setNewEmailOtp(t.replace(/[^0-9]/g, '').slice(0, 6))}
+                  editable={!emailBusy}
+                />
+                <ApplePressable
+                  style={[styles.confirmDeleteBtn, { backgroundColor: '#10b981' }, (newEmailOtp.trim().length < 6 || emailBusy) && styles.confirmDeleteBtnDisabled]}
+                  disabled={newEmailOtp.trim().length < 6 || emailBusy}
+                  onPress={async () => {
+                    setEmailBusy(true);
+                    try {
+                      const currentRefreshToken = await SecureStore.getItemAsync('refreshToken').catch(() => null);
+                      const res = await api.post('/auth/email-change/confirm', {
+                        otp: newEmailOtp.trim(),
+                        currentRefreshToken: currentRefreshToken || undefined
+                      });
+                      await refreshUserData();
+                      setShowEmailModal(false);
+                      Alert.alert('Email Updated', res.data?.message || 'Your email address has been updated.');
+                    } catch (err: any) {
+                      Alert.alert('Verification Failed', err?.response?.data?.message || 'Invalid code.');
+                    } finally {
+                      setEmailBusy(false);
+                    }
+                  }}
+                >
+                  {emailBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.confirmDeleteBtnText}>Confirm New Email</Text>}
+                </ApplePressable>
+              </>
+            )}
+
+            <ApplePressable
+              style={styles.cancelDeleteBtn}
+              onPress={() => setShowEmailModal(false)}
+              disabled={emailBusy}
             >
               <Text style={styles.cancelDeleteBtnText}>Cancel</Text>
             </ApplePressable>

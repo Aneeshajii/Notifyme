@@ -14,6 +14,11 @@ model User {
   id           String    @id @default(uuid())
   email        String    @unique
   emailVerified Boolean   @default(false)
+  pendingEmail          String?
+  pendingEmailOtpHash   String?
+  pendingEmailExpiresAt DateTime?
+  pendingEmailAttempts  Int       @default(0)
+  pendingEmailLastSentAt DateTime?
   password     String?
   name         String?
   lastName     String?
