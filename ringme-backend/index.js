@@ -21,6 +21,12 @@ if (process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
   console.warn('[Security] VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY not configured; web push disabled.');
 }
 
+const LOG_LEVEL = (process.env.LOG_LEVEL || 'info').toLowerCase();
+const isDebugLog = LOG_LEVEL === 'debug';
+const debugLog = (...args) => {
+  if (isDebugLog) console.log(...args);
+};
+
 const app = express();
 
 // Trust upstream proxy hops (1 for Render/Heroku; set TRUST_PROXY_HOPS=2 behind Cloudflare + Render)
@@ -493,7 +499,7 @@ app.set('recordCallEvent', recordCallEvent);
 
 // --- Socket.io WebRTC Signaling ---
 io.on('connection', (socket) => {
-  console.log('Client connected:', socket.id);
+  debugLog('Client connected:', socket.id);
 
   const jwt = require('jsonwebtoken');
   const { JWT_SECRET, isValidAccessTokenPayload, getCachedUserAuth } = require('./middleware/auth');
@@ -505,13 +511,13 @@ io.on('connection', (socket) => {
       const token = typeof payload === 'object' && payload ? payload.token : null;
 
       if (!userId || !token || typeof token !== 'string') {
-        console.log('Unauthenticated attempt to join owner room rejected.');
+        debugLog('Unauthenticated attempt to join owner room rejected.');
         return;
       }
 
       const decoded = jwt.verify(token, JWT_SECRET);
       if (!isValidAccessTokenPayload(decoded) || decoded.id.toString() !== userId.toString()) {
-        console.log(`Unauthorized room join attempt for ${userId}`);
+        debugLog(`Unauthorized room join attempt for ${userId}`);
         return;
       }
 
@@ -520,7 +526,7 @@ io.on('connection', (socket) => {
       const tokenVer = typeof decoded.tokenVersion === 'number' ? decoded.tokenVersion : 0;
       const dbVer = typeof dbUser?.tokenVersion === 'number' ? dbUser.tokenVersion : 0;
       if (!dbUser || (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN') || tokenVer !== dbVer) {
-        console.log(`Blocked, revoked, or missing user rejected for join-owner-room: ${userIdStr}`);
+        debugLog(`Blocked, revoked, or missing user rejected for join-owner-room: ${userIdStr}`);
         return;
       }
 
@@ -531,12 +537,12 @@ io.on('connection', (socket) => {
       if (['MASTER_ADMIN', 'ADMIN', 'MODERATOR'].includes(dbUser.role)) {
         socket.join('admin-room');
       }
-      console.log(`User ${userIdStr} securely joined their rooms for incoming calls and updates (socket: ${socket.id}).`);
+      debugLog(`User ${userIdStr} securely joined their rooms for incoming calls and updates (socket: ${socket.id}).`);
 
       // Resume any active calls if owner was temporarily reconnecting or woke up
       deliverPendingCallsToOwner(socket, userIdStr);
     } catch (e) {
-      console.log('Token verification failed for join-owner-room:', e.message);
+      debugLog('Token verification failed for join-owner-room:', e.message);
     }
   });
 
@@ -560,7 +566,7 @@ io.on('connection', (socket) => {
       socket.join(`user-room-${dbUser.id}`);
       socket.join('admin-room');
     } catch (e) {
-      console.log('Token verification failed for join-admin-room:', e.message);
+      debugLog('Token verification failed for join-admin-room:', e.message);
     }
   });
 
@@ -660,7 +666,7 @@ io.on('connection', (socket) => {
           update: { userId: uId, p256dh: isExpo ? 'expo' : '', auth: isExpo ? 'expo' : '' },
           create: { userId: uId, endpoint: pushToken, p256dh: isExpo ? 'expo' : '', auth: isExpo ? 'expo' : '' }
         });
-        console.log(`[Push Service] Push token registered via authenticated socket for user ${uId}`);
+        debugLog(`[Push Service] Push token registered via authenticated socket for user ${uId}`);
       }
     } catch (err) {
       console.warn('[Push Service] Socket push token registration error:', err.message);
@@ -775,7 +781,7 @@ io.on('connection', (socket) => {
           });
       }
 
-      console.log(`Routing call for tag ${tag.id} (${tag.name}) to owner ${tag.ownerId}`);
+      debugLog(`Routing call for tag ${tag.id} (${tag.name}) to owner ${tag.ownerId}`);
       const ownerIdStr = tag.ownerId.toString();
       const directRoom = io.sockets.adapter.rooms.get(ownerIdStr);
       const userRoom = io.sockets.adapter.rooms.get(`user-room-${ownerIdStr}`);
@@ -957,7 +963,7 @@ io.on('connection', (socket) => {
       console.warn(`[Security] Rejected unauthorized call-answered from socket ${socket.id}`);
       return;
     }
-    console.log(`[VoIP Server] Recipient answered call, notifying caller: ${session.callerSocketId}`);
+    debugLog(`[VoIP Server] Recipient answered call, notifying caller: ${session.callerSocketId}`);
     if (session.ringingTimer) {
       clearTimeout(session.ringingTimer);
       session.ringingTimer = null;
@@ -1029,7 +1035,7 @@ io.on('connection', (socket) => {
       console.warn(`[Security] Rejected unauthorized answer-call from socket ${socket.id}`);
       return;
     }
-    console.log(`[VoIP Server] Answer SDP received, bridging to caller: ${session.callerSocketId}`);
+    debugLog(`[VoIP Server] Answer SDP received, bridging to caller: ${session.callerSocketId}`);
     const signalData = data?.signalData || data;
     if (session.ringingTimer) {
       clearTimeout(session.ringingTimer);
@@ -1097,7 +1103,7 @@ io.on('connection', (socket) => {
       console.warn(`[Security] Rejected unauthorized reject-call from socket ${socket.id}`);
       return;
     }
-    console.log(`Call rejected for caller: ${session.callerSocketId}`);
+    debugLog(`Call rejected for caller: ${session.callerSocketId}`);
     if (!session.logged) {
       if (session.ringingTimer) {
         clearTimeout(session.ringingTimer);
@@ -1190,12 +1196,12 @@ io.on('connection', (socket) => {
   };
 
   socket.on('end-call', async (data) => {
-    console.log(`[VoIP Server] end-call received from socket ${socket.id}:`, data?.callId);
+    debugLog(`[VoIP Server] end-call received from socket ${socket.id}:`, data?.callId);
     await handleTerminateCall(data, null);
   });
 
   socket.on('cancel-call', async (data) => {
-    console.log(`[VoIP Server] cancel-call received from socket ${socket.id}:`, data?.callId);
+    debugLog(`[VoIP Server] cancel-call received from socket ${socket.id}:`, data?.callId);
     await handleTerminateCall(data, 'cancelled');
   });
 
@@ -1295,7 +1301,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('disconnect', async () => {
-    console.log('Client disconnected:', socket.id);
+    debugLog('Client disconnected:', socket.id);
     callOwnerSocketTimestamps.delete(socket.id);
 
     // If disconnected socket was a caller in an active call
@@ -1330,7 +1336,7 @@ io.on('connection', (socket) => {
       const remainingSockets = (userRoom ? userRoom.size : 0) + (directRoom ? directRoom.size : 0);
 
       if (remainingSockets > 0) {
-        console.log(`Owner socket ${socket.id} disconnected, but user ${uStr} still has ${remainingSockets} active sockets. Keeping call session alive.`);
+        debugLog(`Owner socket ${socket.id} disconnected, but user ${uStr} still has ${remainingSockets} active sockets. Keeping call session alive.`);
         return;
       }
 
@@ -1340,7 +1346,7 @@ io.on('connection', (socket) => {
           s.disconnectTimer = setTimeout(async () => {
             const rRoom = io.sockets.adapter.rooms.get(`user-room-${uStr}`);
             if (rRoom && rRoom.size > 0) {
-              console.log(`Owner ${uStr} reconnected during grace period, preserving call ${s.callId}`);
+              debugLog(`Owner ${uStr} reconnected during grace period, preserving call ${s.callId}`);
               return;
             }
             if (!s.logged) {
@@ -1368,6 +1374,43 @@ io.on('connection', (socket) => {
 app.get('/', (req, res) => {
   res.send('RingMe Clone Backend API is running');
 });
+
+// Health Check Endpoint (checks Postgres & Redis with bounded timeouts; exposes zero secrets)
+async function healthCheckHandler(req, res) {
+  const withTimeout = (promise, ms) =>
+    Promise.race([
+      promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))
+    ]);
+
+  let dbStatus = 'down';
+  try {
+    await withTimeout(prisma.$queryRaw`SELECT 1`, 2500);
+    dbStatus = 'ok';
+  } catch {
+    dbStatus = 'down';
+  }
+
+  let redisStatus = 'disabled';
+  if (redis && redis.isEnabled) {
+    try {
+      const pong = await withTimeout(redis.ping(), 1500);
+      redisStatus = pong === 'PONG' ? 'ok' : 'down';
+    } catch {
+      redisStatus = 'down';
+    }
+  }
+
+  const healthy = dbStatus === 'ok' && (redisStatus === 'ok' || redisStatus === 'disabled');
+  return res.status(healthy ? 200 : 503).json({
+    status: healthy ? 'ok' : (dbStatus === 'ok' ? 'degraded' : 'error'),
+    db: dbStatus,
+    redis: redisStatus,
+    uptimeSec: Math.floor(process.uptime())
+  });
+}
+app.get('/health', healthCheckHandler);
+app.get('/api/health', healthCheckHandler);
 
 // App Download & Latest Version Endpoints (configured via environment variables)
 app.get('/api/app/latest', (req, res) => {
@@ -1637,6 +1680,68 @@ if (shouldRunCron) {
 } else {
   console.log('[Cron] Background cron jobs disabled on this instance (set RUN_CRON=true to enable).');
 }
+
+// Global Express error handler (never leaks stack traces or raw internals in production)
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err && typeof err.message === 'string' && err.message.startsWith('CORS origin denied')) {
+    return res.status(403).json({ error: 'Origin not allowed.' });
+  }
+  if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+    return res.status(413).json({ error: 'Request payload too large.' });
+  }
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Malformed JSON request body.' });
+  }
+  const status = Number.isInteger(err?.statusCode || err?.status) && (err.statusCode || err.status) >= 400 && (err.statusCode || err.status) < 600
+    ? (err.statusCode || err.status)
+    : 500;
+  console.error('[ExpressError]', err?.message || err);
+  return res.status(status).json({
+    error: process.env.NODE_ENV === 'production' || status >= 500
+      ? 'An unexpected server error occurred.'
+      : (err?.message || 'Request failed.')
+  });
+});
+
+let isShuttingDown = false;
+async function gracefulShutdown(signal) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  console.log(`[Shutdown] Received ${signal}. Closing HTTP, Socket.IO, Prisma, and Redis cleanly...`);
+
+  for (const timer of cronIntervals) {
+    clearInterval(timer);
+  }
+
+  const forceExitTimer = setTimeout(() => {
+    console.error('[Shutdown] Graceful shutdown timed out after 10s; forcing exit.');
+    process.exit(1);
+  }, 10000);
+  if (typeof forceExitTimer.unref === 'function') forceExitTimer.unref();
+
+  try {
+    await new Promise((resolve) => io.close(() => resolve()));
+  } catch {}
+  try {
+    await new Promise((resolve) => server.close(() => resolve()));
+  } catch {}
+  try {
+    await prisma.$disconnect();
+  } catch {}
+  try {
+    if (redis && typeof redis.quit === 'function' && redis.isEnabled) {
+      await redis.quit();
+    }
+  } catch {}
+
+  clearTimeout(forceExitTimer);
+  console.log('[Shutdown] Clean shutdown complete.');
+  process.exit(0);
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 server.listen(PORT, () => {
   if (shouldRunCron) {

@@ -1004,6 +1004,20 @@ async function runTest(name, fn) {
     assert.strictEqual(scalingDoc.includes('@socket.io/redis-adapter'), true);
   });
 
+  await runTest('54. T19: /health checks Postgres & Redis, graceful SIGTERM/SIGINT shutdown, LOG_LEVEL gating, global Express error handler', () => {
+    const indexSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+    assert.strictEqual(indexSrc.includes("app.get('/health'"), true, 'GET /health must be registered');
+    assert.strictEqual(indexSrc.includes("app.get('/api/health'"), true, 'GET /api/health must be registered');
+    assert.strictEqual(indexSrc.includes('SELECT 1'), true, '/health must verify Postgres connectivity');
+    assert.strictEqual(indexSrc.includes('redis.ping()'), true, '/health must verify Redis connectivity when enabled');
+    assert.strictEqual(indexSrc.includes("process.on('SIGTERM'"), true, 'SIGTERM graceful shutdown handler required');
+    assert.strictEqual(indexSrc.includes('prisma.$disconnect()'), true, 'Graceful shutdown must disconnect Prisma');
+    assert.strictEqual(indexSrc.includes('10000'), true, 'Graceful shutdown must enforce 10s hard exit timer');
+    assert.strictEqual(indexSrc.includes("process.env.LOG_LEVEL || 'info'"), true, 'LOG_LEVEL gating required');
+    assert.strictEqual(indexSrc.includes("debugLog('Client connected:', socket.id)"), true, 'Per-connection socket logs must be gated behind LOG_LEVEL=debug');
+    assert.strictEqual(indexSrc.includes('app.use((err, req, res, next)'), true, 'Global 4-arg Express error handler required');
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();
