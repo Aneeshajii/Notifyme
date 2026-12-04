@@ -4,6 +4,7 @@ const jwt = require('jsonwebtoken');
 const prisma = require('../prismaClient');
 const { verifyToken, requireRole, JWT_SECRET, isValidAccessTokenPayload } = require('../middleware/auth');
 const { blockScannerForOwner } = require('../utils/blockScannerHelper');
+const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
 const rateLimit = require('express-rate-limit');
 const multer = require('multer');
 const path = require('path');
@@ -51,12 +52,34 @@ const messageRateLimiter = rateLimit({
     message: { error: 'You are sending messages too quickly. Please wait a moment.' }
 });
 
-const uploadRateLimiter = rateLimit({
+const uploadRateLimiter = createRedisLimiter({
+    prefix: 'rl:upload:ip:',
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: 15, // Max 15 media uploads per 15 min per IP
-    standardHeaders: true,
-    legacyHeaders: false,
     message: { error: 'Upload rate limit exceeded. Please wait before uploading more media.' }
+});
+
+const uploadTagLimiter = createRedisLimiter({
+    prefix: 'rl:upload:tag:',
+    windowMs: 15 * 60 * 1000,
+    max: 25,
+    keyGenerator: (req) => {
+        const tagKey = (req.headers['x-tag-id'] || req.query?.tagId || '').toString().trim();
+        return tagKey ? `tag:${tagKey}` : ipKeyGenerator(req.ip || '');
+    },
+    message: { error: 'Upload rate limit exceeded for this QR tag. Please wait a few minutes.' }
+});
+
+const uploadScannerLimiter = createRedisLimiter({
+    prefix: 'rl:upload:scanner:',
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    keyGenerator: (req) => {
+        const sc = (req.headers['x-scanner-id'] || req.query?.scannerId || '').toString().trim();
+        const ip = ipKeyGenerator(req.ip || '');
+        return sc ? `scanner:${sc}:${ip}` : ip;
+    },
+    message: { error: 'You have uploaded too many files recently. Please wait before uploading more.' }
 });
 
 const scannerHistoryRateLimiter = rateLimit({
@@ -198,7 +221,7 @@ function hasValidMediaSignature(filePath) {
 }
 
 // POST /api/messages/upload
-router.post('/upload', uploadRateLimiter, authorizeUpload, upload.single('media'), async (req, res) => {
+router.post('/upload', uploadRateLimiter, uploadTagLimiter, uploadScannerLimiter, authorizeUpload, upload.single('media'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });

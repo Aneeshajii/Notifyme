@@ -166,7 +166,8 @@ router.get('/:uuid', qrScanLimiter, async (req, res) => {
         }
     }
 
-    await prisma.auditLog.create({
+    // Non-blocking audit log on public QR scans (ScanHistory records scans authoritatively)
+    prisma.auditLog.create({
         data: {
             adminId: tag.owner.id,
             action: 'QR_SCANNED',
@@ -174,7 +175,7 @@ router.get('/:uuid', qrScanLimiter, async (req, res) => {
             details: JSON.stringify({ scannerId, userAgent: req.headers['user-agent'] }),
             ipAddress: req.ip || req.socket.remoteAddress
         }
-    });
+    }).catch((auditErr) => console.warn('[QR Scan] Audit log skipped:', auditErr.message));
 
     const isOwnerPremium = !!(tag.owner.isPremium && (!tag.owner.premiumExpiresAt || new Date(tag.owner.premiumExpiresAt) >= new Date()));
 

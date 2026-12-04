@@ -751,6 +751,19 @@ async function runTest(name, fn) {
     assert.strictEqual(idxSrc.includes('if (res.statusCode >= 500'), true, 'Production 5xx error sanitizer middleware must be active');
   });
 
+  await runTest('44. T9: Anonymous upload enforces Redis limits per tagId & scannerId and QR scan audit log is non-blocking', () => {
+    const msgSrc = fs.readFileSync(path.join(root, 'routes', 'messages.js'), 'utf8');
+    assert.strictEqual(msgSrc.includes('uploadTagLimiter'), true, 'POST /upload must rate limit per tagId');
+    assert.strictEqual(msgSrc.includes('uploadScannerLimiter'), true, 'POST /upload must rate limit per scannerId');
+    assert.strictEqual(msgSrc.includes("prefix: 'rl:upload:tag:'"), true);
+    assert.strictEqual(msgSrc.includes("prefix: 'rl:upload:scanner:'"), true);
+
+    const tagsSrc = fs.readFileSync(path.join(root, 'routes', 'tags.js'), 'utf8');
+    const getUuidBlock = tagsSrc.slice(tagsSrc.indexOf("router.get('/:uuid'"), tagsSrc.indexOf("router.post('/admin/:tagId/status'"));
+    assert.strictEqual(getUuidBlock.includes('await prisma.auditLog.create'), false, 'Public QR scan audit log must be non-blocking');
+    assert.strictEqual(getUuidBlock.includes('prisma.auditLog.create'), true, 'Public QR scan should still log asynchronously');
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();
