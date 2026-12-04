@@ -975,6 +975,35 @@ async function runTest(name, fn) {
     assert.strictEqual(ticketSrc.includes('prisma.user.findMany'), true, 'GET /tickets must batch-fetch users (no N+1)');
   });
 
+  await runTest('53. T18: ffmpeg concurrency capped to 2 (behavioral), /uploads sets nosniff+attachment, docs/SCALING.md exists', async () => {
+    const { createConcurrencyQueue } = require('../utils/concurrencyQueue');
+    const q = createConcurrencyQueue(2, 5);
+    let active = 0;
+    let maxSeen = 0;
+    const jobs = Array.from({ length: 6 }, (_, i) => q.run(async () => {
+      active += 1;
+      maxSeen = Math.max(maxSeen, active);
+      await new Promise((r) => setTimeout(r, 15));
+      active -= 1;
+      return i;
+    }));
+    const results = await Promise.all(jobs);
+    assert.deepStrictEqual(results, [0, 1, 2, 3, 4, 5]);
+    assert.strictEqual(maxSeen, 2, `Expected max concurrency 2, saw ${maxSeen}`);
+
+    const msgSrc = fs.readFileSync(path.join(root, 'routes', 'messages.js'), 'utf8');
+    assert.strictEqual(msgSrc.includes('createConcurrencyQueue(2'), true, 'messages.js must cap ffmpeg concurrency to 2');
+    assert.strictEqual(msgSrc.includes('finally'), true, 'messages.js must clean up temp files in finally');
+
+    const indexSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+    assert.strictEqual(indexSrc.includes("'X-Content-Type-Options', 'nosniff'"), true, '/uploads must set X-Content-Type-Options: nosniff');
+    assert.strictEqual(indexSrc.includes("'Content-Disposition', 'attachment'"), true, '/uploads must set Content-Disposition: attachment');
+
+    const scalingDoc = fs.readFileSync(path.resolve(root, '..', 'docs', 'SCALING.md'), 'utf8');
+    assert.strictEqual(scalingDoc.includes('Cloudinary'), true);
+    assert.strictEqual(scalingDoc.includes('@socket.io/redis-adapter'), true);
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();

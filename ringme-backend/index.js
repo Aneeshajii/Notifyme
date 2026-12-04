@@ -1415,10 +1415,18 @@ app.use('/api/push', pushRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/announcements', require('./routes/announcements'));
 
-// Serve uploaded profile pictures statically
+// Serve uploaded files statically with hardened non-executable headers
 const path = require('path');
 const fs = require('fs');
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use('/uploads', express.static(path.join(__dirname, 'uploads'), {
+  index: false,
+  dotfiles: 'deny',
+  setHeaders: (res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', 'attachment');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+  }
+}));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // --- Automated Subscription Expiration Job (Batched + Redis-locked) ---

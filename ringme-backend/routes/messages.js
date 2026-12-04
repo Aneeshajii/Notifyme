@@ -5,12 +5,47 @@ const prisma = require('../prismaClient');
 const { verifyToken, requireRole, JWT_SECRET, isValidAccessTokenPayload } = require('../middleware/auth');
 const { blockScannerForOwner } = require('../utils/blockScannerHelper');
 const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
+const { createConcurrencyQueue } = require('../utils/concurrencyQueue');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const ffmpeg = require('fluent-ffmpeg');
 const ffmpegPath = require('@ffmpeg-installer/ffmpeg').path;
 ffmpeg.setFfmpegPath(ffmpegPath);
+
+// Limit simultaneous CPU-intensive audio transcoding jobs to 2 (max 20 queued)
+const ffmpegQueue = createConcurrencyQueue(2, 20);
+const FFMPEG_TIMEOUT_MS = 30 * 1000;
+
+function transcodeToMp3(inputPath, outputPath) {
+    return ffmpegQueue.run(() => new Promise((resolve, reject) => {
+        let settled = false;
+        const cmd = ffmpeg(inputPath)
+            .toFormat('mp3')
+            .audioBitrate('128k')
+            .on('end', () => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve();
+            })
+            .on('error', (err) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                reject(err);
+            });
+
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            try { cmd.kill('SIGKILL'); } catch {}
+            reject(new Error('FFmpeg transcoding timed out'));
+        }, FFMPEG_TIMEOUT_MS);
+
+        cmd.save(outputPath);
+    }));
+}
 
 const os = require('os');
 const cloudinary = require('cloudinary').v2;
@@ -265,37 +300,35 @@ router.post('/upload', uploadRateLimiter, uploadTagLimiter, uploadScannerLimiter
         if (isAudio && !req.file.originalname.match(/\.mp3$/i)) {
             const inputPath = req.file.path;
             const outputPath = inputPath + '.mp3';
-            
-            ffmpeg(inputPath)
-                .toFormat('mp3')
-                .audioBitrate('128k')
-                .on('end', async () => {
-                    try {
-                        const cloudUrl = await uploadToCloudinary(outputPath, true);
-                        fs.unlink(inputPath, () => {}); // Cleanup original file
-                        res.status(200).json({ url: cloudUrl });
-                    } catch (cloudErr) {
-                        res.status(500).json({ error: 'Cloud upload failed. Please check Cloudinary credentials.' });
-                    }
-                })
-                .on('error', async (err) => {
-                    console.error('FFmpeg transcoding error:', err);
-                    // Fallback to original file
-                    try {
-                        const cloudUrl = await uploadToCloudinary(inputPath, true);
-                        res.status(200).json({ url: cloudUrl });
-                    } catch (cloudErr) {
-                        res.status(500).json({ error: 'Cloud upload failed.' });
-                    }
-                })
-                .save(outputPath);
+            try {
+                await transcodeToMp3(inputPath, outputPath);
+                const cloudUrl = await uploadToCloudinary(outputPath, true);
+                return res.status(200).json({ url: cloudUrl });
+            } catch (transcodeErr) {
+                if (transcodeErr && transcodeErr.statusCode === 503) {
+                    return res.status(503).json({ error: transcodeErr.message });
+                }
+                console.error('FFmpeg transcoding error:', transcodeErr?.message || transcodeErr);
+                // Fallback to uploading original audio file
+                try {
+                    const cloudUrl = await uploadToCloudinary(inputPath, true);
+                    return res.status(200).json({ url: cloudUrl });
+                } catch (cloudErr) {
+                    return res.status(500).json({ error: 'Cloud upload failed.' });
+                }
+            } finally {
+                fs.unlink(inputPath, () => {});
+                fs.unlink(outputPath, () => {});
+            }
         } else {
             // Direct upload (Image or already mp3)
             try {
                 const cloudUrl = await uploadToCloudinary(req.file.path, isAudio);
-                res.status(200).json({ url: cloudUrl });
+                return res.status(200).json({ url: cloudUrl });
             } catch (cloudErr) {
-                res.status(500).json({ error: 'Cloud upload failed. Please check Cloudinary credentials.' });
+                return res.status(500).json({ error: 'Cloud upload failed. Please check Cloudinary credentials.' });
+            } finally {
+                fs.unlink(req.file.path, () => {});
             }
         }
     } catch (error) {
