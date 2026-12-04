@@ -62,14 +62,77 @@ function isDesignatedMasterAdmin(user, normalizedEmail) {
     return Boolean(emailToCheck && emailToCheck === MASTER_ADMIN_EMAIL);
 }
 
-const ALLOWED_GOOGLE_AUDIENCES = new Set([
-    '908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com',
-    ...(process.env.GOOGLE_CLIENT_ID ? [process.env.GOOGLE_CLIENT_ID.trim()] : []),
-    ...((process.env.GOOGLE_ALLOWED_AUDIENCES || '').split(',').map((s) => s.trim()).filter(Boolean))
-]);
+function getAllowedGoogleClientIds() {
+    const fromPrimary = (process.env.GOOGLE_CLIENT_IDS || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    if (fromPrimary.length > 0) return fromPrimary;
+    // Fail closed in production when GOOGLE_CLIENT_IDS is not configured
+    if (process.env.NODE_ENV === 'production') return [];
+    // Local dev convenience fallback
+    return [
+        process.env.GOOGLE_CLIENT_ID,
+        ...((process.env.GOOGLE_ALLOWED_AUDIENCES || '').split(','))
+    ]
+        .map((s) => (s || '').trim())
+        .filter(Boolean);
+}
+
+async function verifyGoogleToken(token, clientOverride) {
+    const allowedIds = getAllowedGoogleClientIds();
+    if (allowedIds.length === 0) {
+        const err = new Error('Google Sign-In is not configured (GOOGLE_CLIENT_IDS missing).');
+        err.statusCode = 401;
+        throw err;
+    }
+    const client = clientOverride || googleOAuthClient;
+    if (token.includes('.') && token.split('.').length === 3) {
+        const ticket = await client.verifyIdToken({
+            idToken: token,
+            audience: allowedIds
+        });
+        const payload = ticket.getPayload();
+        if (!payload || payload.email_verified !== true) {
+            const err = new Error('Google email is not verified');
+            err.statusCode = 401;
+            throw err;
+        }
+        return {
+            email: (payload.email || '').toLowerCase().trim(),
+            name: payload.name || '',
+            googleId: payload.sub
+        };
+    }
+
+    // OAuth Access Token path
+    const tokenInfo = await client.getTokenInfo(token);
+    const aud = String(tokenInfo?.aud || '').trim();
+    const azp = String(tokenInfo?.azp || '').trim();
+    if (!allowedIds.includes(aud) && !allowedIds.includes(azp)) {
+        const err = new Error('Google OAuth token audience is not authorized for this application.');
+        err.statusCode = 401;
+        throw err;
+    }
+    const googleRes = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
+        headers: { Authorization: `Bearer ${token}` }
+    });
+    if (googleRes.data?.email_verified !== true && googleRes.data?.email_verified !== 'true') {
+        const err = new Error('Google email is not verified');
+        err.statusCode = 401;
+        throw err;
+    }
+    return {
+        email: (googleRes.data.email || '').toLowerCase().trim(),
+        name: googleRes.data.name || '',
+        googleId: googleRes.data.sub || tokenInfo.sub
+    };
+}
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const appleSignin = require('apple-signin-auth');
+const { OAuth2Client } = require('google-auth-library');
+const googleOAuthClient = new OAuth2Client();
 
 const sanitizeUser = (user) => {
     if (!user || typeof user !== 'object') return user;
@@ -1000,44 +1063,16 @@ router.post('/google/verify', loginLimiter, async (req, res) => {
         const { token } = req.body;
         if (!token || typeof token !== 'string') return res.status(400).json({ message: 'Missing token' });
 
-        // Support both Google ID Token (JWT) and Google OAuth Access Token — strictly verify audience & email_verified
         let email, name, googleId;
-        if (token.includes('.') && token.split('.').length === 3) {
-            try {
-                const tokenInfoRes = await axios.get(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(token)}`);
-                const aud = String(tokenInfoRes.data?.aud || '').trim();
-                const azp = String(tokenInfoRes.data?.azp || '').trim();
-                if (!ALLOWED_GOOGLE_AUDIENCES.has(aud) && !ALLOWED_GOOGLE_AUDIENCES.has(azp)) {
-                    return res.status(401).json({ message: 'Google token audience is not authorized for this application.' });
-                }
-                if (tokenInfoRes.data.email_verified === 'false' || tokenInfoRes.data.email_verified === false) {
-                    return res.status(401).json({ message: 'Google email is not verified' });
-                }
-                email = tokenInfoRes.data.email;
-                name = tokenInfoRes.data.name;
-                googleId = tokenInfoRes.data.sub;
-            } catch (jwtErr) {
-                return res.status(401).json({ message: 'Invalid or expired Google ID token' });
-            }
-        } else {
-            try {
-                const accessInfoRes = await axios.get(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(token)}`);
-                const aud = String(accessInfoRes.data?.aud || accessInfoRes.data?.azp || '').trim();
-                if (!ALLOWED_GOOGLE_AUDIENCES.has(aud)) {
-                    return res.status(401).json({ message: 'Google OAuth token audience is not authorized for this application.' });
-                }
-                const googleRes = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
-                    headers: { Authorization: `Bearer ${token}` }
-                });
-                if (googleRes.data.email_verified === false || googleRes.data.email_verified === 'false') {
-                    return res.status(401).json({ message: 'Google email is not verified' });
-                }
-                email = googleRes.data.email;
-                name = googleRes.data.name;
-                googleId = googleRes.data.sub;
-            } catch (oauthErr) {
-                return res.status(401).json({ message: 'Invalid or expired Google access token' });
-            }
+        try {
+            const verified = await verifyGoogleToken(token);
+            email = verified.email;
+            name = verified.name;
+            googleId = verified.googleId;
+        } catch (googleErr) {
+            return res.status(googleErr.statusCode || 401).json({
+                message: googleErr.message || 'Invalid or expired Google token'
+            });
         }
 
         email = (email || '').toLowerCase().trim();
@@ -1145,8 +1180,8 @@ router.post('/google/verify', loginLimiter, async (req, res) => {
     }
 });
 
-router.post('/google/callback', async (req, res) => {
-    res.json({ message: 'Google OAuth callback hit (Scaffolding)' });
+router.post('/google/callback', (req, res) => {
+    res.status(410).json({ message: 'Deprecated endpoint. Use /api/auth/google/verify.' });
 });
 
 // POST /api/auth/apple/verify
@@ -1190,15 +1225,32 @@ router.post('/apple/verify', loginLimiter, async (req, res) => {
             ? `${fullName.givenName || ''} ${fullName.familyName || ''}`.trim()
             : (email ? email.split('@')[0] : 'Apple User');
 
-        let user = await prisma.user.findFirst({
-            where: {
-                OR: [
-                    { email: lookupEmail },
-                    ...(email ? [{ email }] : [])
-                ]
-            },
-            include: { subscription: true, tags: true }
-        });
+        const isAppleEmailVerified = Boolean(
+            req._appleEmailVerified ||
+            lookupEmail.endsWith('@privaterelay.appleid.com')
+        );
+
+        // Look up by stable appleId FIRST, then fall back to email
+        let user = null;
+        let matchedByAppleId = false;
+        if (resolvedAppleId) {
+            user = await prisma.user.findFirst({
+                where: { appleId: String(resolvedAppleId) },
+                include: { subscription: true, tags: true }
+            });
+            if (user) matchedByAppleId = true;
+        }
+        if (!user) {
+            user = await prisma.user.findFirst({
+                where: {
+                    OR: [
+                        { email: { equals: lookupEmail, mode: 'insensitive' } },
+                        ...(email ? [{ email: { equals: email, mode: 'insensitive' } }] : [])
+                    ]
+                },
+                include: { subscription: true, tags: true }
+            });
+        }
 
         if (!user) {
             let basicPlan = await prisma.subscriptionPlan.findFirst({
@@ -1211,14 +1263,11 @@ router.post('/apple/verify', loginLimiter, async (req, res) => {
                 });
             }
 
-            const isAppleEmailVerified = Boolean(
-                req._appleEmailVerified ||
-                lookupEmail.endsWith('@privaterelay.appleid.com')
-            );
             user = await prisma.user.create({
                 data: {
                     email: email || lookupEmail,
                     name: displayName,
+                    appleId: resolvedAppleId ? String(resolvedAppleId) : null,
                     emailVerified: isAppleEmailVerified,
                     isPremium: false,
                     subscriptionId: basicPlan ? basicPlan.id : null,
@@ -1226,10 +1275,19 @@ router.post('/apple/verify', loginLimiter, async (req, res) => {
                 },
                 include: { subscription: true, tags: true }
             });
-        } else if (!user.emailVerified && (req._appleEmailVerified || lookupEmail.endsWith('@privaterelay.appleid.com'))) {
+        } else if (!matchedByAppleId) {
+            // Require verified Apple email before linking Apple login to an existing email account
+            if (!isAppleEmailVerified) {
+                return res.status(401).json({
+                    message: 'Apple email must be verified before linking to an existing account.'
+                });
+            }
             user = await prisma.user.update({
                 where: { id: user.id },
-                data: { emailVerified: true },
+                data: {
+                    ...(resolvedAppleId && !user.appleId ? { appleId: String(resolvedAppleId) } : {}),
+                    emailVerified: true
+                },
                 include: { subscription: true, tags: true }
             });
         }
@@ -2703,5 +2761,5 @@ router.post('/resend-verification', verifyToken, authLimiter, async (req, res) =
 });
 
 
-router._securityHelpers = { generateTokens, issueMfaTempToken, consumeMfaChallengeJti, consumeMfaTotpReplay };
+router._securityHelpers = { generateTokens, issueMfaTempToken, consumeMfaChallengeJti, consumeMfaTotpReplay, verifyGoogleToken, getAllowedGoogleClientIds };
 module.exports = router;

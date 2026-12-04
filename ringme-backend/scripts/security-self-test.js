@@ -553,13 +553,67 @@ async function runTest(name, fn) {
     assert.strictEqual(authSrc.includes("req.headers['x-forwarded-for']"), false, 'Must use req.ip instead of spoofable x-forwarded-for');
   });
 
-  await runTest('36. Google Sign-In verifies audience (aud) and looks up by googleId first', () => {
+  await runTest('36. T1: Google Sign-In verifies audience via google-auth-library, fails closed in prod, and Google/Apple look up provider ID first (behavioral)', async () => {
+    const authRouter = require('../routes/auth');
+    const { verifyGoogleToken, getAllowedGoogleClientIds } = authRouter._securityHelpers;
+
+    const origEnv = process.env.NODE_ENV;
+    const origIds = process.env.GOOGLE_CLIENT_IDS;
+    try {
+      // 1. Fail closed in production when GOOGLE_CLIENT_IDS is unset
+      process.env.NODE_ENV = 'production';
+      delete process.env.GOOGLE_CLIENT_IDS;
+      assert.deepStrictEqual(getAllowedGoogleClientIds(), [], 'Prod without GOOGLE_CLIENT_IDS must return empty allowlist');
+      await assert.rejects(
+        () => verifyGoogleToken('a.b.c'),
+        (err) => err.statusCode === 401
+      );
+
+      // 2. Wrong audience on access token rejected (401)
+      process.env.GOOGLE_CLIENT_IDS = 'allowed-client-1.apps.googleusercontent.com,allowed-client-2.apps.googleusercontent.com';
+      const mockWrongAudClient = {
+        getTokenInfo: async () => ({ aud: 'foreign-attacker-app.apps.googleusercontent.com', azp: 'foreign-attacker-app.apps.googleusercontent.com', sub: '123' }),
+        verifyIdToken: async ({ audience }) => {
+          assert.deepStrictEqual(audience, ['allowed-client-1.apps.googleusercontent.com', 'allowed-client-2.apps.googleusercontent.com']);
+          throw new Error('Wrong recipient, payload audience != requiredAudience');
+        }
+      };
+      await assert.rejects(
+        () => verifyGoogleToken('opaque-access-token', mockWrongAudClient),
+        (err) => err.statusCode === 401
+      );
+      await assert.rejects(
+        () => verifyGoogleToken('hdr.pay.sig', mockWrongAudClient),
+        /Wrong recipient/
+      );
+
+      // 3. Unverified email on valid audience rejected (401)
+      const mockUnverifiedClient = {
+        verifyIdToken: async () => ({
+          getPayload: () => ({ email: 'user@example.com', email_verified: false, sub: 'g-123' })
+        })
+      };
+      await assert.rejects(
+        () => verifyGoogleToken('hdr.pay.sig', mockUnverifiedClient),
+        (err) => err.statusCode === 401
+      );
+    } finally {
+      process.env.NODE_ENV = origEnv;
+      if (origIds === undefined) delete process.env.GOOGLE_CLIENT_IDS;
+      else process.env.GOOGLE_CLIENT_IDS = origIds;
+    }
+
     const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
     const googleBlock = authSrc.slice(authSrc.indexOf("router.post('/google/verify'"), authSrc.indexOf("router.post('/apple/verify'"));
-    assert.strictEqual(googleBlock.includes('ALLOWED_GOOGLE_AUDIENCES'), true, 'Google login must verify token audience');
     const googleIdIdx = googleBlock.indexOf('where: { googleId:');
     const emailLookupIdx = googleBlock.indexOf('where: { email: { equals: email');
     assert.ok(googleIdIdx > 0 && emailLookupIdx > googleIdIdx, 'Google login must look up by googleId BEFORE email');
+
+    const appleBlock = authSrc.slice(authSrc.indexOf("router.post('/apple/verify'"), authSrc.indexOf("router.post('/refresh'"));
+    const appleIdIdx = appleBlock.indexOf('where: { appleId:');
+    const appleEmailIdx = appleBlock.indexOf('{ email: { equals: lookupEmail');
+    assert.ok(appleIdIdx > 0 && appleEmailIdx > appleIdIdx, 'Apple login must look up by appleId BEFORE email');
+    assert.strictEqual(appleBlock.includes('Apple email must be verified before linking'), true, 'Apple login must require email_verified before linking to existing email');
   });
 
   await runTest('37. Auth & Payment endpoints have dedicated rate limiters and deprecated mock OTP routes return 410', () => {
