@@ -53,6 +53,61 @@ const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccount
 const { blockScannerForOwner } = require('../utils/blockScannerHelper');
 const { safeErrorMessage } = require('../utils/safeError');
 const { validatePasswordPolicy } = require('../utils/passwordPolicy');
+const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
+
+// Per-email/account OTP rate limiters (3 per hour per target email/account, backed by Redis with safe fallback)
+const makePerEmailOtpLimiter = (prefix) => createRedisLimiter({
+    prefix,
+    windowMs: 60 * 60 * 1000,
+    max: 3,
+    keyGenerator: (req) => {
+        const rawEmail = (req.body?.email || req.body?.newEmail || req.user?.email || '').toString().toLowerCase().trim();
+        if (rawEmail) return `email:${rawEmail}`;
+        if (req.user?.id) return `user:${req.user.id}`;
+        return ipKeyGenerator(req.ip || '');
+    },
+    message: { message: 'Too many verification requests for this email. Please try again in an hour.' }
+});
+
+const registerEmailLimiter = makePerEmailOtpLimiter('rl:otp:register:');
+const forgotEmailLimiter = makePerEmailOtpLimiter('rl:otp:forgot:');
+const sendPhoneOtpLimiter = createRedisLimiter({
+    prefix: 'rl:otp:phone:',
+    windowMs: 60 * 60 * 1000,
+    max: 3,
+    keyGenerator: (req) => {
+        const phone = (req.body?.phone || '').toString().replace(/\D/g, '');
+        if (req.user?.id) return `u:${req.user.id}:${phone || 'default'}`;
+        return ipKeyGenerator(req.ip || '');
+    },
+    message: { message: 'Too many OTP requests. Please try again in an hour.' }
+});
+const resendVerifyEmailLimiter = makePerEmailOtpLimiter('rl:otp:resend:');
+const emailChangeOtpLimiter = makePerEmailOtpLimiter('rl:otp:emailchange:');
+
+// Optional Cloudflare Turnstile verification (active only when TURNSTILE_SECRET is configured)
+async function verifyTurnstileIfConfigured(req, res, next) {
+    const secret = (process.env.TURNSTILE_SECRET || '').trim();
+    if (!secret) return next();
+    const token = req.body?.turnstileToken || req.body?.['cf-turnstile-response'] || req.headers['cf-turnstile-response'];
+    if (!token || typeof token !== 'string') {
+        return res.status(400).json({ message: 'Security verification (CAPTCHA) is required.' });
+    }
+    try {
+        const params = new URLSearchParams();
+        params.append('secret', secret);
+        params.append('response', token.trim());
+        if (req.ip) params.append('remoteip', req.ip);
+        const resp = await axios.post('https://challenges.cloudflare.com/turnstile/v0/siteverify', params);
+        if (!resp.data || resp.data.success !== true) {
+            return res.status(400).json({ message: 'Security verification failed. Please retry.' });
+        }
+        return next();
+    } catch (err) {
+        console.error('[Turnstile] Verification error:', err.message);
+        return res.status(503).json({ message: 'Security verification temporarily unavailable. Please retry.' });
+    }
+}
 
 const MASTER_ADMIN_EMAIL = (process.env.MASTER_ADMIN_EMAIL || '').toLowerCase().trim();
 const MASTER_ADMIN_USER_ID = (process.env.MASTER_ADMIN_USER_ID || '').trim();
@@ -402,7 +457,7 @@ router.post('/web-handoff/exchange', loginLimiter, async (req, res) => {
 
 // POST /api/auth/register
 // Registers a new user
-router.post('/register', authLimiter, async (req, res) => {
+router.post('/register', authLimiter, registerEmailLimiter, verifyTurnstileIfConfigured, async (req, res) => {
     try {
       const { email, password, name, lastName, phone } = req.body;
       const normalizedEmail = (email || '').toLowerCase().trim();
@@ -735,7 +790,7 @@ router.post('/onboard', verifyToken, async (req, res) => {
 });
 
 // POST /api/auth/forgot-password
-router.post('/forgot-password', authLimiter, async (req, res) => {
+router.post('/forgot-password', authLimiter, forgotEmailLimiter, verifyTurnstileIfConfigured, async (req, res) => {
     try {
         const { email } = req.body;
         const normalizedEmail = (email || '').toLowerCase().trim();
@@ -1849,7 +1904,7 @@ router.put('/profile/:id', verifyToken, async (req, res) => {
 });
 
 // POST /api/auth/email-change/request-reauth-otp (For OAuth-only users without a password)
-router.post('/email-change/request-reauth-otp', verifyToken, authLimiter, async (req, res) => {
+router.post('/email-change/request-reauth-otp', verifyToken, authLimiter, emailChangeOtpLimiter, async (req, res) => {
   try {
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
     if (!user) return res.status(404).json({ message: 'User not found.' });
@@ -1878,7 +1933,7 @@ router.post('/email-change/request-reauth-otp', verifyToken, authLimiter, async 
 });
 
 // POST /api/auth/email-change/request (Step 1: owner-only, requires re-auth, stores pendingEmail + hashed OTP)
-router.post('/email-change/request', verifyToken, authLimiter, async (req, res) => {
+router.post('/email-change/request', verifyToken, authLimiter, emailChangeOtpLimiter, async (req, res) => {
   try {
     const { newEmail, currentPassword, mfaCode, oldEmailOtp } = req.body || {};
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
@@ -2015,7 +2070,7 @@ router.post('/email-change/confirm', verifyToken, loginLimiter, async (req, res)
 });
 
 // POST /api/auth/send-otp
-router.post('/send-otp', verifyToken, async (req, res) => {
+router.post('/send-otp', verifyToken, authLimiter, sendPhoneOtpLimiter, async (req, res) => {
   try {
     const { phone } = req.body;
     const userId = req.user.id;
@@ -2886,7 +2941,7 @@ router.post('/verify-email', loginLimiter, async (req, res) => {
 });
 
 // POST /api/auth/resend-verification
-router.post('/resend-verification', verifyToken, authLimiter, async (req, res) => {
+router.post('/resend-verification', verifyToken, authLimiter, resendVerifyEmailLimiter, async (req, res) => {
     try {
         let user = await prisma.user.findUnique({ where: { id: req.user.id } });
         if (!user) return res.status(404).json({ message: 'User not found' });
@@ -2904,5 +2959,5 @@ router.post('/resend-verification', verifyToken, authLimiter, async (req, res) =
 });
 
 
-router._securityHelpers = { generateTokens, issueMfaTempToken, consumeMfaChallengeJti, consumeMfaTotpReplay, verifyGoogleToken, getAllowedGoogleClientIds };
+router._securityHelpers = { generateTokens, issueMfaTempToken, consumeMfaChallengeJti, consumeMfaTotpReplay, verifyGoogleToken, getAllowedGoogleClientIds, verifyTurnstileIfConfigured };
 module.exports = router;

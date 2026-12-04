@@ -699,6 +699,41 @@ async function runTest(name, fn) {
     assert.strictEqual(resetBlock.includes('validatePasswordPolicy(newPassword)'), true, '/reset-password must enforce validatePasswordPolicy');
   });
 
+  await runTest('42. T6: Per-email Redis-backed OTP rate limits (3/hr) and optional Turnstile verifier (behavioral)', async () => {
+    const authRouter = require('../routes/auth');
+    const { verifyTurnstileIfConfigured } = authRouter._securityHelpers;
+    const origSecret = process.env.TURNSTILE_SECRET;
+    try {
+      // Without TURNSTILE_SECRET -> skips cleanly
+      delete process.env.TURNSTILE_SECRET;
+      let nextCalled = false;
+      await verifyTurnstileIfConfigured({ body: {}, headers: {} }, {}, () => { nextCalled = true; });
+      assert.strictEqual(nextCalled, true, 'Turnstile must skip cleanly when TURNSTILE_SECRET is unset');
+
+      // With TURNSTILE_SECRET and missing token -> rejects 400
+      process.env.TURNSTILE_SECRET = 'test-turnstile-secret';
+      let statusCode = null;
+      nextCalled = false;
+      await verifyTurnstileIfConfigured(
+        { body: {}, headers: {} },
+        { status(c) { statusCode = c; return { json() {} }; } },
+        () => { nextCalled = true; }
+      );
+      assert.strictEqual(nextCalled, false);
+      assert.strictEqual(statusCode, 400, 'Turnstile must reject missing token with 400 when configured');
+    } finally {
+      if (origSecret === undefined) delete process.env.TURNSTILE_SECRET;
+      else process.env.TURNSTILE_SECRET = origSecret;
+    }
+
+    const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
+    assert.strictEqual(authSrc.includes('registerEmailLimiter'), true);
+    assert.strictEqual(authSrc.includes('forgotEmailLimiter'), true);
+    assert.strictEqual(authSrc.includes('sendPhoneOtpLimiter'), true);
+    assert.strictEqual(authSrc.includes('resendVerifyEmailLimiter'), true);
+    assert.strictEqual(authSrc.includes('emailChangeOtpLimiter'), true);
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();
