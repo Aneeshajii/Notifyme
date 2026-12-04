@@ -3,7 +3,18 @@ const router = express.Router();
 const Razorpay = require('razorpay');
 const crypto = require('crypto');
 const prisma = require('../prismaClient');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const { verifyToken } = require('../middleware/auth');
+const { safeErrorMessage } = require('../utils/safeError');
+
+const paymentOrderLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  keyGenerator: (req) => (req.user?.id ? `pay:order:${req.user.id}` : ipKeyGenerator(req.ip || '')),
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many checkout attempts. Please wait a few minutes before retrying.' }
+});
 const { calculatePlanExpiry } = require('../utils/subscriptionUtils');
 const { isPhysicalStickerPlan, hasPriorPhysicalStickerFulfillment, ensurePhysicalStickerOrder } = require('../utils/physicalStickerHelper');
 
@@ -87,7 +98,7 @@ async function getOrCreateRazorpayPlan(razorpay, plan, key_id) {
  * Request: { amount (paise), currency, receipt, planId, isAutopay }
  * Return: { order_id, subscriptionId, isSubscription, amount, currency, key }
  */
-router.post(['/create-order', '/subscriptions/create-order', '/create-subscription'], verifyToken, async (req, res) => {
+router.post(['/create-order', '/subscriptions/create-order', '/create-subscription'], verifyToken, paymentOrderLimiter, async (req, res) => {
   try {
     let { amount, currency = 'INR', receipt, planId, isAutopay = true } = req.body;
     let plan = null;
@@ -531,7 +542,7 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], verifyToken, a
     console.error('Razorpay Verify Payment Error:', error);
     return res.status(500).json({
       success: false,
-      error: error.message || 'Server error during payment verification',
+      error: safeErrorMessage(error, 'Server error during payment verification'),
     });
   }
 });
@@ -745,7 +756,7 @@ router.post(['/payment/webhook', '/webhook/razorpay', '/subscriptions/webhook'],
     return res.status(200).json({ status: 'ok', received: true });
   } catch (err) {
     console.error('Webhook Processing Error:', err);
-    return res.status(500).json({ error: err.message });
+    return res.status(500).json({ error: safeErrorMessage(err, 'Webhook processing failed.') });
   }
 });
 

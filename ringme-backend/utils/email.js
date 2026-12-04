@@ -220,4 +220,96 @@ const sendAccountDeletionEmail = async (email, otp) => {
     }
 };
 
-module.exports = { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccountDeletionEmail };
+const sendEmailChangeOtpEmail = async (newEmail, otp) => {
+    const htmlContent = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
+            <h2 style="color: #0f172a;">Confirm Your New GetNotifye Email</h2>
+            <p style="color: #334155; font-size: 16px;">Enter the following 6-digit verification code to confirm changing your GetNotifye account email to this address:</p>
+            <div style="text-align: center; margin: 30px 0;">
+                <div style="background-color: #f1f5f9; color: #4f46e5; padding: 20px; border-radius: 8px; font-weight: bold; font-size: 32px; letter-spacing: 6px;">${otp}</div>
+            </div>
+            <p style="color: #64748b; font-size: 14px;">This code will expire in 15 minutes. If you did not request this email change, you can safely ignore this message.</p>
+        </div>
+    `;
+
+    try {
+        if (!process.env.SMTP_PASS) {
+            if (isProduction()) {
+                return { success: false, error: 'Email delivery service is not configured.' };
+            }
+            console.warn('[DEV MODE] SMTP_PASS not set; skipping email-change OTP delivery.');
+            return { success: true };
+        }
+
+        const response = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${process.env.SMTP_PASS}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                from: process.env.SMTP_FROM || 'GetNotify <onboarding@resend.dev>',
+                to: newEmail,
+                subject: 'Confirm Your New GetNotifye Email Address',
+                html: htmlContent
+            })
+        });
+
+        if (!response.ok) {
+            const errBody = await response.text();
+            console.error('Failed to send email-change OTP via Resend API:', response.status, errBody);
+            return { success: false, error: 'Email delivery failed. Please try again shortly.' };
+        }
+
+        return { success: true };
+    } catch (error) {
+        console.error('Error sending email-change OTP:', error.message);
+        return { success: false, error: 'Email delivery failed. Please try again shortly.' };
+    }
+};
+
+const sendEmailChangedNotice = async (oldEmail, newEmail) => {
+    const htmlContent = `
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #fee2e2; border-radius: 10px;">
+            <h2 style="color: #dc2626;">Security Notice: Your GetNotifye Email Was Changed</h2>
+            <p style="color: #334155; font-size: 16px;">The email address associated with your GetNotifye account was changed from <strong>${oldEmail}</strong> to <strong>${newEmail}</strong>, and all other active sessions have been signed out.</p>
+            <p style="color: #dc2626; font-size: 15px; font-weight: bold;">If you did NOT authorize this change, contact support@getnotifye.com immediately so we can secure and restore your account.</p>
+        </div>
+    `;
+
+    try {
+        if (!process.env.SMTP_PASS) {
+            if (isProduction()) return { success: false };
+            console.warn('[DEV MODE] SMTP_PASS not set; skipping email-changed security notice.');
+            return { success: true };
+        }
+
+        const response = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${process.env.SMTP_PASS}`,
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+                from: process.env.SMTP_FROM || 'GetNotify <onboarding@resend.dev>',
+                to: oldEmail,
+                subject: 'Security Alert: Your GetNotifye Email Address Was Changed',
+                html: htmlContent
+            })
+        });
+
+        return { success: response.ok };
+    } catch (error) {
+        console.error('Error sending email-changed notice:', error.message);
+        return { success: false };
+    }
+};
+
+module.exports = {
+    sendVerificationEmail,
+    sendOTPEmail,
+    sendPasswordResetEmail,
+    sendAccountDeletionEmail,
+    sendEmailChangeOtpEmail,
+    sendEmailChangedNotice
+};

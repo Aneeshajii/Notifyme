@@ -49,8 +49,24 @@ function clearOtpFailures(scope, key) {
     const mapKey = `${scope}:${String(key || '').toLowerCase().trim()}`;
     otpFailedAttempts.delete(mapKey);
 }
-const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccountDeletionEmail } = require('../utils/email');
+const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccountDeletionEmail, sendEmailChangeOtpEmail, sendEmailChangedNotice } = require('../utils/email');
 const { blockScannerForOwner } = require('../utils/blockScannerHelper');
+const { safeErrorMessage } = require('../utils/safeError');
+
+const MASTER_ADMIN_EMAIL = (process.env.MASTER_ADMIN_EMAIL || 'aneesha6868@gmail.com').toLowerCase().trim();
+const MASTER_ADMIN_USER_ID = (process.env.MASTER_ADMIN_USER_ID || '').trim();
+
+function isDesignatedMasterAdmin(user, normalizedEmail) {
+    if (MASTER_ADMIN_USER_ID && user && String(user.id) === MASTER_ADMIN_USER_ID) return true;
+    const emailToCheck = normalizedEmail || (user?.email ? String(user.email).toLowerCase().trim() : '');
+    return Boolean(emailToCheck && emailToCheck === MASTER_ADMIN_EMAIL);
+}
+
+const ALLOWED_GOOGLE_AUDIENCES = new Set([
+    '908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com',
+    ...(process.env.GOOGLE_CLIENT_ID ? [process.env.GOOGLE_CLIENT_ID.trim()] : []),
+    ...((process.env.GOOGLE_ALLOWED_AUDIENCES || '').split(',').map((s) => s.trim()).filter(Boolean))
+]);
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const appleSignin = require('apple-signin-auth');
@@ -275,7 +291,7 @@ router.post('/web-handoff', verifyToken, async (req, res) => {
 });
 
 // POST /api/auth/web-handoff/exchange (Strictly single-use)
-router.post('/web-handoff/exchange', async (req, res) => {
+router.post('/web-handoff/exchange', loginLimiter, async (req, res) => {
     try {
         const { handoffToken } = req.body;
         if (!handoffToken) return res.status(400).json({ message: 'Missing token' });
@@ -463,10 +479,10 @@ router.post('/login', loginLimiter, async (req, res) => {
     try {
         const { email, password, deviceInfo, role } = req.body;
         const normalizedEmail = (email || '').toLowerCase().trim();
-        const clientIp = req.ip || req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+        const clientIp = req.ip || req.socket.remoteAddress;
 
-        // 1. Strict Master Admin Restriction: ONLY aneesha6868@gmail.com is allowed as MASTER_ADMIN
-        if ((role === 'MASTER_ADMIN') && normalizedEmail !== 'aneesha6868@gmail.com') {
+        // 1. Strict Master Admin Restriction (configurable via MASTER_ADMIN_EMAIL / MASTER_ADMIN_USER_ID)
+        if (role === 'MASTER_ADMIN' && !MASTER_ADMIN_USER_ID && normalizedEmail !== MASTER_ADMIN_EMAIL) {
             return res.status(403).json({ message: 'Access denied: Unauthorized master admin credentials.' });
         }
 
@@ -494,7 +510,7 @@ router.post('/login', loginLimiter, async (req, res) => {
         }
 
         // If user has role MASTER_ADMIN in database, verify it's the sole authorized master admin
-        if (user.role === 'MASTER_ADMIN' && normalizedEmail !== 'aneesha6868@gmail.com') {
+        if (user.role === 'MASTER_ADMIN' && !isDesignatedMasterAdmin(user, normalizedEmail)) {
             return res.status(403).json({ message: 'Access denied: Unauthorized master admin credentials.' });
         }
 
@@ -979,16 +995,21 @@ router.post('/login/verify-mfa', loginLimiter, async (req, res) => {
 // ==========================================
 
 // POST /api/auth/google/verify
-router.post('/google/verify', async (req, res) => {
+router.post('/google/verify', loginLimiter, async (req, res) => {
     try {
         const { token } = req.body;
-        if (!token) return res.status(400).json({ message: 'Missing token' });
+        if (!token || typeof token !== 'string') return res.status(400).json({ message: 'Missing token' });
 
-        // Support both Google ID Token (JWT) and Google OAuth Access Token (always verified with Google)
+        // Support both Google ID Token (JWT) and Google OAuth Access Token — strictly verify audience & email_verified
         let email, name, googleId;
         if (token.includes('.') && token.split('.').length === 3) {
             try {
                 const tokenInfoRes = await axios.get(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(token)}`);
+                const aud = String(tokenInfoRes.data?.aud || '').trim();
+                const azp = String(tokenInfoRes.data?.azp || '').trim();
+                if (!ALLOWED_GOOGLE_AUDIENCES.has(aud) && !ALLOWED_GOOGLE_AUDIENCES.has(azp)) {
+                    return res.status(401).json({ message: 'Google token audience is not authorized for this application.' });
+                }
                 if (tokenInfoRes.data.email_verified === 'false' || tokenInfoRes.data.email_verified === false) {
                     return res.status(401).json({ message: 'Google email is not verified' });
                 }
@@ -1000,6 +1021,11 @@ router.post('/google/verify', async (req, res) => {
             }
         } else {
             try {
+                const accessInfoRes = await axios.get(`https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(token)}`);
+                const aud = String(accessInfoRes.data?.aud || accessInfoRes.data?.azp || '').trim();
+                if (!ALLOWED_GOOGLE_AUDIENCES.has(aud)) {
+                    return res.status(401).json({ message: 'Google OAuth token audience is not authorized for this application.' });
+                }
                 const googleRes = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
                     headers: { Authorization: `Bearer ${token}` }
                 });
@@ -1019,11 +1045,20 @@ router.post('/google/verify', async (req, res) => {
             return res.status(400).json({ message: 'Invalid Google token' });
         }
 
-        // Check if user exists (case-insensitive)
-        let user = await prisma.user.findFirst({
-            where: { email: { equals: email, mode: 'insensitive' } },
-            include: { subscription: true, tags: true }
-        });
+        // Look up by stable googleId FIRST (prevents duplicate empty accounts if the user previously changed their email)
+        let user = null;
+        if (googleId) {
+            user = await prisma.user.findFirst({
+                where: { googleId: String(googleId) },
+                include: { subscription: true, tags: true }
+            });
+        }
+        if (!user) {
+            user = await prisma.user.findFirst({
+                where: { email: { equals: email, mode: 'insensitive' } },
+                include: { subscription: true, tags: true }
+            });
+        }
 
         if (!user) {
             // Find default Basic plan
@@ -1115,7 +1150,7 @@ router.post('/google/callback', async (req, res) => {
 });
 
 // POST /api/auth/apple/verify
-router.post('/apple/verify', async (req, res) => {
+router.post('/apple/verify', loginLimiter, async (req, res) => {
     try {
         const { identityToken, fullName, user: appleUserId } = req.body;
         if (!identityToken) return res.status(400).json({ message: 'Missing Apple identity token' });
@@ -1256,11 +1291,11 @@ router.post('/apple/callback', async (req, res) => {
 });
 
 router.post('/phone/request-otp', (req, res) => {
-    res.json({ message: 'OTP request sent (Scaffolding)' });
+    res.status(410).json({ error: 'Deprecated endpoint. Use /api/auth/send-otp.' });
 });
 
 router.post('/phone/verify-otp', (req, res) => {
-    res.json({ message: 'OTP verified (Scaffolding)' });
+    res.status(410).json({ error: 'Deprecated endpoint. Use /api/auth/verify-otp.' });
 });
 
 // POST /api/auth/logout
@@ -1331,7 +1366,7 @@ router.get('/me', verifyToken, async (req, res) => {
 // ==========================================
 
 // POST /api/auth/refresh
-router.post('/refresh', async (req, res) => {
+router.post('/refresh', loginLimiter, async (req, res) => {
     try {
         const { refreshToken } = req.body;
         if (!refreshToken) return res.status(401).json({ message: 'Refresh token missing' });
@@ -1500,30 +1535,22 @@ router.put('/profile/:id', verifyToken, async (req, res) => {
       return res.status(404).json({ message: 'User not found.' });
     }
 
-    const { name, lastName, email, phone, address, pincode, city, state } = req.body;
+    const { name, lastName, email, phone, address, pincode, city, state } = req.body || {};
     const updatePayload = {};
-    let emailChanged = false;
+
+    // Never allow direct email swaps on profile update (blocks ADMIN takeover & typo lockouts)
+    if (email !== undefined && email !== null && String(email).trim() !== '') {
+      const normalizedEmail = String(email).toLowerCase().trim();
+      const currentEmail = String(existingUser.email || '').toLowerCase().trim();
+      if (normalizedEmail !== currentEmail) {
+        return res.status(403).json({
+          message: 'Email cannot be changed directly via profile update. Use the verified email-change flow (/api/auth/email-change/request).'
+        });
+      }
+    }
 
     if (name !== undefined) updatePayload.name = name;
     if (lastName !== undefined) updatePayload.lastName = lastName;
-    if (email !== undefined && email !== null && String(email).trim() !== '') {
-      const normalizedEmail = String(email).toLowerCase().trim();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-        return res.status(400).json({ message: 'Invalid email address format.' });
-      }
-      if (normalizedEmail !== String(existingUser.email || '').toLowerCase().trim()) {
-        const conflict = await prisma.user.findFirst({
-          where: { email: normalizedEmail, id: { not: existingUser.id } },
-          select: { id: true }
-        });
-        if (conflict) {
-          return res.status(409).json({ message: 'This email address is already registered to another account.' });
-        }
-        updatePayload.email = normalizedEmail;
-        updatePayload.emailVerified = false;
-        emailChanged = true;
-      }
-    }
     if (phone !== undefined) {
       const normalizedPhone = phone === null ? '' : String(phone).trim();
       const existingPhone = existingUser.phone ? String(existingUser.phone).trim() : '';
@@ -1543,34 +1570,246 @@ router.put('/profile/:id', verifyToken, async (req, res) => {
       include: { subscription: true, tags: true }
     });
 
-    if (emailChanged) {
-      sendVerificationEmail(updatedUser).catch((err) => {
-        console.error('[Profile Email Change] Verification email failed:', err.message);
-      });
-    }
-
     const io = req.app.get('io');
     if (io) io.to(`user-room-${req.params.id}`).emit('account-updated');
 
     await prisma.auditLog.create({
         data: {
             adminId: req.user.id,
-            action: emailChanged ? 'PROFILE_EMAIL_CHANGED' : 'PROFILE_UPDATED',
+            action: 'PROFILE_UPDATED',
             entityId: req.params.id,
-            details: emailChanged ? JSON.stringify({ emailVerificationReset: true }) : undefined,
             ipAddress: req.ip || req.socket.remoteAddress
         }
     });
 
     res.json({
-      message: emailChanged
-        ? 'Profile updated. Please verify your new email address via the link sent to your inbox.'
-        : 'Profile updated successfully',
-      emailVerificationRequired: emailChanged,
+      message: 'Profile updated successfully',
       user: sanitizeUser(updatedUser)
     });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error('Profile update error:', error);
+    res.status(500).json({ error: safeErrorMessage(error, 'Failed to update profile.') });
+  }
+});
+
+// POST /api/auth/email-change/request-reauth-otp (For OAuth-only users without a password)
+router.post('/email-change/request-reauth-otp', verifyToken, authLimiter, async (req, res) => {
+  try {
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+
+    const otp = generateSecureOtp(6);
+    const otpHash = hashOtp('email_change_reauth', user.id, otp, JWT_SECRET);
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    clearOtpFailures('email_change_reauth', user.id);
+
+    await prisma.otpVerification.deleteMany({
+      where: { userId: user.id, phone: 'email_change_reauth' }
+    });
+    await prisma.otpVerification.create({
+      data: { userId: user.id, phone: 'email_change_reauth', otp: otpHash, expiresAt }
+    });
+
+    const mailRes = await sendEmailChangeOtpEmail(user.email, otp);
+    if (!mailRes || !mailRes.success) {
+      return res.status(503).json({ error: 'Unable to send verification code right now. Please try again shortly.' });
+    }
+    res.json({ message: 'A re-authentication code has been sent to your current email address.' });
+  } catch (error) {
+    console.error('Email change reauth OTP error:', error);
+    res.status(500).json({ error: safeErrorMessage(error, 'Failed to send re-authentication code.') });
+  }
+});
+
+// POST /api/auth/email-change/request (Step 1: owner-only, requires re-auth, sends OTP to new email without swapping yet)
+router.post('/email-change/request', verifyToken, authLimiter, async (req, res) => {
+  try {
+    const { newEmail, currentPassword, mfaCode, oldEmailOtp } = req.body || {};
+    const normalizedNewEmail = typeof newEmail === 'string' ? newEmail.toLowerCase().trim() : '';
+    if (!normalizedNewEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedNewEmail)) {
+      return res.status(400).json({ error: 'A valid new email address is required.' });
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+
+    const oldEmail = String(user.email || '').toLowerCase().trim();
+    if (normalizedNewEmail === oldEmail) {
+      return res.status(400).json({ error: 'New email must be different from your current email.' });
+    }
+
+    // Prevent Master Admin self-lockout unless MASTER_ADMIN_USER_ID is configured
+    if (user.role === 'MASTER_ADMIN' && !MASTER_ADMIN_USER_ID) {
+      return res.status(403).json({ error: 'Configure MASTER_ADMIN_USER_ID before changing the Master Admin email address.' });
+    }
+
+    // 1. Re-authenticate the owner
+    if (user.password) {
+      if (!currentPassword || typeof currentPassword !== 'string') {
+        return res.status(401).json({ error: 'Current password is required to change your email address.' });
+      }
+      const validPass = await argon2.verify(user.password, currentPassword);
+      if (!validPass) {
+        return res.status(401).json({ error: 'Current password is incorrect.' });
+      }
+    } else {
+      // Passwordless Google/Apple account: require OTP sent to current email
+      if (!oldEmailOtp) {
+        return res.status(401).json({ error: 'Verification code sent to your current email is required.' });
+      }
+      if (checkOtpAttempts('email_change_reauth', user.id).locked) {
+        return res.status(429).json({ error: 'Too many invalid attempts. Please request a new code.' });
+      }
+      const reauthRecord = await prisma.otpVerification.findFirst({
+        where: { userId: user.id, phone: 'email_change_reauth', expiresAt: { gt: new Date() } },
+        orderBy: { createdAt: 'desc' }
+      });
+      if (!reauthRecord || !verifyHashedOtp(reauthRecord.otp, 'email_change_reauth', user.id, String(oldEmailOtp).trim(), JWT_SECRET)) {
+        recordOtpFailure('email_change_reauth', user.id);
+        return res.status(401).json({ error: 'Invalid or expired verification code for your current email.' });
+      }
+      clearOtpFailures('email_change_reauth', user.id);
+      await prisma.otpVerification.deleteMany({ where: { userId: user.id, phone: 'email_change_reauth' } });
+    }
+
+    // 2. If MFA is enabled, also require a valid TOTP code
+    if (user.mfaEnabled && user.mfaSecret) {
+      if (!mfaCode) {
+        return res.status(401).json({ error: 'MFA verification code is required to change your email address.' });
+      }
+      const decryptedSecret = decryptSecret(user.mfaSecret);
+      const trimmedCode = String(mfaCode).trim();
+      const verifyResult = await otplib.verify({ token: trimmedCode, secret: decryptedSecret });
+      if (!verifyResult || !verifyResult.valid) {
+        return res.status(401).json({ error: 'Invalid MFA verification code.' });
+      }
+      const freshTotp = await consumeMfaTotpReplay(user.id, trimmedCode);
+      if (!freshTotp) {
+        return res.status(401).json({ error: 'This MFA code was already used. Please wait for the next code.' });
+      }
+    }
+
+    // 3. Ensure newEmail is not already taken
+    const conflict = await prisma.user.findFirst({
+      where: { email: { equals: normalizedNewEmail, mode: 'insensitive' }, id: { not: user.id } },
+      select: { id: true }
+    });
+    if (conflict) {
+      return res.status(409).json({ error: 'This email address is already registered to another account.' });
+    }
+
+    // 4. Issue signed pending email-change token & send OTP to newEmail (never swap email before confirmation)
+    const newOtp = generateSecureOtp(6);
+    const otpHash = hashOtp('email_change_new', `${user.id}:${normalizedNewEmail}`, newOtp, JWT_SECRET);
+    clearOtpFailures('email_change_new', `${user.id}:${normalizedNewEmail}`);
+
+    const emailChangeToken = jwt.sign(
+      { userId: user.id, oldEmail, newEmail: normalizedNewEmail, otpHash, tokenType: 'email_change' },
+      JWT_SECRET,
+      { expiresIn: '15m' }
+    );
+
+    const mailRes = await sendEmailChangeOtpEmail(normalizedNewEmail, newOtp);
+    if (!mailRes || !mailRes.success) {
+      return res.status(503).json({ error: 'Unable to deliver verification code to the new email address. Please retry.' });
+    }
+
+    res.json({
+      message: 'A 6-digit confirmation code has been sent to your new email address. Enter it to complete the change.',
+      emailChangeToken
+    });
+  } catch (error) {
+    console.error('Email change request error:', error);
+    res.status(500).json({ error: safeErrorMessage(error, 'Failed to initiate email change.') });
+  }
+});
+
+// POST /api/auth/email-change/confirm (Step 2: verify OTP on new email, swap atomically, notify old email, revoke other sessions, log old & new emails)
+router.post('/email-change/confirm', verifyToken, loginLimiter, async (req, res) => {
+  try {
+    const { emailChangeToken, otp, currentRefreshToken } = req.body || {};
+    if (!emailChangeToken || !otp) {
+      return res.status(400).json({ error: 'emailChangeToken and otp are required.' });
+    }
+
+    let decoded;
+    try {
+      decoded = jwt.verify(emailChangeToken, JWT_SECRET);
+    } catch {
+      return res.status(400).json({ error: 'Invalid or expired email-change request. Please start again.' });
+    }
+
+    if (decoded.tokenType !== 'email_change' || String(decoded.userId) !== String(req.user.id)) {
+      return res.status(403).json({ error: 'Unauthorized email-change token.' });
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+
+    const currentEmail = String(user.email || '').toLowerCase().trim();
+    if (currentEmail !== decoded.oldEmail) {
+      return res.status(409).json({ error: 'Account email has already changed. Please start a new request.' });
+    }
+
+    const attemptKey = `${user.id}:${decoded.newEmail}`;
+    if (checkOtpAttempts('email_change_new', attemptKey).locked) {
+      return res.status(429).json({ error: 'Too many invalid attempts. Please start a new email-change request.' });
+    }
+
+    if (!verifyHashedOtp(decoded.otpHash, 'email_change_new', attemptKey, String(otp).trim(), JWT_SECRET)) {
+      recordOtpFailure('email_change_new', attemptKey);
+      return res.status(400).json({ error: 'Invalid verification code.' });
+    }
+    clearOtpFailures('email_change_new', attemptKey);
+
+    const conflict = await prisma.user.findFirst({
+      where: { email: { equals: decoded.newEmail, mode: 'insensitive' }, id: { not: user.id } },
+      select: { id: true }
+    });
+    if (conflict) {
+      return res.status(409).json({ error: 'This email address is already in use.' });
+    }
+
+    const updatedUser = await prisma.user.update({
+      where: { id: user.id },
+      data: { email: decoded.newEmail, emailVerified: true },
+      include: { subscription: true, tags: true }
+    });
+
+    // Revoke all other sessions (keep current session alive if caller supplied currentRefreshToken)
+    await prisma.session.deleteMany({
+      where: {
+        userId: user.id,
+        ...(currentRefreshToken && typeof currentRefreshToken === 'string'
+          ? { token: { not: currentRefreshToken } }
+          : {})
+      }
+    });
+
+    // Notify the OLD email address about the change
+    sendEmailChangedNotice(decoded.oldEmail, decoded.newEmail).catch(() => {});
+
+    // Record both old and new email in AuditLog for full traceability
+    await prisma.auditLog.create({
+      data: {
+        adminId: user.id,
+        action: 'USER_EMAIL_CHANGED',
+        entityId: user.id,
+        details: JSON.stringify({ oldEmail: decoded.oldEmail, newEmail: decoded.newEmail }),
+        ipAddress: req.ip || req.socket.remoteAddress
+      }
+    });
+
+    const io = req.app.get('io');
+    if (io) io.to(`user-room-${user.id}`).emit('account-updated');
+
+    res.json({
+      message: 'Your email address has been updated and verified. Other sessions have been signed out.',
+      user: sanitizeUser(updatedUser)
+    });
+  } catch (error) {
+    console.error('Email change confirm error:', error);
+    res.status(500).json({ error: safeErrorMessage(error, 'Failed to confirm email change.') });
   }
 });
 
@@ -1885,7 +2124,7 @@ router.delete('/users/:id/terminate', verifyToken, requireRole('MASTER_ADMIN'), 
 });
 
 // POST /api/auth/delete-account/request-otp - Send OTP to user's registered email before account deletion
-router.post('/delete-account/request-otp', verifyToken, async (req, res) => {
+router.post('/delete-account/request-otp', verifyToken, authLimiter, async (req, res) => {
   try {
     const user = await prisma.user.findUnique({ where: { id: req.user.id } });
     if (!user) return res.status(404).json({ error: 'User not found' });
@@ -2384,7 +2623,7 @@ router.post('/blocked', verifyToken, async (req, res) => {
 });
 
 // POST /api/auth/report-abuse - Report abusive content/user (Store UGC compliance)
-router.post('/report-abuse', verifyToken, async (req, res) => {
+router.post('/report-abuse', verifyToken, authLimiter, async (req, res) => {
     try {
         const { messageId, senderId, reason, details } = req.body;
         await prisma.auditLog.create({
@@ -2404,7 +2643,7 @@ router.post('/report-abuse', verifyToken, async (req, res) => {
 
 
 // POST /api/auth/verify-email
-router.post('/verify-email', async (req, res) => {
+router.post('/verify-email', loginLimiter, async (req, res) => {
     try {
         const { token } = req.body;
         if (!token) return res.status(400).json({ message: 'Missing token' });

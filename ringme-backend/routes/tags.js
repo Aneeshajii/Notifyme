@@ -356,6 +356,9 @@ router.delete('/admin/:tagId', verifyToken, requireRole('MASTER_ADMIN'), async (
 
 // PUT /api/tags/:id
 // Owner edits a tag (rename, toggle active)
+const ALLOWED_TAG_STATUSES = new Set(['active', 'paused', 'dnd']);
+const { safeErrorMessage: safeTagError } = require('../utils/safeError');
+
 router.put('/:id', verifyToken, async (req, res) => {
     try {
         const tag = await prisma.tag.findUnique({ where: { id: req.params.id } });
@@ -363,7 +366,21 @@ router.put('/:id', verifyToken, async (req, res) => {
             return res.status(403).json({ error: 'Unauthorized to edit this tag.' });
         }
         
-        const { name, isActive, status } = req.body;
+        const { name, isActive, status } = req.body || {};
+
+        if (status !== undefined) {
+            if (typeof status !== 'string' || !ALLOWED_TAG_STATUSES.has(status)) {
+                return res.status(400).json({ error: 'Invalid tag status. Allowed values: active, paused, dnd.' });
+            }
+        }
+        if (name !== undefined) {
+            if (typeof name !== 'string' || !name.trim() || name.trim().length > 100) {
+                return res.status(400).json({ error: 'Tag name must be a non-empty string up to 100 characters.' });
+            }
+        }
+        if (isActive !== undefined && typeof isActive !== 'boolean') {
+            return res.status(400).json({ error: 'isActive must be a boolean.' });
+        }
         
         // Prevent user from resuming an admin-paused tag
         const isTryingToResume = (isActive === true || status === 'active');
@@ -374,7 +391,7 @@ router.put('/:id', verifyToken, async (req, res) => {
         const updatedTag = await prisma.tag.update({
             where: { id: req.params.id },
             data: {
-                name: name !== undefined ? name : tag.name,
+                name: name !== undefined ? name.trim() : tag.name,
                 isActive: isActive !== undefined ? isActive : tag.isActive,
                 status: status !== undefined ? status : tag.status
             }

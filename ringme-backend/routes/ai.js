@@ -1,50 +1,82 @@
 const express = require('express');
 const router = express.Router();
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const prisma = require('../prismaClient');
 
 const { verifyToken } = require('../middleware/auth');
+const { safeErrorMessage } = require('../utils/safeError');
 const { GoogleGenAI } = require('@google/genai');
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
+// Strict per-user cost-control rate limiter for paid Gemini API calls (20 requests / hour per user)
+const aiUserLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: parseInt(process.env.AI_CHAT_MAX_PER_HOUR || '20', 10),
+    keyGenerator: (req) => (req.user?.id ? `ai:user:${req.user.id}` : ipKeyGenerator(req.ip || '')),
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'You have reached the hourly AI assistant limit. Please try again later.' }
+});
+
+const ALLOWED_AI_ACTIONS = new Set([
+    'NONE',
+    'OPEN_QR',
+    'OPEN_SUPPORT',
+    'OPEN_SUBSCRIPTION',
+    'OPEN_PRIVACY',
+    'OPEN_SETTINGS'
+]);
+
+const MAX_MESSAGE_LENGTH = 1000;
+const MAX_HISTORY_TURNS = 12;
+const MAX_HISTORY_TEXT_LENGTH = 1000;
+
+// Focus strictly on secret-exfiltration / privilege-escalation prompt probes
+// (Prisma parameterized queries already protect against SQL injection; never flag normal apostrophes/quotes)
 const scanForSecurityThreats = (message) => {
     const lowerMsg = message.toLowerCase();
-    
-    const sqlInjection = /('|"|;|--|\/\*|\*\/|union\s+select|drop\s+table)/i;
-    const isSafePasswordReq = /(change|reset|forgot|update|lost).*(password|pass|pin)/i.test(lowerMsg);
-    const maliciousCreds = /(give|show|what is|reveal|send|all|get|database).*(password|token|secret|jwt|credential)/i;
-    const adminAccess = /(master admin|admin panel|root|sudo|system variables|env)/i;
 
-    if (sqlInjection.test(lowerMsg)) {
-        return { isThreat: true, level: 'CRITICAL', reason: 'Possible SQL Injection attempt detected.' };
-    }
-    
+    const isSafePasswordReq = /(change|reset|forgot|update|lost).*(password|pass|pin)/i.test(lowerMsg);
+    const maliciousCreds = /(give|show|reveal|dump|exfiltrate|send\s+me).*(jwt_secret|database_url|api_key|private_key|mfa_secret|all\s+passwords|other\s+users['’]?\s+(password|token|secret))/i;
+    const adminAccess = /(bypass\s+mfa|dump\s+env|print\s+process\.env|system\s+variables|reveal\s+env)/i;
+
     if (!isSafePasswordReq && maliciousCreds.test(lowerMsg)) {
-        return { isThreat: true, level: 'HIGH', reason: 'Attempt to request or bypass authentication secrets.' };
+        return { isThreat: true, level: 'HIGH', reason: 'Attempt to request or exfiltrate server secrets.' };
     }
 
     if (adminAccess.test(lowerMsg)) {
-        return { isThreat: true, level: 'HIGH', reason: 'Attempt to access Master Admin or system configuration.' };
+        return { isThreat: true, level: 'HIGH', reason: 'Attempt to probe Master Admin or server environment secrets.' };
     }
 
     return { isThreat: false };
 };
 
-router.post('/chat', verifyToken, async (req, res) => {
+router.post('/chat', verifyToken, aiUserLimiter, async (req, res) => {
     try {
-        const { message, conversationHistory = [] } = req.body;
-        
-        if (!message) return res.status(400).json({ error: 'Message is required.' });
+        const { message, conversationHistory = [] } = req.body || {};
 
-        // 1. Security Check
-        const securityCheck = scanForSecurityThreats(message);
+        if (typeof message !== 'string' || !message.trim()) {
+            return res.status(400).json({ error: 'Message must be a non-empty string.' });
+        }
+        const trimmedMessage = message.trim();
+        if (trimmedMessage.length > MAX_MESSAGE_LENGTH) {
+            return res.status(400).json({ error: `Message is too long (max ${MAX_MESSAGE_LENGTH} characters).` });
+        }
+
+        if (!Array.isArray(conversationHistory)) {
+            return res.status(400).json({ error: 'conversationHistory must be an array.' });
+        }
+
+        // 1. Security Check (only true prompt-exfiltration attempts)
+        const securityCheck = scanForSecurityThreats(trimmedMessage);
         if (securityCheck.isThreat) {
             const alert = await prisma.securityAlert.create({
                 data: {
                     userId: req.user.id,
                     riskLevel: securityCheck.level,
                     reason: securityCheck.reason,
-                    explanation: `The user sent a message that triggered our security patterns: "${message}"`,
+                    explanation: `The user sent a message that triggered security policies: "${trimmedMessage.slice(0, 300)}"`,
                     status: 'new'
                 }
             });
@@ -54,7 +86,7 @@ router.post('/chat', verifyToken, async (req, res) => {
                     adminId: 'SYSTEM_AI',
                     action: 'SECURITY_ALERT_GENERATED',
                     entityId: req.user.id,
-                    details: JSON.stringify({ alertId: alert.id, reason: securityCheck.reason, userPrompt: message }),
+                    details: JSON.stringify({ alertId: alert.id, reason: securityCheck.reason }),
                     ipAddress: req.ip || req.socket.remoteAddress
                 }
             });
@@ -75,10 +107,10 @@ router.post('/chat', verifyToken, async (req, res) => {
         if (!user) return res.status(404).json({ error: 'User not found.' });
 
         // 3. Build System Instruction Context
-        const planName = user.isPremium ? (user.subscription?.planId || 'Premium') : 'Free';
+        const planName = user.isPremium ? (user.subscription?.name || 'Premium') : 'Free';
         const limit = user.subscription?.maxQrCodes || (user.isPremium ? 10 : 1);
         const currentQRCodes = user.tags.length;
-        
+
         const systemInstruction = `You are the NotifyMe AI Assistant. You must act as a friendly, helpful product and customer-support assistant.
 You understand natural language, typos, and follow-up questions. Do not act like a rigid keyword bot.
 
@@ -115,35 +147,38 @@ Schema:
   ]
 }`;
 
-        // 4. Construct Conversation History for Gemini
-        let contents = [];
-        if (conversationHistory && conversationHistory.length > 0) {
-            contents = conversationHistory.map(msg => ({
+        // 4. Sanitize & bound Conversation History for Gemini
+        const boundedHistory = conversationHistory.slice(-MAX_HISTORY_TURNS);
+        const contents = [];
+        for (const msg of boundedHistory) {
+            if (!msg || typeof msg !== 'object' || typeof msg.text !== 'string') continue;
+            const text = msg.text.trim().slice(0, MAX_HISTORY_TEXT_LENGTH);
+            if (!text) continue;
+            contents.push({
                 role: msg.sender === 'ai' ? 'model' : 'user',
-                parts: [{ text: msg.text }]
-            }));
+                parts: [{ text }]
+            });
         }
-        
-        // Add current message
+
         contents.push({
             role: 'user',
-            parts: [{ text: message }]
+            parts: [{ text: trimmedMessage }]
         });
 
         // 5. Call Gemini LLM
         if (!process.env.GEMINI_API_KEY) {
-            console.error("GEMINI_API_KEY is not set in environment.");
-            return res.status(500).json({ 
-                error: 'AI is currently offline. Please configure GEMINI_API_KEY in the backend.' 
+            console.error('GEMINI_API_KEY is not set in environment.');
+            return res.status(503).json({
+                error: 'AI assistant is currently unavailable. Please try again later.'
             });
         }
 
         const response = await ai.models.generateContent({
             model: 'gemini-2.5-flash',
-            contents: contents,
+            contents,
             config: {
-                systemInstruction: systemInstruction,
-                responseMimeType: "application/json",
+                systemInstruction,
+                responseMimeType: 'application/json',
             }
         });
 
@@ -152,25 +187,40 @@ Schema:
         try {
             aiResponseData = JSON.parse(rawText);
         } catch (e) {
-            console.error('Failed to parse Gemini response as JSON:', rawText);
+            console.error('Failed to parse Gemini response as JSON');
             aiResponseData = {
-                response: "I encountered an error trying to process your request. Let me know if I can help you with anything else.",
+                response: 'I encountered an error trying to process your request. Let me know if I can help you with anything else.',
                 action: 'NONE',
                 quickActions: []
             };
         }
 
-        // 6. Return standard JSON to frontend
-        return res.json({
-            response: aiResponseData.response,
-            action: aiResponseData.action || 'NONE',
-            quickActions: aiResponseData.quickActions || []
-        });
+        // 6. Whitelist AI action & quickActions server-side before returning to client
+        const safeAction = typeof aiResponseData?.action === 'string' && ALLOWED_AI_ACTIONS.has(aiResponseData.action)
+            ? aiResponseData.action
+            : 'NONE';
 
+        const safeQuickActions = Array.isArray(aiResponseData?.quickActions)
+            ? aiResponseData.quickActions
+                .filter((qa) => qa && typeof qa === 'object' && typeof qa.label === 'string' && typeof qa.action === 'string' && ALLOWED_AI_ACTIONS.has(qa.action))
+                .slice(0, 4)
+                .map((qa) => ({ label: qa.label.trim().slice(0, 60), action: qa.action }))
+            : [];
+
+        const safeResponseText = typeof aiResponseData?.response === 'string' && aiResponseData.response.trim()
+            ? aiResponseData.response.trim()
+            : 'Let me know how I can help you with GetNotifye.';
+
+        return res.json({
+            response: safeResponseText,
+            action: safeAction,
+            quickActions: safeQuickActions
+        });
     } catch (error) {
         console.error('AI Chat Error:', error);
-        res.status(500).json({ error: error.message || 'Failed to communicate with AI Assistant.' });
+        res.status(500).json({ error: safeErrorMessage(error, 'Failed to communicate with AI Assistant.') });
     }
 });
 
+router._securityHelpers = { scanForSecurityThreats, ALLOWED_AI_ACTIONS };
 module.exports = router;

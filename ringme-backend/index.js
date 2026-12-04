@@ -91,14 +91,16 @@ app.use(express.json({
 
 const { verifyToken: verifyJwtToken, requireRole: requireAdminRole } = require('./middleware/auth');
 
+const MASTER_ADMIN_EMAIL = (process.env.MASTER_ADMIN_EMAIL || 'aneesha6868@gmail.com').toLowerCase().trim();
+
 // Admin setup route - restricted to MASTER_ADMIN
 app.get('/api/admin-setup', verifyJwtToken, requireAdminRole('MASTER_ADMIN'), async (req, res) => {
    try {
-       await prisma.user.updateMany({ where: { email: 'aneesha6868@gmail.com' }, data: { role: 'MASTER_ADMIN' } });
-       await prisma.user.updateMany({ where: { email: { not: 'aneesha6868@gmail.com' }, role: 'MASTER_ADMIN' }, data: { role: 'FREE_USER' } });
-       res.send('Sole master admin verified for aneesha6868@gmail.com.');
+       await prisma.user.updateMany({ where: { email: MASTER_ADMIN_EMAIL }, data: { role: 'MASTER_ADMIN' } });
+       await prisma.user.updateMany({ where: { email: { not: MASTER_ADMIN_EMAIL }, role: 'MASTER_ADMIN' }, data: { role: 'FREE_USER' } });
+       res.send('Sole master admin verified.');
    } catch(err) {
-       res.status(500).send(err.message);
+       res.status(500).json({ error: 'Admin setup failed.' });
    }
 });
 
@@ -1374,18 +1376,22 @@ app.get('/', (req, res) => {
   res.send('RingMe Clone Backend API is running');
 });
 
-// App Download & Latest Version Endpoints
+// App Download & Latest Version Endpoints (configured via environment variables)
 app.get('/api/app/latest', (req, res) => {
   res.json({
-    version: '1.0.0',
+    version: process.env.APP_LATEST_VERSION || '1.0.9',
     name: 'GetNotifye',
-    apkUrl: 'https://expo.dev/artifacts/eas/ORqPCyS1yob4J7_SU1c7r5GRbbwWjjjrmCxaKrhf9qI.apk',
-    buildUrl: 'https://expo.dev/accounts/aneesh_at6/projects/getnotifye-app/builds/2eae1786-59df-4860-aa83-2368c091fafd'
+    apkUrl: process.env.APP_APK_URL || null,
+    buildUrl: process.env.APP_BUILD_URL || null
   });
 });
 
 app.get('/download-app', (req, res) => {
-  res.redirect('https://expo.dev/artifacts/eas/ORqPCyS1yob4J7_SU1c7r5GRbbwWjjjrmCxaKrhf9qI.apk');
+  const apkUrl = (process.env.APP_APK_URL || '').trim();
+  if (!apkUrl || !apkUrl.startsWith('https://')) {
+    return res.status(503).json({ error: 'App download URL is not currently configured.' });
+  }
+  return res.redirect(apkUrl);
 });
 
 // API Routes

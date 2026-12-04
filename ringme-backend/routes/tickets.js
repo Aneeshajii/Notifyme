@@ -1,22 +1,44 @@
 const express = require('express');
 const router = express.Router();
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const prisma = require('../prismaClient');
 const { verifyToken, requireRole } = require('../middleware/auth');
+const { safeErrorMessage } = require('../utils/safeError');
+
+const ALLOWED_PRIORITIES = new Set(['low', 'medium', 'high', 'urgent']);
+const MAX_SUBJECT_LENGTH = 150;
+const MAX_DESCRIPTION_LENGTH = 3000;
+const MAX_REPLY_LENGTH = 3000;
+
+const ticketCreateLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 5,
+    keyGenerator: (req) => (req.user?.id ? `ticket:user:${req.user.id}` : ipKeyGenerator(req.ip || '')),
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: 'Too many support tickets submitted recently. Please wait before submitting another.' }
+});
 
 // GET /api/tickets (Admin)
 router.get('/', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
     try {
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 500);
+        const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+        const skip = (page - 1) * limit;
+
         const tickets = await prisma.supportTicket.findMany({
-            orderBy: { createdAt: 'desc' }
+            orderBy: { createdAt: 'desc' },
+            skip,
+            take: limit
         });
-        // fetch user names for tickets
-        const ticketsWithUsers = await Promise.all(tickets.map(async t => {
+        const ticketsWithUsers = await Promise.all(tickets.map(async (t) => {
             const user = await prisma.user.findUnique({ where: { id: t.userId }, select: { name: true, email: true } });
             return { ...t, user: user ? user.name || user.email : 'Unknown' };
         }));
         res.json(ticketsWithUsers);
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        console.error('Tickets list error:', error);
+        res.status(500).json({ error: safeErrorMessage(error, 'Failed to fetch support tickets.') });
     }
 });
 
@@ -25,56 +47,93 @@ router.get('/my', verifyToken, async (req, res) => {
     try {
         const tickets = await prisma.supportTicket.findMany({
             where: { userId: req.user.id },
-            orderBy: { createdAt: 'desc' }
+            orderBy: { createdAt: 'desc' },
+            take: 100
         });
         res.json(tickets);
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        console.error('User tickets fetch error:', error);
+        res.status(500).json({ error: safeErrorMessage(error, 'Failed to fetch your support tickets.') });
     }
 });
 
 // POST /api/tickets
-router.post('/', verifyToken, async (req, res) => {
+router.post('/', verifyToken, ticketCreateLimiter, async (req, res) => {
     try {
-        const { subject, description, priority } = req.body;
+        const { subject, description, priority } = req.body || {};
+
+        if (typeof subject !== 'string' || !subject.trim()) {
+            return res.status(400).json({ error: 'Ticket subject is required.' });
+        }
+        const cleanSubject = subject.trim();
+        if (cleanSubject.length > MAX_SUBJECT_LENGTH) {
+            return res.status(400).json({ error: `Ticket subject must be at most ${MAX_SUBJECT_LENGTH} characters.` });
+        }
+
+        if (typeof description !== 'string' || !description.trim()) {
+            return res.status(400).json({ error: 'Ticket description is required.' });
+        }
+        const cleanDescription = description.trim();
+        if (cleanDescription.length > MAX_DESCRIPTION_LENGTH) {
+            return res.status(400).json({ error: `Ticket description must be at most ${MAX_DESCRIPTION_LENGTH} characters.` });
+        }
+
+        let cleanPriority = 'medium';
+        if (priority !== undefined && priority !== null && String(priority).trim() !== '') {
+            const normPriority = String(priority).trim().toLowerCase();
+            if (!ALLOWED_PRIORITIES.has(normPriority)) {
+                return res.status(400).json({ error: 'Invalid ticket priority. Allowed values: low, medium, high, urgent.' });
+            }
+            cleanPriority = normPriority;
+        }
+
         const ticket = await prisma.supportTicket.create({
             data: {
                 userId: req.user.id,
-                subject,
-                description,
-                priority: priority || 'medium'
+                subject: cleanSubject,
+                description: cleanDescription,
+                priority: cleanPriority
             }
         });
-        
+
         const io = req.app.get('io');
         if (io) {
             io.to('admin-room').emit('admin_notification', { type: 'new_ticket', ticket });
         }
-        
+
         await prisma.auditLog.create({
             data: {
                 adminId: req.user.id,
                 action: 'TICKET_CREATED',
                 entityId: req.user.id,
-                details: JSON.stringify({ ticketId: ticket.id, subject }),
+                details: JSON.stringify({ ticketId: ticket.id, subject: cleanSubject }),
                 ipAddress: req.ip || req.socket.remoteAddress
             }
         });
 
         res.status(201).json(ticket);
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        console.error('Create ticket error:', error);
+        res.status(500).json({ error: safeErrorMessage(error, 'Failed to create support ticket.') });
     }
 });
 
 // POST /api/tickets/:id/reply (Admin)
 router.post('/:id/reply', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
     try {
-        const { adminReply } = req.body;
+        const { adminReply } = req.body || {};
+        if (typeof adminReply !== 'string' || !adminReply.trim()) {
+            return res.status(400).json({ error: 'Admin reply text is required.' });
+        }
+        const cleanReply = adminReply.trim();
+        if (cleanReply.length > MAX_REPLY_LENGTH) {
+            return res.status(400).json({ error: `Admin reply must be at most ${MAX_REPLY_LENGTH} characters.` });
+        }
+
         const ticket = await prisma.supportTicket.update({
             where: { id: req.params.id },
             data: {
-                adminReply,
+                adminReply: cleanReply,
                 status: 'responded'
             }
         });
@@ -89,14 +148,15 @@ router.post('/:id/reply', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), asy
                 adminId: req.user.id,
                 action: 'TICKET_REPLIED',
                 entityId: ticket.userId,
-                details: JSON.stringify({ ticketId: ticket.id, adminReply }),
+                details: JSON.stringify({ ticketId: ticket.id }),
                 ipAddress: req.ip || req.socket.remoteAddress
             }
         });
 
         res.json(ticket);
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        console.error('Reply ticket error:', error);
+        res.status(500).json({ error: safeErrorMessage(error, 'Failed to reply to support ticket.') });
     }
 });
 
@@ -105,8 +165,7 @@ router.post('/:id/close', verifyToken, async (req, res) => {
     try {
         const ticket = await prisma.supportTicket.findUnique({ where: { id: req.params.id } });
         if (!ticket) return res.status(404).json({ error: 'Ticket not found' });
-        
-        // Either the owner or an admin can close it
+
         if (ticket.userId !== req.user.id && req.user.role !== 'MASTER_ADMIN' && req.user.role !== 'ADMIN') {
             return res.status(403).json({ error: 'Unauthorized' });
         }
@@ -118,7 +177,7 @@ router.post('/:id/close', verifyToken, async (req, res) => {
                 resolvedAt: new Date()
             }
         });
-        
+
         const io = req.app.get('io');
         if (io) {
             io.to(String(ticket.userId)).to(`user-room-${ticket.userId}`).emit(`user-${ticket.userId}-notification`, { type: 'ticket_closed', ticket: updated });
@@ -137,7 +196,8 @@ router.post('/:id/close', verifyToken, async (req, res) => {
 
         res.json(updated);
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        console.error('Close ticket error:', error);
+        res.status(500).json({ error: safeErrorMessage(error, 'Failed to close support ticket.') });
     }
 });
 
