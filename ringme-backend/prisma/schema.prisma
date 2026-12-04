@@ -6,8 +6,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 model User {
@@ -72,6 +73,9 @@ model User {
   allowAudioCalls   Boolean   @default(true)
   allowVideoCalls   Boolean   @default(false)
   allowImageSharing Boolean   @default(true)
+
+  @@index([isPremium, premiumExpiresAt])
+  @@index([role])
 }
 
 model BlockedScanner {
@@ -126,6 +130,9 @@ model Session {
   ipAddress    String?
   createdAt    DateTime  @default(now())
   expiresAt    DateTime
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model AuditLog {
@@ -136,6 +143,10 @@ model AuditLog {
   details      String?   // JSON string of changes or reason
   ipAddress    String?
   createdAt    DateTime  @default(now())
+
+  @@index([entityId])
+  @@index([adminId])
+  @@index([createdAt])
 }
 
 model Tag {
@@ -222,6 +233,9 @@ model Payment {
     subscriptionPlanId String?
   physicalStickerOrders PhysicalStickerOrder[]
     createdAt          DateTime @default(now())
+
+    @@index([userId])
+    @@index([status])
   }
 
 model AdminUser {
@@ -245,6 +259,9 @@ model SupportTicket {
   resolvedAt   DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([status])
 }
 
 model AbuseReport {
@@ -286,6 +303,9 @@ model ScanHistory {
   deviceInfo   String?
   latitude     Float?
   longitude    Float?
+
+  @@index([tagId])
+  @@index([scannedAt])
 }
 
 model Notification {
@@ -319,6 +339,9 @@ model OtpVerification {
   otp       String
   expiresAt DateTime
   createdAt DateTime @default(now())
+
+  @@index([userId, phone])
+  @@index([expiresAt])
 }
 
 model PushSubscription {

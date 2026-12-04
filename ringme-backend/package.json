@@ -5,7 +5,7 @@
   "scripts": {
     "test": "node scripts/security-self-test.js",
     "test:e2e": "cd ../tests && npx playwright test -c playwright.node.config.ts",
-    "start": "prisma db push && node index.js",
+    "start": "prisma migrate deploy && node index.js",
     "build": "prisma generate"
   },
   "keywords": [],

@@ -879,6 +879,37 @@ async function runTest(name, fn) {
     assert.ok(invCount >= 8, `Expected >= 8 invalidateUserAuthCache calls in auth.js, found ${invCount}`);
   });
 
+  await runTest('50. T15: Prisma schema has scaling indexes + directUrl, non-destructive migration SQL, and start uses prisma migrate deploy', () => {
+    const schema = fs.readFileSync(path.join(root, 'prisma', 'schema.prisma'), 'utf8');
+    assert.strictEqual(schema.includes('directUrl = env("DIRECT_URL")'), true, 'schema.prisma must declare directUrl');
+    const requiredIndexes = [
+      '@@index([isPremium, premiumExpiresAt])',
+      '@@index([role])',
+      '@@index([userId])',
+      '@@index([expiresAt])',
+      '@@index([entityId])',
+      '@@index([adminId])',
+      '@@index([status])',
+      '@@index([scannedAt])',
+      '@@index([userId, phone])'
+    ];
+    for (const idx of requiredIndexes) {
+      assert.strictEqual(schema.includes(idx), true, `Missing index in schema.prisma: ${idx}`);
+    }
+    const lockPath = path.join(root, 'prisma', 'migrations', 'migration_lock.toml');
+    assert.strictEqual(fs.existsSync(lockPath), true, 'migration_lock.toml must exist');
+    const migSql = fs.readFileSync(
+      path.join(root, 'prisma', 'migrations', '202612040003_add_scaling_indexes', 'migration.sql'),
+      'utf8'
+    );
+    assert.strictEqual(migSql.includes('CREATE INDEX IF NOT EXISTS'), true);
+    assert.strictEqual(/DROP\s+TABLE|DROP\s+COLUMN/i.test(migSql), false, 'Migration must be non-destructive');
+
+    const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    assert.strictEqual(pkg.scripts.start.includes('prisma migrate deploy'), true, 'start script must use prisma migrate deploy');
+    assert.strictEqual(pkg.scripts.start.includes('prisma db push'), false, 'start script must not use prisma db push');
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();
