@@ -1,21 +1,20 @@
 const express = require('express');
 const router = express.Router();
-const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const prisma = require('../prismaClient');
 
 const { verifyToken } = require('../middleware/auth');
 const { safeErrorMessage } = require('../utils/safeError');
+const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
 const { GoogleGenAI } = require('@google/genai');
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
-// Strict per-user cost-control rate limiter for paid Gemini API calls (20 requests / hour per user)
-const aiUserLimiter = rateLimit({
+// Strict per-user cost-control rate limiter for paid Gemini API calls (20 requests / hour per user, Redis-backed)
+const aiUserLimiter = createRedisLimiter({
+    prefix: 'rl:ai:',
     windowMs: 60 * 60 * 1000,
     max: parseInt(process.env.AI_CHAT_MAX_PER_HOUR || '20', 10),
     keyGenerator: (req) => (req.user?.id ? `ai:user:${req.user.id}` : ipKeyGenerator(req.ip || '')),
-    standardHeaders: true,
-    legacyHeaders: false,
     message: { error: 'You have reached the hourly AI assistant limit. Please try again later.' }
 });
 
@@ -29,8 +28,8 @@ const ALLOWED_AI_ACTIONS = new Set([
 ]);
 
 const MAX_MESSAGE_LENGTH = 1000;
-const MAX_HISTORY_TURNS = 12;
-const MAX_HISTORY_TEXT_LENGTH = 1000;
+const MAX_HISTORY_TURNS = 10;
+const MAX_HISTORY_TEXT_LENGTH = 500;
 
 // Focus strictly on secret-exfiltration / privilege-escalation prompt probes
 // (Prisma parameterized queries already protect against SQL injection; never flag normal apostrophes/quotes)

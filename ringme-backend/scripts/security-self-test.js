@@ -532,8 +532,9 @@ async function runTest(name, fn) {
     assert.strictEqual(ALLOWED_AI_ACTIONS.has('ARBITRARY_XSS_ACTION'), false);
 
     const aiSrc = fs.readFileSync(path.join(root, 'routes', 'ai.js'), 'utf8');
-    assert.strictEqual(aiSrc.includes('aiUserLimiter'), true, 'AI chat must have per-user rate limiter');
-    assert.strictEqual(aiSrc.includes('MAX_HISTORY_TURNS'), true, 'AI chat must cap conversationHistory turns');
+    assert.strictEqual(aiSrc.includes('createRedisLimiter'), true, 'AI chat must use Redis-backed per-user rate limiter');
+    assert.strictEqual(aiSrc.includes('MAX_HISTORY_TURNS = 10'), true, 'AI chat must cap conversationHistory to 10 turns');
+    assert.strictEqual(aiSrc.includes('MAX_HISTORY_TEXT_LENGTH = 500'), true, 'AI chat must cap history item text to 500 chars');
     assert.strictEqual(aiSrc.includes('ALLOWED_AI_ACTIONS.has'), true, 'AI chat must whitelist action server-side');
   });
 
