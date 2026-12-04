@@ -1018,6 +1018,17 @@ async function runTest(name, fn) {
     assert.strictEqual(indexSrc.includes('app.use((err, req, res, next)'), true, 'Global 4-arg Express error handler required');
   });
 
+  await runTest('55. T20: Loadtest kit enforces STAGING_ONLY guard (behavioral) and docs/LOADTEST_REPORT.md exists', () => {
+    const { assertStagingOnly } = require('../loadtest/seed-and-tokens');
+    const prev = process.env.STAGING_ONLY;
+    delete process.env.STAGING_ONLY;
+    assert.throws(() => assertStagingOnly(), /STAGING_ONLY=true/, 'Loadtest seeder must refuse to run without STAGING_ONLY=true');
+    if (prev !== undefined) process.env.STAGING_ONLY = prev;
+    assert.strictEqual(fs.existsSync(path.join(root, 'loadtest', 'k6-http.js')), true);
+    assert.strictEqual(fs.existsSync(path.join(root, 'loadtest', 'socket-test.js')), true);
+    assert.strictEqual(fs.existsSync(path.resolve(root, '..', 'docs', 'LOADTEST_REPORT.md')), true);
+  });
+
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();

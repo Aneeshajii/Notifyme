@@ -16,3 +16,4 @@ google-services.json
 GoogleService-Info.plist
 FIREBASE_REMINDER.txt
 .claude/
+ringme-backend/loadtest/tokens.staging.json
