@@ -344,11 +344,27 @@ router.post(['/verify-payment', '/subscriptions/verify-payment'], verifyToken, a
       });
     }
 
-    const allowedStatuses = new Set(['captured', 'authorized']);
-    if (!rzpPayment || !allowedStatuses.has(rzpPayment.status)) {
+    // Require captured payment; if only authorized, attempt explicit server-side capture and verify resulting status
+    if (rzpPayment && rzpPayment.status === 'authorized') {
+      try {
+        rzpPayment = await razorpay.payments.capture(
+          payment_id,
+          rzpPayment.amount,
+          rzpPayment.currency || 'INR'
+        );
+      } catch (captureErr) {
+        console.error('[VerifyPayment] Explicit Razorpay capture failed:', captureErr.message);
+        return res.status(400).json({
+          success: false,
+          error: 'Payment was authorized but could not be captured. Please retry or contact support.',
+        });
+      }
+    }
+
+    if (!rzpPayment || rzpPayment.status !== 'captured') {
       return res.status(400).json({
         success: false,
-        error: `Payment is not confirmed by Razorpay (status: ${rzpPayment?.status || 'unknown'}).`,
+        error: `Payment is not captured by Razorpay (status: ${rzpPayment?.status || 'unknown'}).`,
       });
     }
 
@@ -552,7 +568,12 @@ router.post(['/payment/webhook', '/webhook/razorpay', '/subscriptions/webhook'],
       const paymentId = paymentEntity?.id;
       const amount = (paymentEntity?.amount || 0) / 100;
 
-      if (subId) {
+      if (paymentEntity?.status && paymentEntity.status !== 'captured') {
+        console.warn(`[Razorpay Webhook] Ignoring non-captured subscription.charged payment ${paymentId} (status: ${paymentEntity.status})`);
+        return res.status(200).json({ status: 'ignored', reason: 'payment_not_captured' });
+      }
+
+      if (subId && paymentId) {
         // Find existing payment or user associated with this subscription
         const existingPayment = await prisma.payment.findFirst({
           where: { razorpayOrderId: subId },
@@ -571,25 +592,67 @@ router.post(['/payment/webhook', '/webhook/razorpay', '/subscriptions/webhook'],
         }
 
         if (targetUser) {
-          const currentExpiry = (targetUser.premiumExpiresAt && new Date(targetUser.premiumExpiresAt) > new Date())
-            ? new Date(targetUser.premiumExpiresAt)
-            : new Date();
-          const newExpiry = new Date(currentExpiry);
-          if (plan?.billingPeriod === 'weekly') {
-            newExpiry.setDate(newExpiry.getDate() + 7);
-          } else {
-            const monthsToAdd = plan?.durationMonths || (plan?.billingPeriod === 'yearly' ? 12 : 1);
-            newExpiry.setMonth(newExpiry.getMonth() + monthsToAdd);
+          // Atomically claim the unique paymentId BEFORE extending subscription expiry (prevents webhook replay double-extension)
+          let txResult;
+          try {
+            txResult = await prisma.$transaction(async (tx) => {
+              const alreadyProcessed = await tx.payment.findFirst({
+                where: { razorpayPaymentId: paymentId },
+                select: { id: true }
+              });
+              if (alreadyProcessed) {
+                return { duplicate: true };
+              }
+
+              const renewalPayment = await tx.payment.create({
+                data: {
+                  userId: targetUser.id,
+                  amount: amount || plan?.price || 0,
+                  method: 'Razorpay_Autopay',
+                  status: 'completed',
+                  razorpayOrderId: `${subId}_${paymentId}`,
+                  razorpayPaymentId: paymentId,
+                  subscriptionPlanId: plan?.id || targetUser.subscriptionId,
+                }
+              });
+
+              const freshUser = await tx.user.findUnique({ where: { id: targetUser.id } });
+              const currentExpiry = (freshUser?.premiumExpiresAt && new Date(freshUser.premiumExpiresAt) > new Date())
+                ? new Date(freshUser.premiumExpiresAt)
+                : new Date();
+              const newExpiry = new Date(currentExpiry);
+              if (plan?.billingPeriod === 'weekly') {
+                newExpiry.setDate(newExpiry.getDate() + 7);
+              } else {
+                const monthsToAdd = plan?.durationMonths || (plan?.billingPeriod === 'yearly' ? 12 : 1);
+                newExpiry.setMonth(newExpiry.getMonth() + monthsToAdd);
+              }
+
+              await tx.user.update({
+                where: { id: targetUser.id },
+                data: {
+                  isPremium: true,
+                  premiumExpiresAt: newExpiry,
+                  role: (freshUser?.role === 'MASTER_ADMIN' || freshUser?.role === 'ADMIN') ? freshUser.role : 'PREMIUM_USER',
+                }
+              });
+
+              return { duplicate: false, renewalPayment, newExpiry };
+            });
+          } catch (txErr) {
+            if (txErr && txErr.code === 'P2002') {
+              console.log(`[Razorpay Webhook] Duplicate subscription.charged ignored for paymentId=${paymentId}`);
+              return res.status(200).json({ status: 'ok', duplicate: true });
+            }
+            throw txErr;
           }
 
-          await prisma.user.update({
-            where: { id: targetUser.id },
-            data: {
-              isPremium: true,
-              premiumExpiresAt: newExpiry,
-              role: (targetUser.role === 'MASTER_ADMIN' || targetUser.role === 'ADMIN') ? targetUser.role : 'PREMIUM_USER',
-            }
-          });
+          if (txResult.duplicate) {
+            console.log(`[Razorpay Webhook] Duplicate subscription.charged ignored for paymentId=${paymentId}`);
+            return res.status(200).json({ status: 'ok', duplicate: true });
+          }
+
+          const { renewalPayment, newExpiry } = txResult;
 
           // Automatically unpause any tags that were previously paused due to plan limits
           try {
@@ -610,19 +673,6 @@ router.post(['/payment/webhook', '/webhook/razorpay', '/subscriptions/webhook'],
           } catch (tagErr) {
             console.warn('Auto-unpause tags after autopay skipped:', tagErr.message);
           }
-
-          // Record renewal payment in Payment table for bookkeeping
-          const renewalPayment = await prisma.payment.create({
-            data: {
-              userId: targetUser.id,
-              amount: amount || plan?.price || 0,
-              method: 'Razorpay_Autopay',
-              status: 'completed',
-              razorpayOrderId: `${subId}_${Date.now()}`,
-              razorpayPaymentId: paymentId || `pay_${Date.now()}`,
-              subscriptionPlanId: plan?.id || targetUser.subscriptionId,
-            }
-          });
 
           if (plan && isPhysicalStickerPlan(plan)) {
             await ensurePhysicalStickerOrder(prisma, {

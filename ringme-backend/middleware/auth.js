@@ -33,6 +33,17 @@ function resolveJwtSecret() {
 
 const JWT_SECRET = resolveJwtSecret();
 
+// Strictly validate that a decoded JWT is a full authenticated access token
+// Rejects MFA challenge tokens (mfaPending), web handoff tokens, email verification tokens, and scanner tokens
+function isValidAccessTokenPayload(decoded) {
+    if (!decoded || typeof decoded !== 'object' || !decoded.id) return false;
+    if (decoded.mfaPending === true) return false;
+    if (decoded.handoff === true) return false;
+    if (decoded.type && decoded.type !== 'access') return false;
+    if (decoded.tokenType !== 'access') return false;
+    return true;
+}
+
 // Middleware to verify JWT Access Token
 const verifyToken = async (req, res, next) => {
     const authHeader = req.headers.authorization;
@@ -44,21 +55,20 @@ const verifyToken = async (req, res, next) => {
 
     try {
         const decoded = jwt.verify(token, JWT_SECRET);
-        if (decoded?.id) {
-            const dbUser = await prisma.user.findUnique({
-                where: { id: decoded.id },
-                select: { id: true, role: true, isBlocked: true }
-            });
-            if (!dbUser) {
-                return res.status(401).json({ message: 'User not found' });
-            }
-            if (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN') {
-                return res.status(403).json({ message: 'Account suspended. Contact support.', code: 'ACCOUNT_BLOCKED' });
-            }
-            req.user = { ...decoded, role: dbUser.role };
-        } else {
-            req.user = decoded; // { id, role, iat, exp }
+        if (!isValidAccessTokenPayload(decoded)) {
+            return res.status(401).json({ message: 'Invalid token purpose. Full authentication required.' });
         }
+        const dbUser = await prisma.user.findUnique({
+            where: { id: decoded.id },
+            select: { id: true, role: true, isBlocked: true }
+        });
+        if (!dbUser) {
+            return res.status(401).json({ message: 'User not found' });
+        }
+        if (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN') {
+            return res.status(403).json({ message: 'Account suspended. Contact support.', code: 'ACCOUNT_BLOCKED' });
+        }
+        req.user = { ...decoded, role: dbUser.role };
         next();
     } catch (error) {
         if (error.name === 'TokenExpiredError') {
@@ -104,6 +114,7 @@ module.exports = {
     verifyToken,
     requireRole,
     JWT_SECRET,
+    isValidAccessTokenPayload,
     requireVerifiedEmail
 };
 

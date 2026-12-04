@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { Server, Cpu, Database, Activity, HardDrive } from 'lucide-react';
+import { getAdminAuthHeaders } from '../utils/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
@@ -25,9 +26,8 @@ export default function MonitoringTab() {
 
   const fetchHealth = async () => {
     try {
-      const token = localStorage.getItem('token');
       const res = await axios.get(`${API_BASE}/admin/system-health`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {}
+        headers: getAdminAuthHeaders()
       });
       if (res.data) setMetrics(res.data);
     } catch (e) {

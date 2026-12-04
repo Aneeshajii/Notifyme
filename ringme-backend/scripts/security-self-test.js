@@ -252,9 +252,11 @@ async function runTest(name, fn) {
     // History route checks blockedScanner
     const historyBlock = msgSrc.slice(msgSrc.indexOf("router.get('/scanner/:tagId/:scannerId'"), msgSrc.indexOf('// POST /api/messages/admin/direct'));
     assert.strictEqual(historyBlock.includes('prisma.blockedScanner.findUnique'), true, 'Scanner history endpoint must check blockedScanner');
-    // Block route evicts live sockets
+    // Block route delegates to shared blockScannerForOwner which evicts live sockets
     const blockRoute = msgSrc.slice(msgSrc.indexOf("router.post('/block'"), msgSrc.indexOf("router.post('/unblock'"));
-    assert.strictEqual(blockRoute.includes('socketsLeave('), true, 'POST /block must evict blocked scanner sockets from rooms');
+    const blockHelperSrc = fs.readFileSync(path.join(root, 'utils', 'blockScannerHelper.js'), 'utf8');
+    assert.strictEqual(blockRoute.includes('blockScannerForOwner'), true, 'POST /block must delegate to shared blockScannerForOwner');
+    assert.strictEqual(blockHelperSrc.includes('socketsLeave('), true, 'blockScannerHelper must evict blocked scanner sockets from rooms');
     // join-conversation checks blockedScanner in both scanner token paths
     const joinConvBlock = idxSrc.slice(idxSrc.indexOf("socket.on('join-conversation'"), idxSrc.indexOf("socket.on('leave-owner-room'"));
     const blockChecks = (joinConvBlock.match(/prisma\.blockedScanner\.findUnique/g) || []).length;
@@ -349,6 +351,168 @@ async function runTest(name, fn) {
       assert.strictEqual(src.includes('!origin || TRUSTED_WEBRTC_HOSTS'), false, 'Empty origin must NOT be granted media permissions');
       assert.strictEqual(src.includes("parsedOrigin.protocol === 'https:'"), true, 'WebView media permission must require HTTPS trusted origin');
     }
+  });
+
+  await runTest('25. MFA temp tokens & handoff tokens are rejected by verifyToken & Socket.IO room joins (behavioral)', async () => {
+    const jwt = require('jsonwebtoken');
+    const { verifyToken, JWT_SECRET, isValidAccessTokenPayload } = require('../middleware/auth');
+    const authRouter = require('../routes/auth');
+    const { generateTokens, issueMfaTempToken } = authRouter._securityHelpers;
+
+    const mfaTemp = issueMfaTempToken({ id: 'admin-1', role: 'MASTER_ADMIN' });
+    const mfaDecoded = jwt.verify(mfaTemp, JWT_SECRET);
+    assert.strictEqual(isValidAccessTokenPayload(mfaDecoded), false, 'mfaPending token must be rejected as access token');
+
+    const { accessToken } = generateTokens({ id: 'admin-1', role: 'MASTER_ADMIN', email: 'admin@example.com' });
+    const accessDecoded = jwt.verify(accessToken, JWT_SECRET);
+    assert.strictEqual(isValidAccessTokenPayload(accessDecoded), true, 'Full access token must be accepted');
+
+    // Run actual verifyToken middleware with mfaTempToken — must return 401 and never call next()
+    let statusCode = null;
+    let nextCalled = false;
+    const req = { headers: { authorization: `Bearer ${mfaTemp}` } };
+    const res = {
+      status(code) {
+        statusCode = code;
+        return { json() {} };
+      }
+    };
+    await verifyToken(req, res, () => { nextCalled = true; });
+    assert.strictEqual(nextCalled, false, 'verifyToken must NOT call next() for an mfaPending token');
+    assert.strictEqual(statusCode, 401, 'verifyToken must respond 401 for an mfaPending token');
+
+    // Verify Socket.IO room joins also enforce isValidAccessTokenPayload
+    const idxSrc = fs.readFileSync(path.join(root, 'index.js'), 'utf8');
+    const joinOwner = idxSrc.slice(idxSrc.indexOf("socket.on('join-owner-room'"), idxSrc.indexOf("socket.on('join-admin-room'"));
+    const joinAdmin = idxSrc.slice(idxSrc.indexOf("socket.on('join-admin-room'"), idxSrc.indexOf("socket.on('join-conversation'"));
+    assert.strictEqual(joinOwner.includes('isValidAccessTokenPayload(decoded)'), true, 'join-owner-room must enforce isValidAccessTokenPayload');
+    assert.strictEqual(joinAdmin.includes('isValidAccessTokenPayload(decoded)'), true, 'join-admin-room must enforce isValidAccessTokenPayload');
+  });
+
+  await runTest('26. Session endpoints omit refresh token field & password reset revokes all sessions', () => {
+    const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
+    const mySessionsBlock = authSrc.slice(authSrc.indexOf("router.get('/sessions'"), authSrc.indexOf("DELETE /api/auth/sessions/all"));
+    assert.strictEqual(mySessionsBlock.includes('select:'), true, 'GET /sessions must use explicit select projection');
+    assert.strictEqual(/\btoken:\s*true\b/.test(mySessionsBlock), false, 'GET /sessions must never select refresh token');
+
+    const adminSessionsBlock = authSrc.slice(authSrc.indexOf("router.get('/users/:id/sessions'"), authSrc.indexOf("router.get('/audit-logs'"));
+    assert.strictEqual(adminSessionsBlock.includes('select:'), true, 'GET /users/:id/sessions must use explicit select projection');
+    assert.strictEqual(/\btoken:\s*true\b/.test(adminSessionsBlock), false, 'GET /users/:id/sessions must never select refresh token');
+
+    const resetBlock = authSrc.slice(authSrc.indexOf("router.post('/reset-password'"), authSrc.indexOf("router.post('/mfa/setup'"));
+    assert.strictEqual(resetBlock.includes('prisma.session.deleteMany'), true, 'POST /reset-password must revoke all existing sessions');
+  });
+
+  await runTest('27. Razorpay webhook claims payment atomically before extending expiry & verify requires captured status', () => {
+    const paySrc = fs.readFileSync(path.join(root, 'routes', 'payment.js'), 'utf8');
+    const subSrc = fs.readFileSync(path.join(root, 'routes', 'subscriptions.js'), 'utf8');
+    assert.strictEqual(paySrc.includes("new Set(['captured', 'authorized'])"), false, 'payment.js must not accept uncaptured authorized status directly');
+    assert.strictEqual(paySrc.includes("rzpPayment.status !== 'captured'"), true, 'payment.js must require captured status');
+    assert.strictEqual(subSrc.includes("['captured', 'authorized'].includes"), false, 'subscriptions.js must not accept uncaptured authorized status directly');
+    assert.strictEqual(subSrc.includes("rzpPayment.status !== 'captured'"), true, 'subscriptions.js must require captured status');
+
+    const webhookBlock = paySrc.slice(paySrc.indexOf("if (event === 'subscription.charged')"));
+    assert.strictEqual(webhookBlock.includes('prisma.$transaction('), true, 'subscription.charged webhook must run in a transaction');
+    const createIdx = webhookBlock.indexOf('tx.payment.create(');
+    const updateIdx = webhookBlock.indexOf('tx.user.update(');
+    assert.ok(createIdx > 0 && updateIdx > createIdx, 'Payment record must be created BEFORE updating user expiry');
+  });
+
+  await runTest('28. Unified blockScannerForOwner evicts sockets & terminates active calls for both mobile & web (behavioral)', async () => {
+    const { blockScannerForOwner } = require('../utils/blockScannerHelper');
+    const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
+    const msgSrc = fs.readFileSync(path.join(root, 'routes', 'messages.js'), 'utf8');
+    assert.strictEqual(authSrc.includes("req.app.get('blockScannerForOwner')"), true, 'POST /api/auth/blocked must use shared blockScannerForOwner');
+    assert.strictEqual(msgSrc.includes("req.app.get('blockScannerForOwner')"), true, 'POST /api/messages/block must use shared blockScannerForOwner');
+
+    // Behavioral simulation: active call & scanner socket room must both be terminated/evicted
+    const leftRooms = [];
+    const emittedEvents = [];
+    let redisRemoved = false;
+    const mockPrisma = {
+      blockedScanner: { upsert: async () => ({}) },
+      tag: { findMany: async () => [{ id: 'tag-1' }] },
+      conversation: { findMany: async () => [{ id: 'conv-1' }] }
+    };
+    const mockScannerSocket = {
+      userId: null,
+      userRole: null,
+      emit: (ev, payload) => emittedEvents.push({ ev, payload }),
+      leave: (room) => leftRooms.push(room)
+    };
+    const mockOwnerSocket = {
+      userId: 'owner-1',
+      userRole: 'PREMIUM_USER',
+      emit: () => {},
+      leave: (room) => leftRooms.push(`OWNER_SHOULD_NOT_LEAVE:${room}`)
+    };
+    const mockIo = {
+      in: (room) => ({
+        emit: (ev, payload) => emittedEvents.push({ room, ev, payload }),
+        socketsLeave: (r) => leftRooms.push(r),
+        fetchSockets: async () => [mockScannerSocket, mockOwnerSocket]
+      }),
+      to: (target) => ({
+        to: () => ({ emit: (ev, payload) => emittedEvents.push({ target, ev, payload }) }),
+        emit: (ev, payload) => emittedEvents.push({ target, ev, payload })
+      })
+    };
+    const activeCalls = new Map([
+      ['caller-sock-1', { callId: 'call-99', callerSocketId: 'caller-sock-1', ownerId: 'owner-1', scannerId: 'scanner-bad', status: 'connected', logged: false }]
+    ]);
+    const res = await blockScannerForOwner({
+      prisma: mockPrisma,
+      io: mockIo,
+      activeCalls,
+      removeCallFromRedis: () => { redisRemoved = true; },
+      ownerId: 'owner-1',
+      scannerId: 'scanner-bad'
+    });
+    assert.strictEqual(res.terminatedCalls, 1, 'Active call with blocked scanner must be terminated');
+    assert.strictEqual(activeCalls.size, 0, 'Active call must be removed from activeCalls');
+    assert.strictEqual(redisRemoved, true, 'Active call must be removed from Redis');
+    assert.strictEqual(leftRooms.includes('scanner-room-tag-1-scanner-bad'), true, 'Blocked scanner room must be evicted');
+    assert.strictEqual(leftRooms.includes('conv-room-conv-1'), true, 'Blocked scanner must be evicted from conversation room');
+    assert.strictEqual(leftRooms.some((r) => r.startsWith('OWNER_SHOULD_NOT_LEAVE')), false, 'Owner socket must remain in room');
+  });
+
+  await runTest('29. Profile phone update resets phoneVerified=false & social login sets emailVerified=true', () => {
+    const authSrc = fs.readFileSync(path.join(root, 'routes', 'auth.js'), 'utf8');
+    const profileBlock = authSrc.slice(authSrc.indexOf("router.put('/profile/:id'"), authSrc.indexOf("router.post('/send-otp'"));
+    assert.strictEqual(profileBlock.includes('updatePayload.phoneVerified = false;'), true, 'Changing phone must reset phoneVerified to false');
+
+    const googleBlock = authSrc.slice(authSrc.indexOf("router.post('/google/verify'"), authSrc.indexOf("router.post('/apple/verify'"));
+    assert.strictEqual(googleBlock.includes('emailVerified: true'), true, 'Google login must set emailVerified: true');
+
+    const appleBlock = authSrc.slice(authSrc.indexOf("router.post('/apple/verify'"), authSrc.indexOf("router.post('/refresh'"));
+    assert.strictEqual(appleBlock.includes('emailVerified: isAppleEmailVerified'), true, 'Apple login must set emailVerified based on Apple verification claim');
+  });
+
+  await runTest('30. Admin security-alerts endpoint uses explicit user select (never exposes password or mfaSecret)', () => {
+    const adminSrc = fs.readFileSync(path.join(root, 'routes', 'admin.js'), 'utf8');
+    const alertsBlock = adminSrc.slice(adminSrc.indexOf("router.get('/security-alerts'"), adminSrc.indexOf("router.put('/security-alerts/:id/status'"));
+    assert.strictEqual(alertsBlock.includes('include: { user: true }'), false, 'security-alerts must not include full user model');
+    assert.strictEqual(alertsBlock.includes('select:'), true, 'security-alerts must select only safe user fields');
+  });
+
+  await runTest('31. Admin portal ReportsTab, MonitoringTab, and CommunicationsTab use shared adminToken auth helper', () => {
+    const adminComponents = [
+      'ReportsTab.tsx',
+      'MonitoringTab.tsx',
+      'CommunicationsTab.tsx'
+    ];
+    for (const file of adminComponents) {
+      const p = path.resolve(root, '..', 'notifyme-admin-portal', 'src', 'components', file);
+      if (fs.existsSync(p)) {
+        const src = fs.readFileSync(p, 'utf8');
+        assert.strictEqual(src.includes('getAdminAuthHeaders'), true, `${file} must use getAdminAuthHeaders`);
+        assert.strictEqual(src.includes("localStorage.getItem('token')"), false, `${file} must not read only localStorage 'token'`);
+      }
+    }
+  });
+
+  await runTest('32. Dangerous legacy patch_auth.js script is removed from backend', () => {
+    assert.strictEqual(fs.existsSync(path.join(root, 'patch_auth.js')), false, 'ringme-backend/patch_auth.js must not exist');
   });
 
   console.log(`\nResults: ${passed} passed, ${failed} failed\n`);

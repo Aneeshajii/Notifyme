@@ -2,7 +2,8 @@ const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const prisma = require('../prismaClient');
-const { verifyToken, requireRole, JWT_SECRET } = require('../middleware/auth');
+const { verifyToken, requireRole, JWT_SECRET, isValidAccessTokenPayload } = require('../middleware/auth');
+const { blockScannerForOwner } = require('../utils/blockScannerHelper');
 const rateLimit = require('express-rate-limit');
 const multer = require('multer');
 const path = require('path');
@@ -279,10 +280,11 @@ const sendMessageHandler = async (req, res) => {
             const authHeader = req.headers.authorization;
             if (!authHeader || !authHeader.startsWith('Bearer ')) return res.status(401).json({ error: 'Unauthorized to send as owner' });
             try {
-                const { JWT_SECRET } = require('../middleware/auth');
-                const jwt = require('jsonwebtoken');
                 const token = authHeader.split(' ')[1];
                 const decoded = jwt.verify(token, JWT_SECRET);
+                if (!isValidAccessTokenPayload(decoded)) {
+                    return res.status(401).json({ error: 'Invalid token purpose. Full authentication required.' });
+                }
                 req.user = decoded;
             } catch (err) {
                 return res.status(401).json({ error: 'Invalid or expired token' });
@@ -496,9 +498,13 @@ router.post('/send', messageRateLimiter, sendMessageHandler);
 router.post('/reply', messageRateLimiter, sendMessageHandler);
 
 // GET /api/messages/admin/all-conversations
-// Master Admin fast bulk endpoint to load all conversations in 1 single query (eliminating N+1 query loop)
+// Master Admin fast bulk endpoint to load conversations with sensible pagination
 router.get('/admin/all-conversations', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
     try {
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 500);
+        const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+        const skip = (page - 1) * limit;
+
         const conversations = await prisma.conversation.findMany({
             include: { 
                 tag: {
@@ -513,7 +519,9 @@ router.get('/admin/all-conversations', verifyToken, requireRole('MASTER_ADMIN', 
                     take: 1
                 }
             },
-            orderBy: { startedAt: 'desc' }
+            orderBy: { startedAt: 'desc' },
+            skip,
+            take: limit
         });
 
         const formatted = conversations.map(c => ({
@@ -598,7 +606,7 @@ router.get('/scanner/:tagId/:scannerId', scannerHistoryRateLimiter, async (req, 
         if (req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
             try {
                 const decoded = jwt.verify(req.headers.authorization.split(' ')[1], JWT_SECRET);
-                if (decoded?.id) {
+                if (isValidAccessTokenPayload(decoded)) {
                     const dbUser = await prisma.user.findUnique({ where: { id: decoded.id }, select: { id: true, role: true } });
                     const isAdmin = dbUser && ['MASTER_ADMIN', 'ADMIN', 'MODERATOR'].includes(dbUser.role);
                     if (dbUser && (String(dbUser.id) === String(tag.ownerId) || isAdmin)) {
@@ -746,57 +754,21 @@ router.delete('/conversation/:id', verifyToken, async (req, res) => {
 router.post('/block', verifyToken, async (req, res) => {
   try {
     const { scannerId } = req.body;
-    if (!scannerId) return res.status(400).json({ error: 'scannerId is required' });
-    if (scannerId === 'ADMIN') return res.status(403).json({ error: 'Cannot block Master Admin' });
-
-    await prisma.blockedScanner.upsert({
-      where: { ownerId_scannerId: { ownerId: req.user.id, scannerId } },
-      update: {},
-      create: { ownerId: req.user.id, scannerId }
-    });
-
-    // Immediately revoke any live Socket.IO rooms for this blocked scanner across all of this owner's tags
-    const io = req.app.get('io');
-    if (io) {
-      try {
-        const ownerTags = await prisma.tag.findMany({
-          where: { ownerId: req.user.id },
-          select: { id: true }
-        });
-        const tagIds = ownerTags.map((t) => t.id);
-        for (const tId of tagIds) {
-          const sRoom = `scanner-room-${tId}-${scannerId}`;
-          io.in(sRoom).emit('scanner-blocked', { tagId: tId, scannerId });
-          io.in(sRoom).socketsLeave(sRoom);
-        }
-        if (tagIds.length > 0) {
-          const convs = await prisma.conversation.findMany({
-            where: { tagId: { in: tagIds }, scannerId },
-            select: { id: true }
-          });
-          for (const c of convs) {
-            const cRoom = `conv-room-${c.id}`;
-            // Only evict scanner sockets (keep owner/admin sockets intact)
-            const socketsInRoom = await io.in(cRoom).fetchSockets();
-            for (const s of socketsInRoom) {
-              const isOwnerOrStaff = s.userId && (
-                String(s.userId) === String(req.user.id) ||
-                ['MASTER_ADMIN', 'ADMIN', 'MODERATOR'].includes(s.userRole)
-              );
-              if (!isOwnerOrStaff) {
-                s.leave(cRoom);
-              }
-            }
-          }
-        }
-      } catch (evictErr) {
-        console.warn('[Block] Failed to evict blocked scanner sockets:', evictErr.message);
-      }
+    const sharedBlock = req.app.get('blockScannerForOwner');
+    if (sharedBlock) {
+      await sharedBlock(req.user.id, scannerId);
+    } else {
+      await blockScannerForOwner({
+        prisma,
+        io: req.app.get('io'),
+        activeCalls: req.app.get('activeCalls'),
+        ownerId: req.user.id,
+        scannerId
+      });
     }
-
     res.json({ message: 'User blocked' });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    res.status(error.statusCode || 500).json({ error: error.message });
   }
 });
 

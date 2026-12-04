@@ -10,7 +10,11 @@ const verifyMasterAdmin = [verifyToken, requireRole('MASTER_ADMIN', 'ADMIN')];
 router.get('/security-alerts', verifyMasterAdmin, async (req, res) => {
     try {
         const alerts = await prisma.securityAlert.findMany({
-            include: { user: true },
+            include: {
+                user: {
+                    select: { id: true, name: true, lastName: true, email: true, role: true, isBlocked: true }
+                }
+            },
             orderBy: { createdAt: 'desc' }
         });
         res.json(alerts);

@@ -4,7 +4,7 @@ const prisma = require('../prismaClient');
 
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
-const { verifyToken, JWT_SECRET } = require('../middleware/auth');
+const { verifyToken, JWT_SECRET, isValidAccessTokenPayload } = require('../middleware/auth');
 
 function safeTokenEqual(a, b) {
     if (!a || !b || typeof a !== 'string' || typeof b !== 'string') return false;
@@ -26,7 +26,7 @@ function verifyCallParticipant(req, session) {
     if (authHeader && authHeader.startsWith('Bearer ')) {
         try {
             const decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
-            if (decoded?.id && String(decoded.id) === String(session.ownerId)) {
+            if (isValidAccessTokenPayload(decoded) && String(decoded.id) === String(session.ownerId)) {
                 return { authorized: true, role: 'recipient', userId: decoded.id };
             }
         } catch {}

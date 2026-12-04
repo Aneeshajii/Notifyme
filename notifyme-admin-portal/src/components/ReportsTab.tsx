@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import axios from 'axios';
 import { FileText, FileSpreadsheet, AlertTriangle, Loader2 } from 'lucide-react';
+import { getAdminAuthHeaders } from '../utils/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
@@ -18,8 +19,7 @@ export default function ReportsTab() {
   const handleExportCSV = async (type: string) => {
     try {
       setDownloading(type);
-      const token = localStorage.getItem('token');
-      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const headers = getAdminAuthHeaders();
 
       let csvRows: string[][] = [];
       let filename = `${type}_report_${new Date().toISOString().split('T')[0]}.csv`;

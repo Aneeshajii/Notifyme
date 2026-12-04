@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { Send, User, Tag, Clock, MessageSquare, MapPin } from 'lucide-react';
 import { io, Socket } from 'socket.io-client';
+import { getAdminToken, getAdminAuthHeaders } from '../utils/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 const SOCKET_URL = 'https://notifyme-api-px9n.onrender.com';
@@ -46,7 +47,7 @@ const CommunicationsTab: React.FC = () => {
         const sock = io(SOCKET_URL);
         socketRef.current = sock;
         const joinAdmin = () => {
-            const token = localStorage.getItem('adminToken') || localStorage.getItem('token');
+            const token = getAdminToken();
             if (token) sock.emit('join-admin-room', { token });
         };
         sock.on('connect', joinAdmin);
@@ -84,19 +85,20 @@ const CommunicationsTab: React.FC = () => {
 
     const fetchAllConversations = async () => {
         try {
-            const token = localStorage.getItem('token');
+            const headers = getAdminAuthHeaders();
             const res = await axios.get(`${API_BASE}/messages/admin/all-conversations`, {
-                headers: token ? { Authorization: `Bearer ${token}` } : {}
+                headers
             });
             setConversations(res.data);
             setLoading(false);
         } catch (err) {
             console.error("Failed to fetch conversations via bulk endpoint, falling back", err);
             try {
-                const usersRes = await axios.get(`${API_BASE}/auth/users`);
+                const headers = getAdminAuthHeaders();
+                const usersRes = await axios.get(`${API_BASE}/auth/users`, { headers });
                 const allConvs: Conversation[] = [];
                 for (const user of (usersRes.data || []).slice(0, 50)) {
-                    const convRes = await axios.get(`${API_BASE}/messages/conversations/user/${user.id}`);
+                    const convRes = await axios.get(`${API_BASE}/messages/conversations/user/${user.id}`, { headers });
                     const userConvs = convRes.data.map((conv: any) => ({
                         ...conv,
                         ownerName: `${user.name} ${user.lastName || ''}`.trim()
@@ -114,7 +116,9 @@ const CommunicationsTab: React.FC = () => {
     const handleSelectConv = async (conv: Conversation) => {
         setActiveConv(conv);
         try {
-            const res = await axios.get(`${API_BASE}/messages/conversation/${conv.id}`);
+            const res = await axios.get(`${API_BASE}/messages/conversation/${conv.id}`, {
+                headers: getAdminAuthHeaders()
+            });
             setMessages(res.data);
         } catch (err) {
             console.error("Failed to fetch messages for conversation", err);
@@ -124,13 +128,12 @@ const CommunicationsTab: React.FC = () => {
     const handleSendReply = async () => {
         if (!replyText.trim() || !activeConv) return;
         try {
-            const token = localStorage.getItem('adminToken');
             await axios.post(`${API_BASE}/messages/admin/direct`, {
                 userId: activeConv.tag.ownerId, // For simplicity using ownerId
                 content: replyText,
                 conversationId: activeConv.id
             }, {
-                headers: { Authorization: `Bearer ${token}` }
+                headers: getAdminAuthHeaders()
             });
             setReplyText('');
         } catch (err) {
@@ -142,9 +145,8 @@ const CommunicationsTab: React.FC = () => {
         if (!activeConv) return;
         if (!window.confirm('Are you sure you want to end this conversation?')) return;
         try {
-            const token = localStorage.getItem('adminToken');
             await axios.post(`${API_BASE}/messages/conversation/${activeConv.id}/status`, { status: 'closed' }, {
-                headers: { Authorization: `Bearer ${token}` }
+                headers: getAdminAuthHeaders()
             });
             alert('Conversation closed');
             fetchAllConversations();

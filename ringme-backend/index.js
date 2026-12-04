@@ -380,6 +380,11 @@ function emitConversationMessage(conv, ownerId, msg, extraScannerSocketId = null
 }
 app.set('emitConversationMessage', emitConversationMessage);
 
+const { blockScannerForOwner } = require('./utils/blockScannerHelper');
+app.set('blockScannerForOwner', (ownerId, scannerId) =>
+  blockScannerForOwner({ prisma, io, activeCalls, removeCallFromRedis, ownerId, scannerId })
+);
+
 // Per-socket and per-tag call rate limiting to prevent VoIP ringing/push abuse
 const callRingingCooldown = new Map(); // `${socket.id}:${tagKey}` -> timestamp
 const callOwnerSocketTimestamps = new Map(); // socket.id -> number[]
@@ -494,9 +499,9 @@ io.on('connection', (socket) => {
   console.log('Client connected:', socket.id);
 
   const jwt = require('jsonwebtoken');
-  const { JWT_SECRET } = require('./middleware/auth');
+  const { JWT_SECRET, isValidAccessTokenPayload } = require('./middleware/auth');
 
-  // Car owner securely joins a private room with their userId and valid signed JWT
+  // Car owner securely joins a private room with their userId and valid signed access JWT
   socket.on('join-owner-room', async (payload) => {
     try {
       const userId = typeof payload === 'object' && payload ? payload.userId : null;
@@ -508,7 +513,7 @@ io.on('connection', (socket) => {
       }
 
       const decoded = jwt.verify(token, JWT_SECRET);
-      if (!decoded?.id || decoded.id.toString() !== userId.toString()) {
+      if (!isValidAccessTokenPayload(decoded) || decoded.id.toString() !== userId.toString()) {
         console.log(`Unauthorized room join attempt for ${userId}`);
         return;
       }
@@ -539,13 +544,13 @@ io.on('connection', (socket) => {
     }
   });
 
-  // Authenticated admin portal room join (strictly verifies DB role)
+  // Authenticated admin portal room join (strictly verifies full access token & DB role)
   socket.on('join-admin-room', async (payload) => {
     try {
       const token = typeof payload === 'object' && payload ? payload.token : null;
       if (!token || typeof token !== 'string') return;
       const decoded = jwt.verify(token, JWT_SECRET);
-      if (!decoded?.id) return;
+      if (!isValidAccessTokenPayload(decoded)) return;
 
       const dbUser = await prisma.user.findUnique({
         where: { id: String(decoded.id) },

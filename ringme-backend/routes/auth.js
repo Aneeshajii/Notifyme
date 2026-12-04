@@ -50,6 +50,7 @@ function clearOtpFailures(scope, key) {
     otpFailedAttempts.delete(mapKey);
 }
 const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccountDeletionEmail } = require('../utils/email');
+const { blockScannerForOwner } = require('../utils/blockScannerHelper');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const appleSignin = require('apple-signin-auth');
@@ -192,7 +193,7 @@ async function normalizeExpiredUser(user) {
 }
 
 const generateTokens = (user) => {
-    const payload = { id: user.id, role: user.role, email: user.email };
+    const payload = { id: user.id, role: user.role, email: user.email, tokenType: 'access' };
     const accessToken = jwt.sign(payload, JWT_SECRET, { expiresIn: process.env.ACCESS_TOKEN_EXPIRY || '2h' }); // Short-lived access token (rotated via /refresh)
     const refreshToken = crypto.randomBytes(40).toString('hex'); // simple secure random string
     return { accessToken, refreshToken };
@@ -219,7 +220,7 @@ function issueMfaTempToken(user) {
         ? crypto.randomUUID()
         : crypto.randomBytes(16).toString('hex');
     return jwt.sign(
-        { id: user.id, role: user.role, mfaPending: true, jti },
+        { id: user.id, role: user.role, mfaPending: true, tokenType: 'mfa_challenge', jti },
         JWT_SECRET,
         { expiresIn: '5m' }
     );
@@ -265,7 +266,7 @@ async function consumeMfaTotpReplay(userId, totpCode) {
 router.post('/web-handoff', verifyToken, async (req, res) => {
     try {
         const jti = crypto.randomBytes(16).toString('hex');
-        const payload = { id: req.user.id, handoff: true, jti };
+        const payload = { id: req.user.id, handoff: true, tokenType: 'web_handoff', jti };
         const handoffToken = jwt.sign(payload, JWT_SECRET, { expiresIn: '1m' });
         res.json({ handoffToken });
     } catch (e) {
@@ -757,6 +758,11 @@ router.post('/reset-password', loginLimiter, async (req, res) => {
             data: { password: hashedPassword }
         });
 
+        // Revoke ALL existing sessions/refresh tokens after password reset
+        await prisma.session.deleteMany({
+            where: { userId: user.id }
+        });
+
         // Delete used OTP
         await prisma.otpVerification.deleteMany({
             where: { userId: user.id, phone: { equals: normalizedEmail, mode: 'insensitive' } }
@@ -997,6 +1003,9 @@ router.post('/google/verify', async (req, res) => {
                 const googleRes = await axios.get('https://www.googleapis.com/oauth2/v3/userinfo', {
                     headers: { Authorization: `Bearer ${token}` }
                 });
+                if (googleRes.data.email_verified === false || googleRes.data.email_verified === 'false') {
+                    return res.status(401).json({ message: 'Google email is not verified' });
+                }
                 email = googleRes.data.email;
                 name = googleRes.data.name;
                 googleId = googleRes.data.sub;
@@ -1028,23 +1037,27 @@ router.post('/google/verify', async (req, res) => {
                 });
             }
 
-            // Register new user
+            // Register new user with verified Google email
             user = await prisma.user.create({
                 data: {
                     email,
                     name,
                     googleId,
+                    emailVerified: true,
                     isPremium: false,
                     subscriptionId: basicPlan ? basicPlan.id : null,
                     premiumGrantType: basicPlan ? basicPlan.name : null
                 },
                 include: { subscription: true, tags: true }
             });
-        } else if (!user.googleId) {
-            // Link google account to existing user
+        } else if (!user.googleId || !user.emailVerified) {
+            // Link google account and mark verified email on existing user
             user = await prisma.user.update({
                 where: { id: user.id },
-                data: { googleId },
+                data: {
+                    ...(user.googleId ? {} : { googleId }),
+                    emailVerified: true
+                },
                 include: { subscription: true, tags: true }
             });
         }
@@ -1126,6 +1139,7 @@ router.post('/apple/verify', async (req, res) => {
             });
             email = verifiedPayload.email ? verifiedPayload.email.toLowerCase().trim() : undefined;
             appleSub = verifiedPayload.sub;
+            req._appleEmailVerified = verifiedPayload.email_verified === true || verifiedPayload.email_verified === 'true';
         } catch (verifyErr) {
             console.warn('[Apple Auth] Token verification failed:', verifyErr?.message || verifyErr);
             return res.status(401).json({ message: 'Invalid or expired Apple identity token' });
@@ -1162,14 +1176,25 @@ router.post('/apple/verify', async (req, res) => {
                 });
             }
 
+            const isAppleEmailVerified = Boolean(
+                req._appleEmailVerified ||
+                lookupEmail.endsWith('@privaterelay.appleid.com')
+            );
             user = await prisma.user.create({
                 data: {
                     email: email || lookupEmail,
                     name: displayName,
+                    emailVerified: isAppleEmailVerified,
                     isPremium: false,
                     subscriptionId: basicPlan ? basicPlan.id : null,
                     premiumGrantType: basicPlan ? basicPlan.name : null
                 },
+                include: { subscription: true, tags: true }
+            });
+        } else if (!user.emailVerified && (req._appleEmailVerified || lookupEmail.endsWith('@privaterelay.appleid.com'))) {
+            user = await prisma.user.update({
+                where: { id: user.id },
+                data: { emailVerified: true },
                 include: { subscription: true, tags: true }
             });
         }
@@ -1353,7 +1378,18 @@ router.get('/sessions', verifyToken, async (req, res) => {
             }
         });
 
-        const sessions = await prisma.session.findMany({ where: { userId: req.user.id } });
+        const sessions = await prisma.session.findMany({
+            where: { userId: req.user.id },
+            select: {
+                id: true,
+                userId: true,
+                deviceInfo: true,
+                ipAddress: true,
+                createdAt: true,
+                expiresAt: true
+            },
+            orderBy: { createdAt: 'desc' }
+        });
         res.json(sessions);
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -1389,6 +1425,9 @@ router.delete('/sessions/:sessionId', verifyToken, async (req, res) => {
 // (Admin Route) Get all users for the Master Admin Panel
 router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
   try {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 500, 1), 1000);
+    const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+    const skip = (page - 1) * limit;
     const userQueryArgs = {
       include: {
         subscription: true,
@@ -1399,7 +1438,9 @@ router.get('/users', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (r
           orderBy: { createdAt: 'desc' }
         }
       },
-      orderBy: { createdAt: 'desc' }
+      orderBy: { createdAt: 'desc' },
+      skip,
+      take: limit
     };
 
     let users = await prisma.user.findMany(userQueryArgs);
@@ -1483,7 +1524,14 @@ router.put('/profile/:id', verifyToken, async (req, res) => {
         emailChanged = true;
       }
     }
-    if (phone !== undefined) updatePayload.phone = phone;
+    if (phone !== undefined) {
+      const normalizedPhone = phone === null ? '' : String(phone).trim();
+      const existingPhone = existingUser.phone ? String(existingUser.phone).trim() : '';
+      updatePayload.phone = normalizedPhone || null;
+      if (normalizedPhone !== existingPhone) {
+        updatePayload.phoneVerified = false;
+      }
+    }
     if (address !== undefined) updatePayload.address = address;
     if (pincode !== undefined) updatePayload.pincode = pincode;
     if (city !== undefined) updatePayload.city = city;
@@ -2189,6 +2237,14 @@ router.get('/users/:id/sessions', verifyToken, requireRole('MASTER_ADMIN'), asyn
     try {
         const sessions = await prisma.session.findMany({
             where: { userId: req.params.id },
+            select: {
+                id: true,
+                userId: true,
+                deviceInfo: true,
+                ipAddress: true,
+                createdAt: true,
+                expiresAt: true
+            },
             orderBy: { createdAt: 'desc' }
         });
         res.json(sessions);
@@ -2303,27 +2359,27 @@ router.delete('/blocked/:scannerId', verifyToken, async (req, res) => {
     }
 });
 
-// POST /api/auth/blocked - Block a scanner/sender (Store UGC compliance)
+// POST /api/auth/blocked - Block a scanner/sender (unified with /api/messages/block: evicts sockets & terminates active calls)
 router.post('/blocked', verifyToken, async (req, res) => {
     try {
         const { scannerId } = req.body;
         if (!scannerId) return res.status(400).json({ error: 'Missing scannerId' });
 
-        const existing = await prisma.blockedScanner.findFirst({
-            where: { ownerId: req.user.id, scannerId }
-        });
-
-        if (!existing) {
-            await prisma.blockedScanner.create({
-                data: {
-                    ownerId: req.user.id,
-                    scannerId
-                }
+        const sharedBlock = req.app.get('blockScannerForOwner');
+        if (sharedBlock) {
+            await sharedBlock(req.user.id, scannerId);
+        } else {
+            await blockScannerForOwner({
+                prisma,
+                io: req.app.get('io'),
+                activeCalls: req.app.get('activeCalls'),
+                ownerId: req.user.id,
+                scannerId
             });
         }
         res.json({ message: 'User blocked successfully' });
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        res.status(error.statusCode || 500).json({ error: error.message });
     }
 });
 
@@ -2408,5 +2464,5 @@ router.post('/resend-verification', verifyToken, authLimiter, async (req, res) =
 });
 
 
-router._securityHelpers = { issueMfaTempToken, consumeMfaChallengeJti, consumeMfaTotpReplay };
+router._securityHelpers = { generateTokens, issueMfaTempToken, consumeMfaChallengeJti, consumeMfaTotpReplay };
 module.exports = router;

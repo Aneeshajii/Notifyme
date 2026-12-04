@@ -173,8 +173,22 @@ router.post('/verify-payment', verifyToken, async (req, res) => {
             return res.status(502).json({ error: 'Unable to confirm payment with Razorpay. Please retry shortly.' });
         }
 
-        if (!rzpPayment || !['captured', 'authorized'].includes(rzpPayment.status)) {
-            return res.status(400).json({ error: `Payment not confirmed by Razorpay (status: ${rzpPayment?.status || 'unknown'}).` });
+        // Require captured payment; if only authorized, attempt explicit server-side capture first
+        if (rzpPayment && rzpPayment.status === 'authorized') {
+            try {
+                rzpPayment = await razorpay.payments.capture(
+                    razorpay_payment_id,
+                    rzpPayment.amount,
+                    rzpPayment.currency || 'INR'
+                );
+            } catch (captureErr) {
+                console.error('[Subscriptions Verify] Explicit Razorpay capture failed:', captureErr.message);
+                return res.status(400).json({ error: 'Payment was authorized but could not be captured. Please retry.' });
+            }
+        }
+
+        if (!rzpPayment || rzpPayment.status !== 'captured') {
+            return res.status(400).json({ error: `Payment not captured by Razorpay (status: ${rzpPayment?.status || 'unknown'}).` });
         }
         const expectedPaise = Math.round(Number(payment.amount || 0) * 100);
         if (expectedPaise > 0 && Number(rzpPayment.amount) < expectedPaise) {
