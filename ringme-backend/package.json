@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "test": "node scripts/security-self-test.js",
+    "test": "node scripts/security-self-test.js && node scripts/native-calls-test.js",
     "test:e2e": "cd ../tests && npx playwright test -c playwright.node.config.ts",
     "start": "node scripts/start-prod.js",
     "build": "prisma generate"
