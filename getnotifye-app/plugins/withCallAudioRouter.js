@@ -9,10 +9,49 @@ const {
 } = require('expo/config-plugins');
 
 const PACKAGE_NAME = 'com.getnotifye.app';
-// Fixed compile-time HTTPS API base URL (never http://, never user-supplied at runtime)
-const API_BASE_URL = 'https://notifyme-api-px9n.onrender.com/api';
-if (!API_BASE_URL.startsWith('https://')) {
-  throw new Error(`withCallAudioRouter: API_BASE_URL must use https:// (got: ${API_BASE_URL})`);
+const DEFAULT_PRODUCTION_API_BASE_URL = 'https://notifyme-api-px9n.onrender.com/api';
+
+/**
+ * Resolves and validates the compile-time HTTPS API base URL from EAS build profile env
+ * (`EXPO_PUBLIC_API_BASE_URL` in eas.json or EAS Environment Variables).
+ * Never allows plain HTTP or accidental preview->production builds.
+ */
+function resolveBuildApiBaseUrl(env = process.env) {
+  const profile = String(env.EAS_BUILD_PROFILE || '').trim().toLowerCase();
+  const raw = String(env.EXPO_PUBLIC_API_BASE_URL || '').trim();
+
+  if (!raw && (profile === 'preview' || profile === 'development')) {
+    throw new Error(
+      `withCallAudioRouter: EXPO_PUBLIC_API_BASE_URL is required for EAS "${profile}" builds (set your HTTPS staging URL in eas.json or EAS env).`
+    );
+  }
+
+  const chosen = (raw || DEFAULT_PRODUCTION_API_BASE_URL).replace(/\/+$/, '');
+  let parsed;
+  try {
+    parsed = new URL(chosen);
+  } catch {
+    throw new Error(`withCallAudioRouter: EXPO_PUBLIC_API_BASE_URL is not a valid URL (got: "${chosen}")`);
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new Error(`withCallAudioRouter: EXPO_PUBLIC_API_BASE_URL must use https:// (got: "${chosen}")`);
+  }
+  if (!parsed.hostname) {
+    throw new Error(`withCallAudioRouter: EXPO_PUBLIC_API_BASE_URL must include a hostname (got: "${chosen}")`);
+  }
+
+  if (
+    (profile === 'preview' || profile === 'development') &&
+    parsed.hostname.toLowerCase() === 'notifyme-api-px9n.onrender.com' &&
+    env.ALLOW_PROD_API_IN_PREVIEW !== '1'
+  ) {
+    throw new Error(
+      `withCallAudioRouter: Refusing to build EAS "${profile}" against production API (${parsed.hostname}). Set EXPO_PUBLIC_API_BASE_URL to your staging HTTPS URL (or set ALLOW_PROD_API_IN_PREVIEW=1 to override intentionally).`
+    );
+  }
+
+  return chosen.endsWith('/api') ? chosen : `${chosen}/api`;
 }
 
 const INCOMING_CALL_RINGTONE_MANAGER_KT = `package ${PACKAGE_NAME}
@@ -486,7 +525,8 @@ class ActiveCallForegroundService : Service() {
 }
 `;
 
-const INCOMING_CALL_ACTION_RECEIVER_KT = `package ${PACKAGE_NAME}
+function buildIncomingCallActionReceiverKt(apiBaseUrl) {
+  return `package ${PACKAGE_NAME}
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -498,8 +538,8 @@ import javax.net.ssl.HttpsURLConnection
 
 class IncomingCallActionReceiver : BroadcastReceiver() {
   companion object {
-    // Fixed build-time HTTPS endpoint (never http, never read from Intent extras or user input)
-    private const val DECLINE_ENDPOINT = "${API_BASE_URL}/calls/decline-by-ref"
+    // Fixed build-time HTTPS endpoint from EAS profile env (never http, never read from Intent extras or user input)
+    private const val DECLINE_ENDPOINT = "${apiBaseUrl}/calls/decline-by-ref"
   }
 
   override fun onReceive(context: Context, intent: Intent?) {
@@ -569,6 +609,7 @@ class IncomingCallActionReceiver : BroadcastReceiver() {
   }
 }
 `;
+}
 
 const INCOMING_CALL_MESSAGING_SERVICE_KT = `package ${PACKAGE_NAME}
 
@@ -1537,9 +1578,10 @@ function withCallAudioRouter(config) {
         ACTIVE_CALL_FOREGROUND_SERVICE_KT,
         'utf8'
       );
+      const apiBaseUrl = resolveBuildApiBaseUrl(process.env);
       fs.writeFileSync(
         path.join(targetDir, 'IncomingCallActionReceiver.kt'),
-        INCOMING_CALL_ACTION_RECEIVER_KT,
+        buildIncomingCallActionReceiverKt(apiBaseUrl),
         'utf8'
       );
       fs.writeFileSync(
@@ -1667,4 +1709,5 @@ function withCallAudioRouter(config) {
   return config;
 }
 
+withCallAudioRouter.resolveBuildApiBaseUrl = resolveBuildApiBaseUrl;
 module.exports = withCallAudioRouter;
