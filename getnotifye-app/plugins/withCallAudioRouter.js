@@ -9,9 +9,11 @@ const {
 } = require('expo/config-plugins');
 
 const PACKAGE_NAME = 'com.getnotifye.app';
+const API_BASE_URL = 'https://notifyme-api-px9n.onrender.com/api';
 
 const INCOMING_CALL_RINGTONE_MANAGER_KT = `package ${PACKAGE_NAME}
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -30,20 +32,33 @@ import android.os.VibratorManager
 import org.json.JSONObject
 
 object IncomingCallRingtoneManager {
-  const val CHANNEL_ID = "incoming_calls_v2"
+  // Single canonical native channel for incoming calls (Android channels are immutable once created)
+  const val CHANNEL_ID = "incoming_calls_v3"
+  const val ACTIVE_CALL_CHANNEL_ID = "active_call_ongoing_v1"
+  const val MESSAGES_CHANNEL_ID = "messages"
+
   const val NOTIFICATION_ID = 9911
+  const val MISSED_CALL_NOTIFICATION_ID = 9912
+  const val ACTIVE_CALL_NOTIFICATION_ID = 9915
+
   const val ACTION_DECLINE_CALL = "${PACKAGE_NAME}.ACTION_DECLINE_CALL"
   const val ACTION_DISMISS_CALL = "${PACKAGE_NAME}.ACTION_DISMISS_CALL"
+
   const val EXTRA_CALL_ID = "extra_call_id"
   const val EXTRA_CALLER_ID = "extra_caller_id"
   const val EXTRA_TAG_ID = "extra_tag_id"
   const val EXTRA_TAG_NAME = "extra_tag_name"
   const val EXTRA_SCANNER_ID = "extra_scanner_id"
+  const val EXTRA_SESSION_REF = "extra_session_ref"
+  const val EXTRA_DECLINE_REF = "extra_decline_ref"
+  const val EXTRA_EXPIRES_AT = "extra_expires_at"
   const val EXTRA_CALL_ACTION = "extra_call_action"
 
   private const val PREFS_NAME = "getnotifye_incoming_call_prefs"
   private const val KEY_PENDING_JSON = "pending_call_json"
   private const val KEY_PENDING_TS = "pending_call_ts"
+  private const val KEY_PENDING_DECLINE_JSON = "pending_decline_json"
+  private const val KEY_PENDING_DECLINE_TS = "pending_decline_ts"
 
   private val mainHandler = Handler(Looper.getMainLooper())
   private var mediaPlayer: MediaPlayer? = null
@@ -52,35 +67,72 @@ object IncomingCallRingtoneManager {
   private var autoStopRunnable: Runnable? = null
 
   @Volatile
+  var activeRingingCallId: String? = null
+    private set
+
+  @Volatile
+  private var isRingingNow: Boolean = false
+
+  @Volatile
   private var pendingCallMemoryJson: String? = null
   @Volatile
   private var pendingCallMemoryTs: Long = 0L
 
+  fun isRinging(): Boolean = isRingingNow
+
+  fun isRingingForCall(callId: String?): Boolean {
+    if (!isRingingNow || callId.isNullOrBlank()) return false
+    return activeRingingCallId == callId
+  }
+
   fun ensureCallChannel(context: Context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-      val existing = nm.getNotificationChannel(CHANNEL_ID)
-      if (existing != null) return
 
-      val soundUri = getRingtoneUri(context)
-      val audioAttrs = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-        .build()
-
-      val channel = NotificationChannel(
-        CHANNEL_ID,
-        "Incoming Vehicle Calls",
-        NotificationManager.IMPORTANCE_HIGH
-      ).apply {
-        description = "Full-screen ringing alerts when someone scans your QR tag and calls you"
-        enableVibration(true)
-        vibrationPattern = longArrayOf(0, 1000, 800, 1000, 800)
-        lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-        setBypassDnd(true)
-        setSound(soundUri, audioAttrs)
+      // 1. Canonical incoming_calls_v3 channel (IMPORTANCE_HIGH, full-screen capable, silent because MediaPlayer is the single ringtone source)
+      if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+        val channel = NotificationChannel(
+          CHANNEL_ID,
+          "Incoming Vehicle Calls",
+          NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+          description = "High-priority full-screen incoming call alerts when someone scans your QR tag"
+          enableVibration(false)
+          lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+          setBypassDnd(true)
+          setSound(null, null)
+        }
+        nm.createNotificationChannel(channel)
       }
-      nm.createNotificationChannel(channel)
+
+      // 2. Ongoing active call foreground service channel (low importance, silent)
+      if (nm.getNotificationChannel(ACTIVE_CALL_CHANNEL_ID) == null) {
+        val activeChannel = NotificationChannel(
+          ACTIVE_CALL_CHANNEL_ID,
+          "Active Voice Call",
+          NotificationManager.IMPORTANCE_LOW
+        ).apply {
+          description = "Keeps your microphone audio active during an ongoing GetNotifye voice call"
+          setShowBadge(false)
+          enableVibration(false)
+          setSound(null, null)
+        }
+        nm.createNotificationChannel(activeChannel)
+      }
+
+      // 3. Messages / missed calls channel
+      if (nm.getNotificationChannel(MESSAGES_CHANNEL_ID) == null) {
+        val msgChannel = NotificationChannel(
+          MESSAGES_CHANNEL_ID,
+          "Tag Messages & Missed Calls",
+          NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+          description = "Messages and missed call alerts for your vehicle QR tags"
+          enableVibration(true)
+          lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        nm.createNotificationChannel(msgChannel)
+      }
     }
   }
 
@@ -111,10 +163,17 @@ object IncomingCallRingtoneManager {
   }
 
   @Suppress("DEPRECATION")
-  fun startRinging(context: Context) {
+  fun startRinging(context: Context, callId: String = "") {
     val appCtx = context.applicationContext
     mainHandler.post {
+      // Duplicate-ring guard: never restart ringtone if already ringing for the same callId
+      if (isRingingNow && callId.isNotEmpty() && activeRingingCallId == callId) {
+        return@post
+      }
+
       stopMediaOnly(appCtx)
+      activeRingingCallId = if (callId.isNotEmpty()) callId else activeRingingCallId
+      isRingingNow = true
 
       try {
         val rawResId = appCtx.resources.getIdentifier("ringtone", "raw", appCtx.packageName)
@@ -209,9 +268,15 @@ object IncomingCallRingtoneManager {
     } catch (_: Throwable) {}
   }
 
-  fun stopRinging(context: Context) {
+  fun stopRinging(context: Context, expectedCallId: String? = null) {
     val appCtx = context.applicationContext
     mainHandler.post {
+      if (!expectedCallId.isNullOrBlank() && !activeRingingCallId.isNullOrBlank() && activeRingingCallId != expectedCallId) {
+        // Stale end/cancel push for an older callId — do not interrupt a newer active ring
+        return@post
+      }
+      isRingingNow = false
+      activeRingingCallId = null
       stopMediaOnly(appCtx)
       try {
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -240,7 +305,17 @@ object IncomingCallRingtoneManager {
     } catch (_: Throwable) {}
   }
 
-  fun clearPendingCall(context: Context) {
+  fun clearPendingCall(context: Context, expectedCallId: String? = null) {
+    if (!expectedCallId.isNullOrBlank()) {
+      try {
+        val existing = pendingCallMemoryJson
+          ?: context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getString(KEY_PENDING_JSON, null)
+        if (existing != null) {
+          val obj = JSONObject(existing)
+          if (obj.optString("callId", "") != expectedCallId) return
+        }
+      } catch (_: Throwable) {}
+    }
     pendingCallMemoryJson = null
     pendingCallMemoryTs = 0L
     try {
@@ -267,6 +342,143 @@ object IncomingCallRingtoneManager {
     clearPendingCall(context)
     return result
   }
+
+  fun queuePendingDecline(context: Context, payload: JSONObject) {
+    try {
+      val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      prefs.edit()
+        .putString(KEY_PENDING_DECLINE_JSON, payload.toString())
+        .putLong(KEY_PENDING_DECLINE_TS, System.currentTimeMillis())
+        .apply()
+    } catch (_: Throwable) {}
+  }
+
+  fun consumePendingDecline(context: Context): String? {
+    return try {
+      val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+      val saved = prefs.getString(KEY_PENDING_DECLINE_JSON, null)
+      val ts = prefs.getLong(KEY_PENDING_DECLINE_TS, 0L)
+      prefs.edit().remove(KEY_PENDING_DECLINE_JSON).remove(KEY_PENDING_DECLINE_TS).apply()
+      if (saved != null && System.currentTimeMillis() - ts <= 120000L) saved else null
+    } catch (_: Throwable) {
+      null
+    }
+  }
+}
+`;
+
+const ACTIVE_CALL_FOREGROUND_SERVICE_KT = `package ${PACKAGE_NAME}
+
+import android.Manifest
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+
+/**
+ * Foreground Service (foregroundServiceType="microphone") kept alive ONLY while a user-initiated
+ * WebRTC voice call is active so Android 14+ does not revoke microphone capture when the screen locks.
+ */
+class ActiveCallForegroundService : Service() {
+
+  companion object {
+    const val EXTRA_TAG_NAME = "extra_active_call_tag_name"
+
+    fun start(context: Context, tagName: String = "GetNotifye Call") {
+      try {
+        val hasMic = ContextCompat.checkSelfPermission(
+          context,
+          Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) return
+
+        val intent = Intent(context.applicationContext, ActiveCallForegroundService::class.java).apply {
+          putExtra(EXTRA_TAG_NAME, tagName)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          context.applicationContext.startForegroundService(intent)
+        } else {
+          context.applicationContext.startService(intent)
+        }
+      } catch (_: Throwable) {}
+    }
+
+    fun stop(context: Context) {
+      try {
+        val intent = Intent(context.applicationContext, ActiveCallForegroundService::class.java)
+        context.applicationContext.stopService(intent)
+      } catch (_: Throwable) {}
+    }
+  }
+
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    val hasMic = ContextCompat.checkSelfPermission(
+      this,
+      Manifest.permission.RECORD_AUDIO
+    ) == PackageManager.PERMISSION_GRANTED
+    if (!hasMic) {
+      stopSelf()
+      return START_NOT_STICKY
+    }
+
+    IncomingCallRingtoneManager.ensureCallChannel(applicationContext)
+    val tagName = intent?.getStringExtra(EXTRA_TAG_NAME)?.takeIf { it.isNotBlank() } ?: "GetNotifye Call"
+
+    val openIntent = Intent(applicationContext, MainActivity::class.java).apply {
+      this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+    }
+    val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    } else {
+      PendingIntent.FLAG_UPDATE_CURRENT
+    }
+    val contentPi = PendingIntent.getActivity(applicationContext, 9915, openIntent, piFlags)
+    val iconId = applicationContext.resources.getIdentifier("notification_icon", "drawable", packageName)
+    val smallIconRes = if (iconId != 0) iconId else applicationInfo.icon
+
+    val notification = NotificationCompat.Builder(applicationContext, IncomingCallRingtoneManager.ACTIVE_CALL_CHANNEL_ID)
+      .setSmallIcon(smallIconRes)
+      .setContentTitle("Voice Call in Progress")
+      .setContentText(tagName)
+      .setOngoing(true)
+      .setCategory(NotificationCompat.CATEGORY_CALL)
+      .setPriority(NotificationCompat.PRIORITY_LOW)
+      .setContentIntent(contentPi)
+      .build()
+
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        ServiceCompat.startForeground(
+          this,
+          IncomingCallRingtoneManager.ACTIVE_CALL_NOTIFICATION_ID,
+          notification,
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        )
+      } else {
+        startForeground(IncomingCallRingtoneManager.ACTIVE_CALL_NOTIFICATION_ID, notification)
+      }
+    } catch (_: Throwable) {
+      stopSelf()
+    }
+
+    return START_NOT_STICKY
+  }
+
+  override fun onDestroy() {
+    try {
+      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    } catch (_: Throwable) {}
+    super.onDestroy()
+  }
 }
 `;
 
@@ -276,24 +488,69 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import org.json.JSONObject
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
 
 class IncomingCallActionReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
     val action = intent?.action ?: return
-    if (action == IncomingCallRingtoneManager.ACTION_DECLINE_CALL || action == IncomingCallRingtoneManager.ACTION_DISMISS_CALL) {
-      IncomingCallRingtoneManager.stopRinging(context)
-      IncomingCallRingtoneManager.clearPendingCall(context)
+    val callId = intent.getStringExtra(IncomingCallRingtoneManager.EXTRA_CALL_ID) ?: ""
+    val callerId = intent.getStringExtra(IncomingCallRingtoneManager.EXTRA_CALLER_ID) ?: ""
+    val declineRef = intent.getStringExtra(IncomingCallRingtoneManager.EXTRA_DECLINE_REF) ?: ""
 
-      if (action == IncomingCallRingtoneManager.ACTION_DECLINE_CALL) {
-        val callId = intent.getStringExtra(IncomingCallRingtoneManager.EXTRA_CALL_ID) ?: ""
-        val callerId = intent.getStringExtra(IncomingCallRingtoneManager.EXTRA_CALLER_ID) ?: ""
-        if (callId.isNotEmpty() || callerId.isNotEmpty()) {
-          val payload = JSONObject().apply {
-            put("callId", callId)
-            put("callerId", callerId)
-            put("action", "DECLINE")
-          }
-          CallAudioRouterModule.emitNativeCallEvent(payload.toString())
+    if (action == IncomingCallRingtoneManager.ACTION_DECLINE_CALL || action == IncomingCallRingtoneManager.ACTION_DISMISS_CALL) {
+      IncomingCallRingtoneManager.stopRinging(context, callId)
+      IncomingCallRingtoneManager.clearPendingCall(context, callId)
+
+      if (action == IncomingCallRingtoneManager.ACTION_DECLINE_CALL && (callId.isNotEmpty() || callerId.isNotEmpty())) {
+        val payload = JSONObject().apply {
+          put("callId", callId)
+          put("callerId", callerId)
+          put("action", "DECLINE")
+        }
+        // Emit immediately if JS is alive
+        CallAudioRouterModule.emitNativeCallEvent(payload.toString())
+
+        // Condition 5: Headless Decline when app is killed using single-use short-TTL declineRef (ZERO JWT stored natively)
+        if (callId.isNotEmpty() && declineRef.isNotEmpty()) {
+          val pendingResult = goAsync()
+          val appCtx = context.applicationContext
+          Thread {
+            var delivered = false
+            var conn: HttpURLConnection? = null
+            try {
+              val url = URL("${API_BASE_URL}/calls/decline-by-ref")
+              conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 4000
+                readTimeout = 4000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+              }
+              val body = JSONObject().apply {
+                put("callId", callId)
+                put("declineRef", declineRef)
+              }.toString()
+              OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(body)
+                writer.flush()
+              }
+              val code = conn.responseCode
+              delivered = code in 200..299
+            } catch (_: Throwable) {
+              delivered = false
+            } finally {
+              try { conn?.disconnect() } catch (_: Throwable) {}
+              if (!delivered) {
+                IncomingCallRingtoneManager.queuePendingDecline(appCtx, payload)
+              }
+              try { pendingResult.finish() } catch (_: Throwable) {}
+            }
+          }.start()
+        } else {
+          // Legacy Expo payload (no declineRef): queue for sync on next app open if JS wasn't running
+          IncomingCallRingtoneManager.queuePendingDecline(context.applicationContext, payload)
         }
       }
     }
@@ -320,7 +577,7 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
     val data = remoteMessage.data
     if (data.isEmpty()) return null
 
-    // Expo Push places custom data object inside data["body"] as JSON string
+    // 1. Legacy Expo Push format: custom data object serialized inside data["body"]
     val bodyStr = data["body"]
     if (!bodyStr.isNullOrBlank() && bodyStr.trim().startsWith("{")) {
       try {
@@ -329,7 +586,7 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
       } catch (_: Throwable) {}
     }
 
-    // Fallback: flat FCM data keys
+    // 2. Direct FCM HTTP v1 data-only format: flat string keys
     if (data.containsKey("type")) {
       val obj = JSONObject()
       for ((k, v) in data) {
@@ -338,6 +595,16 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
       return obj
     }
     return null
+  }
+
+  private fun parseLongSafe(obj: JSONObject?, key: String): Long {
+    if (obj == null || !obj.has(key)) return 0L
+    val raw = obj.opt(key) ?: return 0L
+    return when (raw) {
+      is Number -> raw.toLong()
+      is String -> raw.trim().toLongOrNull() ?: 0L
+      else -> 0L
+    }
   }
 
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -349,26 +616,41 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
         val callId = payload?.optString("callId", "") ?: ""
         val callerId = payload?.optString("callerId", "") ?: ""
         val tagId = payload?.optString("tagId", "") ?: ""
-        val tagName = payload?.optString("tagName", "Vehicle Tag") ?: "Vehicle Tag"
+        val tagName = payload?.optString("tagName", "Vehicle Tag")?.takeIf { it.isNotBlank() } ?: "Vehicle Tag"
         val scannerId = payload?.optString("scannerId", "") ?: ""
+        val sessionRef = payload?.optString("sessionRef", "") ?: ""
+        val declineRef = payload?.optString("declineRef", "") ?: ""
+        val expiresAt = parseLongSafe(payload, "expiresAt")
 
-        // 1. Turn on locked screen & start continuous ringtone + vibration
+        // Guard 1: Reject expired call pushes (never ring for stale calls)
+        if (expiresAt > 0L && System.currentTimeMillis() > expiresAt) {
+          return
+        }
+
+        // Guard 2: Duplicate-ring protection (same callId already ringing -> no-op)
+        if (callId.isNotEmpty() && IncomingCallRingtoneManager.isRingingForCall(callId)) {
+          return
+        }
+
+        // 1. Ensure canonical incoming_calls_v3 channel, wake screen & start single native ringtone
         IncomingCallRingtoneManager.ensureCallChannel(applicationContext)
         IncomingCallRingtoneManager.wakeScreen(applicationContext, 15000L)
-        IncomingCallRingtoneManager.startRinging(applicationContext)
+        IncomingCallRingtoneManager.startRinging(applicationContext, callId)
 
-        // 2. Persist pending call so MainActivity / JS can immediately display CallScreenModal
+        // 2. Persist minimized pending call so MainActivity / JS immediately fetches authoritative session
         val nativePayload = JSONObject().apply {
           put("callId", callId)
-          put("callerId", callerId)
-          put("tagId", tagId)
+          if (callerId.isNotEmpty()) put("callerId", callerId)
+          if (tagId.isNotEmpty()) put("tagId", tagId)
           put("tagName", tagName)
-          put("scannerId", scannerId)
+          if (scannerId.isNotEmpty()) put("scannerId", scannerId)
+          if (sessionRef.isNotEmpty()) put("sessionRef", sessionRef)
+          if (expiresAt > 0L) put("expiresAt", expiresAt)
           put("action", "RING")
         }
         IncomingCallRingtoneManager.setPendingCall(applicationContext, nativePayload)
 
-        // 3. Build Full-Screen Intent to launch MainActivity over lock screen
+        // 3. Build Activity / Broadcast PendingIntents
         val fullScreenIntent = Intent(applicationContext, MainActivity::class.java).apply {
           flags = Intent.FLAG_ACTIVITY_NEW_TASK or
             Intent.FLAG_ACTIVITY_SINGLE_TOP or
@@ -379,6 +661,8 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
           putExtra(IncomingCallRingtoneManager.EXTRA_TAG_ID, tagId)
           putExtra(IncomingCallRingtoneManager.EXTRA_TAG_NAME, tagName)
           putExtra(IncomingCallRingtoneManager.EXTRA_SCANNER_ID, scannerId)
+          putExtra(IncomingCallRingtoneManager.EXTRA_SESSION_REF, sessionRef)
+          putExtra(IncomingCallRingtoneManager.EXTRA_EXPIRES_AT, expiresAt)
           putExtra(IncomingCallRingtoneManager.EXTRA_CALL_ACTION, "RING")
         }
 
@@ -392,6 +676,8 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
           putExtra(IncomingCallRingtoneManager.EXTRA_TAG_ID, tagId)
           putExtra(IncomingCallRingtoneManager.EXTRA_TAG_NAME, tagName)
           putExtra(IncomingCallRingtoneManager.EXTRA_SCANNER_ID, scannerId)
+          putExtra(IncomingCallRingtoneManager.EXTRA_SESSION_REF, sessionRef)
+          putExtra(IncomingCallRingtoneManager.EXTRA_EXPIRES_AT, expiresAt)
           putExtra(IncomingCallRingtoneManager.EXTRA_CALL_ACTION, "ANSWER")
         }
 
@@ -399,10 +685,12 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
           action = IncomingCallRingtoneManager.ACTION_DECLINE_CALL
           putExtra(IncomingCallRingtoneManager.EXTRA_CALL_ID, callId)
           putExtra(IncomingCallRingtoneManager.EXTRA_CALLER_ID, callerId)
+          putExtra(IncomingCallRingtoneManager.EXTRA_DECLINE_REF, declineRef)
         }
 
         val dismissIntent = Intent(applicationContext, IncomingCallActionReceiver::class.java).apply {
           action = IncomingCallRingtoneManager.ACTION_DISMISS_CALL
+          putExtra(IncomingCallRingtoneManager.EXTRA_CALL_ID, callId)
         }
 
         val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -419,6 +707,15 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
         val iconId = applicationContext.resources.getIdentifier("notification_icon", "drawable", packageName)
         val smallIconRes: Int = if (iconId != 0) iconId else applicationInfo.icon
 
+        val remainingMs = if (expiresAt > 0L) {
+          (expiresAt - System.currentTimeMillis()).coerceIn(5000L, 45000L)
+        } else {
+          45000L
+        }
+
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val canUseFsi = Build.VERSION.SDK_INT < 34 || (nm?.canUseFullScreenIntent() == true)
+
         val builder = NotificationCompat.Builder(applicationContext, IncomingCallRingtoneManager.CHANNEL_ID)
           .setSmallIcon(smallIconRes)
           .setContentTitle("Incoming Vehicle Call")
@@ -428,33 +725,75 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
           .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
           .setOngoing(true)
           .setAutoCancel(true)
-          .setTimeoutAfter(45000L)
+          .setSilent(true) // Native MediaPlayer is the single ringtone source of truth
+          .setTimeoutAfter(remainingMs)
           .setContentIntent(fullScreenPi)
-          .setFullScreenIntent(fullScreenPi, true)
           .setDeleteIntent(dismissPi)
           .addAction(0, "Answer", answerPi)
           .addAction(0, "Decline", declinePi)
 
-        val notification = builder.build()
-        notification.flags = notification.flags or Notification.FLAG_INSISTENT
+        // Android 14+ graceful fallback: attach full-screen intent only if permitted, otherwise clean heads-up call notification
+        if (canUseFsi) {
+          builder.setFullScreenIntent(fullScreenPi, true)
+        }
 
-        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        val notification = builder.build()
         nm?.notify(IncomingCallRingtoneManager.NOTIFICATION_ID, notification)
 
-        // 4. Also notify running JS immediately if app process is active
+        // 4. Notify running JS immediately if app process is active
         CallAudioRouterModule.emitNativeCallEvent(nativePayload.toString())
         return
       }
 
       if (msgType == "CALL_ENDED" || msgType == "CALL_CANCELLED") {
-        IncomingCallRingtoneManager.stopRinging(applicationContext)
-        IncomingCallRingtoneManager.clearPendingCall(applicationContext)
+        val callId = payload?.optString("callId", "") ?: ""
+        IncomingCallRingtoneManager.stopRinging(applicationContext, callId)
+        IncomingCallRingtoneManager.clearPendingCall(applicationContext, callId)
         val endPayload = JSONObject().apply {
-          put("callId", payload?.optString("callId", "") ?: "")
+          put("callId", callId)
           put("action", "ENDED")
         }
         CallAudioRouterModule.emitNativeCallEvent(endPayload.toString())
-        super.onMessageReceived(remoteMessage)
+        return
+      }
+
+      if (msgType == "MISSED_CALL") {
+        val callId = payload?.optString("callId", "") ?: ""
+        val tagName = payload?.optString("tagName", "Vehicle Tag")?.takeIf { it.isNotBlank() } ?: "Vehicle Tag"
+        IncomingCallRingtoneManager.stopRinging(applicationContext, callId)
+        IncomingCallRingtoneManager.clearPendingCall(applicationContext, callId)
+        IncomingCallRingtoneManager.ensureCallChannel(applicationContext)
+
+        val openIntent = Intent(applicationContext, MainActivity::class.java).apply {
+          flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+          PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+          PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val contentPi = PendingIntent.getActivity(applicationContext, 9916, openIntent, piFlags)
+        val iconId = applicationContext.resources.getIdentifier("notification_icon", "drawable", packageName)
+        val smallIconRes: Int = if (iconId != 0) iconId else applicationInfo.icon
+
+        val missedNotif = NotificationCompat.Builder(applicationContext, IncomingCallRingtoneManager.MESSAGES_CHANNEL_ID)
+          .setSmallIcon(smallIconRes)
+          .setContentTitle("Missed Vehicle Call")
+          .setContentText("Missed call on \\"$tagName\\"")
+          .setPriority(NotificationCompat.PRIORITY_HIGH)
+          .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+          .setAutoCancel(true)
+          .setContentIntent(contentPi)
+          .build()
+
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.notify(IncomingCallRingtoneManager.MISSED_CALL_NOTIFICATION_ID, missedNotif)
+
+        val endPayload = JSONObject().apply {
+          put("callId", callId)
+          put("action", "ENDED")
+        }
+        CallAudioRouterModule.emitNativeCallEvent(endPayload.toString())
         return
       }
     } catch (_: Throwable) {}
@@ -482,6 +821,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
@@ -513,6 +853,7 @@ class CallAudioRouterModule(
 
   init {
     activeContextRef = WeakReference(reactContext)
+    IncomingCallRingtoneManager.ensureCallChannel(reactContext.applicationContext)
   }
 
   private val appContext: Context = reactContext.applicationContext
@@ -521,10 +862,8 @@ class CallAudioRouterModule(
 
   @Volatile private var inCallActive: Boolean = false
   @Volatile private var desiredSpeakerOn: Boolean = false
-  @Volatile private var lastEnforceMs: Long = 0L
 
   private var focusRequestObj: Any? = null
-  private var commListenerObj: Any? = null
   private var wakeLock: PowerManager.WakeLock? = null
   private var wifiLock: WifiManager.WifiLock? = null
 
@@ -535,6 +874,21 @@ class CallAudioRouterModule(
   private val reinforceToken = Any()
 
   override fun getName(): String = NAME
+
+  @ReactMethod
+  fun startIncomingRingtone(callId: String, promise: Promise) {
+    try {
+      IncomingCallRingtoneManager.startRinging(appContext, callId)
+      promise.resolve(true)
+    } catch (_: Throwable) {
+      promise.resolve(false)
+    }
+  }
+
+  @ReactMethod
+  fun isNativeRinging(promise: Promise) {
+    promise.resolve(IncomingCallRingtoneManager.isRinging())
+  }
 
   @ReactMethod
   fun stopIncomingRingtone(promise: Promise) {
@@ -551,6 +905,31 @@ class CallAudioRouterModule(
     try {
       val pending = IncomingCallRingtoneManager.consumePendingCall(appContext)
       promise.resolve(pending)
+    } catch (_: Throwable) {
+      promise.resolve(null)
+    }
+  }
+
+  @ReactMethod
+  fun consumePendingDecline(promise: Promise) {
+    try {
+      val pending = IncomingCallRingtoneManager.consumePendingDecline(appContext)
+      promise.resolve(pending)
+    } catch (_: Throwable) {
+      promise.resolve(null)
+    }
+  }
+
+  @ReactMethod
+  fun getDeviceBrandInfo(promise: Promise) {
+    try {
+      val map = Arguments.createMap().apply {
+        putString("manufacturer", Build.MANUFACTURER ?: "")
+        putString("brand", Build.BRAND ?: "")
+        putString("model", Build.MODEL ?: "")
+        putInt("apiLevel", Build.VERSION.SDK_INT)
+      }
+      promise.resolve(map)
     } catch (_: Throwable) {
       promise.resolve(null)
     }
@@ -597,10 +976,11 @@ class CallAudioRouterModule(
     desiredSpeakerOn = speakerOn
     mainHandler.post {
       try {
+        // Keep active call microphone alive across screen lock on Android 14+
+        ActiveCallForegroundService.start(appContext, "GetNotifye Voice Call")
         val am = getAudioManager()
         if (am != null) {
           requestCallFocus(am)
-          registerCommListener(am)
           applyRoutingInternal(am, desiredSpeakerOn)
         }
         acquireLocks()
@@ -713,6 +1093,7 @@ class CallAudioRouterModule(
         val autostartIntents = arrayOf(
           Intent().setComponent(android.content.ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")),
           Intent().setComponent(android.content.ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
+          Intent().setComponent(android.content.ComponentName("com.oplus.safecenter", "com.oplus.safecenter.startupapp.StartupAppListActivity")),
           Intent().setComponent(android.content.ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity")),
           Intent().setComponent(android.content.ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")),
           Intent().setComponent(android.content.ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")),
@@ -785,7 +1166,6 @@ class CallAudioRouterModule(
   }
 
   private fun scheduleReinforcement() {
-    // Only verify once gently after initial call audio startup
     mainHandler.removeCallbacksAndMessages(reinforceToken)
     mainHandler.postAtTime(
       {
@@ -799,10 +1179,6 @@ class CallAudioRouterModule(
       reinforceToken,
       SystemClock.uptimeMillis() + 400L
     )
-  }
-
-  private fun scheduleShortReinforcement() {
-    // No-op to prevent buffer glitching on active stream
   }
 
   @Suppress("DEPRECATION")
@@ -834,14 +1210,6 @@ class CallAudioRouterModule(
         am.abandonAudioFocus(focusChangeListener)
       }
     } catch (_: Throwable) {}
-  }
-
-  private fun registerCommListener(am: AudioManager) {
-    // Route changes are cleanly handled without aggressive polling loops
-  }
-
-  private fun unregisterCommListener(am: AudioManager) {
-    // No-op
   }
 
   @Suppress("DEPRECATION")
@@ -896,9 +1264,9 @@ class CallAudioRouterModule(
 
   @Suppress("DEPRECATION")
   private fun cleanupInternal() {
+    ActiveCallForegroundService.stop(appContext)
     val am = getAudioManager()
     if (am != null) {
-      unregisterCommListener(am)
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         Api31Helper.clearRoute(am)
       }
@@ -973,29 +1341,6 @@ class CallAudioRouterModule(
         am.clearCommunicationDevice()
       } catch (_: Throwable) {}
     }
-
-    fun registerListener(
-      am: AudioManager,
-      executor: Executor,
-      onChange: (AudioDeviceInfo?) -> Unit
-    ): Any? {
-      return try {
-        val listener = AudioManager.OnCommunicationDeviceChangedListener { device ->
-          onChange(device)
-        }
-        am.addOnCommunicationDeviceChangedListener(executor, listener)
-        listener
-      } catch (_: Throwable) {
-        null
-      }
-    }
-
-    fun unregisterListener(am: AudioManager, listenerObj: Any) {
-      try {
-        val listener = listenerObj as? AudioManager.OnCommunicationDeviceChangedListener ?: return
-        am.removeOnCommunicationDeviceChangedListener(listener)
-      } catch (_: Throwable) {}
-    }
   }
 }
 `;
@@ -1029,13 +1374,14 @@ class CallAudioRouterPackage : ReactPackage {
 }
 `;
 
+// Aligned strictly with declared services & Play Console policies (removed unused PHONE_CALL & MEDIA_PLAYBACK)
 const REQUIRED_PERMISSIONS = [
   'android.permission.WAKE_LOCK',
   'android.permission.ACCESS_WIFI_STATE',
   'android.permission.MODIFY_AUDIO_SETTINGS',
   'android.permission.USE_FULL_SCREEN_INTENT',
   'android.permission.FOREGROUND_SERVICE',
-  'android.permission.FOREGROUND_SERVICE_PHONE_CALL',
+  'android.permission.FOREGROUND_SERVICE_MICROPHONE',
   'android.permission.VIBRATE',
   'android.permission.POST_NOTIFICATIONS',
   'android.permission.RECEIVE_BOOT_COMPLETED',
@@ -1070,10 +1416,11 @@ function withCallAudioRouter(config) {
         }
       }
 
-      // Register high-priority FirebaseMessagingService subclass for lock-screen full-screen ringing
       if (!Array.isArray(app.service)) {
         app.service = [];
       }
+
+      // Single high-priority FirebaseMessagingService subclass (Rule B: never add a second MESSAGING_EVENT service)
       const hasCallService = app.service.some(
         (s) => s.$?.['android:name'] === '.IncomingCallMessagingService'
       );
@@ -1091,6 +1438,20 @@ function withCallAudioRouter(config) {
               ],
             },
           ],
+        });
+      }
+
+      // Condition 3: Declare ActiveCallForegroundService (foregroundServiceType="microphone") to match FOREGROUND_SERVICE_MICROPHONE
+      const hasActiveCallFgs = app.service.some(
+        (s) => s.$?.['android:name'] === '.ActiveCallForegroundService'
+      );
+      if (!hasActiveCallFgs) {
+        app.service.push({
+          $: {
+            'android:name': '.ActiveCallForegroundService',
+            'android:exported': 'false',
+            'android:foregroundServiceType': 'microphone',
+          },
         });
       }
 
@@ -1147,6 +1508,11 @@ function withCallAudioRouter(config) {
         'utf8'
       );
       fs.writeFileSync(
+        path.join(targetDir, 'ActiveCallForegroundService.kt'),
+        ACTIVE_CALL_FOREGROUND_SERVICE_KT,
+        'utf8'
+      );
+      fs.writeFileSync(
         path.join(targetDir, 'IncomingCallActionReceiver.kt'),
         INCOMING_CALL_ACTION_RECEIVER_KT,
         'utf8'
@@ -1167,7 +1533,7 @@ function withCallAudioRouter(config) {
         'utf8'
       );
 
-      // Copy ringtone.wav into res/raw/ringtone.wav for native Android notification sound
+      // Copy ringtone.wav into res/raw/ringtone.wav for native Android ringtone playback
       const rawResDir = path.join(mod.modRequest.platformProjectRoot, 'app', 'src', 'main', 'res', 'raw');
       fs.mkdirSync(rawResDir, { recursive: true });
       const assetRingtone = path.resolve(__dirname, '../assets/ringtone.wav');
@@ -1239,9 +1605,15 @@ function withCallAudioRouter(config) {
     if (intent == null) return
     val callId = intent.getStringExtra(IncomingCallRingtoneManager.EXTRA_CALL_ID) ?: return
     if (callId.isEmpty()) return
+    val expiresAt = intent.getLongExtra(IncomingCallRingtoneManager.EXTRA_EXPIRES_AT, 0L)
+    if (expiresAt > 0L && System.currentTimeMillis() > expiresAt) {
+      IncomingCallRingtoneManager.stopRinging(applicationContext, callId)
+      IncomingCallRingtoneManager.clearPendingCall(applicationContext, callId)
+      return
+    }
     val action = intent.getStringExtra(IncomingCallRingtoneManager.EXTRA_CALL_ACTION) ?: "RING"
     if (action == "ANSWER" || action == "DECLINE") {
-      IncomingCallRingtoneManager.stopRinging(applicationContext)
+      IncomingCallRingtoneManager.stopRinging(applicationContext, callId)
     }
     val payload = JSONObject().apply {
       put("callId", callId)
@@ -1249,6 +1621,8 @@ function withCallAudioRouter(config) {
       put("tagId", intent.getStringExtra(IncomingCallRingtoneManager.EXTRA_TAG_ID) ?: "")
       put("tagName", intent.getStringExtra(IncomingCallRingtoneManager.EXTRA_TAG_NAME) ?: "Vehicle Tag")
       put("scannerId", intent.getStringExtra(IncomingCallRingtoneManager.EXTRA_SCANNER_ID) ?: "")
+      put("sessionRef", intent.getStringExtra(IncomingCallRingtoneManager.EXTRA_SESSION_REF) ?: "")
+      if (expiresAt > 0L) put("expiresAt", expiresAt)
       put("action", action)
     }
     IncomingCallRingtoneManager.setPendingCall(applicationContext, payload)
