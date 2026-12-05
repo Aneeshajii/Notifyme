@@ -1,15 +1,21 @@
 import * as Notifications from 'expo-notifications';
-import * as Device from 'expo-device';
+import * as Crypto from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
-import { Platform, NativeModules } from 'react-native';
+import { Platform, NativeModules, Linking } from 'react-native';
 import api from './api';
 
 export const CALL_CATEGORY_ID = 'call_actions';
+const DEVICE_ID_STORAGE_KEY = 'getnotifye_persistent_device_id_v1';
 
 let isAppInCall = false;
 let currentActiveConversationId: string | null = null;
 let currentPushToken: string | null = null;
+let currentFcmToken: string | null = null;
 let currentVoIPToken: string | null = null;
+let cachedDeviceId: string | null = null;
+let tokenRotationListenerSub: Notifications.EventSubscription | null = null;
 
 export function setAppCallActiveState(inCall: boolean) {
   isAppInCall = inCall;
@@ -23,13 +29,52 @@ export function getCurrentPushToken(): string | null {
   return currentPushToken;
 }
 
+export function getCurrentFcmToken(): string | null {
+  return currentFcmToken;
+}
+
 export function getCurrentVoIPToken(): string | null {
   return currentVoIPToken;
+}
+
+export function setCurrentVoIPToken(token: string | null) {
+  currentVoIPToken = token;
+}
+
+export async function getOrCreateDeviceId(): Promise<string> {
+  if (cachedDeviceId) return cachedDeviceId;
+  try {
+    const fromSecure = await SecureStore.getItemAsync(DEVICE_ID_STORAGE_KEY);
+    if (fromSecure && fromSecure.trim()) {
+      cachedDeviceId = fromSecure.trim();
+      return cachedDeviceId;
+    }
+  } catch {}
+  try {
+    const fromAsync = await AsyncStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (fromAsync && fromAsync.trim()) {
+      cachedDeviceId = fromAsync.trim();
+      await SecureStore.setItemAsync(DEVICE_ID_STORAGE_KEY, cachedDeviceId).catch(() => {});
+      return cachedDeviceId;
+    }
+  } catch {}
+
+  const generated = `${Platform.OS}-${Crypto.randomUUID()}`;
+  cachedDeviceId = generated;
+  await SecureStore.setItemAsync(DEVICE_ID_STORAGE_KEY, generated).catch(() => {});
+  await AsyncStorage.setItem(DEVICE_ID_STORAGE_KEY, generated).catch(() => {});
+  return generated;
 }
 
 export function wakeDeviceScreen() {
   if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.wakeScreen) {
     NativeModules.CallAudioRouter.wakeScreen().catch(() => {});
+  }
+}
+
+export function startNativeIncomingRingtone(callId: string) {
+  if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.startIncomingRingtone) {
+    NativeModules.CallAudioRouter.startIncomingRingtone(String(callId || '')).catch(() => {});
   }
 }
 
@@ -54,6 +99,118 @@ export async function consumePendingNativeCall(): Promise<any | null> {
   }
 }
 
+export async function consumePendingNativeDecline(): Promise<any | null> {
+  if (Platform.OS !== 'android' || !NativeModules.CallAudioRouter?.consumePendingDecline) {
+    return null;
+  }
+  try {
+    const raw = await NativeModules.CallAudioRouter.consumePendingDecline();
+    if (typeof raw === 'string' && raw.trim().startsWith('{')) {
+      return JSON.parse(raw);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export interface AndroidCallReliabilityStatus {
+  notificationsGranted: boolean;
+  fullScreenIntentGranted: boolean;
+  batteryOptimizationIgnored: boolean;
+  apiLevel: number;
+  manufacturer: string;
+  brand: string;
+  model: string;
+  oemName: string | null;
+  needsOemAutostart: boolean;
+}
+
+export async function getAndroidCallReliabilityStatus(): Promise<AndroidCallReliabilityStatus> {
+  const defaultStatus: AndroidCallReliabilityStatus = {
+    notificationsGranted: true,
+    fullScreenIntentGranted: true,
+    batteryOptimizationIgnored: true,
+    apiLevel: Number(Platform.Version) || 0,
+    manufacturer: '',
+    brand: '',
+    model: '',
+    oemName: null,
+    needsOemAutostart: false,
+  };
+  if (Platform.OS !== 'android') return defaultStatus;
+
+  let notificationsGranted = false;
+  try {
+    const perm = await Notifications.getPermissionsAsync();
+    notificationsGranted = perm.status === 'granted';
+  } catch {}
+
+  let fullScreenIntentGranted = true;
+  if (NativeModules.CallAudioRouter?.canUseFullScreenIntent) {
+    try {
+      fullScreenIntentGranted = Boolean(await NativeModules.CallAudioRouter.canUseFullScreenIntent());
+    } catch {}
+  }
+
+  let batteryOptimizationIgnored = false;
+  if (NativeModules.CallAudioRouter?.isBatteryOptimizationIgnored) {
+    try {
+      batteryOptimizationIgnored = Boolean(await NativeModules.CallAudioRouter.isBatteryOptimizationIgnored());
+    } catch {}
+  }
+
+  let manufacturer = '';
+  let brand = '';
+  let model = '';
+  let apiLevel = Number(Platform.Version) || 0;
+  if (NativeModules.CallAudioRouter?.getDeviceBrandInfo) {
+    try {
+      const info = await NativeModules.CallAudioRouter.getDeviceBrandInfo();
+      if (info) {
+        manufacturer = String(info.manufacturer || '');
+        brand = String(info.brand || '');
+        model = String(info.model || '');
+        if (info.apiLevel) apiLevel = Number(info.apiLevel);
+      }
+    } catch {}
+  }
+
+  const mLower = `${manufacturer} ${brand}`.toLowerCase();
+  let oemName: string | null = null;
+  if (/xiaomi|redmi|poco/.test(mLower)) oemName = 'Xiaomi / Redmi / POCO';
+  else if (/oppo|oneplus/.test(mLower)) oemName = 'Oppo / OnePlus';
+  else if (/realme/.test(mLower)) oemName = 'Realme';
+  else if (/vivo|iqoo/.test(mLower)) oemName = 'Vivo / iQOO';
+  else if (/samsung/.test(mLower)) oemName = 'Samsung';
+  else if (/huawei|honor/.test(mLower)) oemName = 'Huawei / Honor';
+
+  return {
+    notificationsGranted,
+    fullScreenIntentGranted,
+    batteryOptimizationIgnored,
+    apiLevel,
+    manufacturer,
+    brand,
+    model,
+    oemName,
+    needsOemAutostart: Boolean(oemName),
+  };
+}
+
+export async function requestNotificationPermissionOrOpenSettings(): Promise<boolean> {
+  try {
+    const cur = await Notifications.getPermissionsAsync();
+    if (cur.status === 'granted') return true;
+    const req = await Notifications.requestPermissionsAsync();
+    if (req.status === 'granted') return true;
+    await Linking.openSettings().catch(() => {});
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export async function checkAndPromptFullScreenIntent(): Promise<void> {
   if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.canUseFullScreenIntent) {
     try {
@@ -62,6 +219,17 @@ export async function checkAndPromptFullScreenIntent(): Promise<void> {
         await NativeModules.CallAudioRouter.openFullScreenIntentSettings();
       }
     } catch {}
+  }
+}
+
+export async function openFullScreenIntentSettingsDirect(): Promise<void> {
+  if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.openFullScreenIntentSettings) {
+    try {
+      const opened = await NativeModules.CallAudioRouter.openFullScreenIntentSettings();
+      if (!opened) await Linking.openSettings().catch(() => {});
+    } catch {
+      await Linking.openSettings().catch(() => {});
+    }
   }
 }
 
@@ -91,6 +259,7 @@ Notifications.setNotificationHandler({
 
     // 1. Silent dismissals for call cancellations / ended
     if (data.type === 'CALL_ENDED' || data.type === 'CALL_CANCELLED') {
+      stopNativeIncomingRingtone();
       try {
         await Notifications.dismissAllNotificationsAsync();
       } catch {}
@@ -103,10 +272,10 @@ Notifications.setNotificationHandler({
       };
     }
 
-    // 2. Incoming call handling
+    // 2. Incoming call handling: on Android, native IncomingCallRingtoneManager is the SINGLE ringtone source (shouldPlaySound: false)
     if (data.type === 'CALL') {
       wakeDeviceScreen();
-      if (isAppInCall) {
+      if (isAppInCall || Platform.OS === 'android') {
         return {
           shouldShowAlert: false,
           shouldPlaySound: false,
@@ -152,14 +321,14 @@ export async function setupNotificationCategories(): Promise<void> {
     await Notifications.setNotificationCategoryAsync(CALL_CATEGORY_ID, [
       {
         identifier: 'ANSWER',
-        buttonTitle: 'Answer 📞',
+        buttonTitle: 'Answer',
         options: {
           opensAppToForeground: true,
         },
       },
       {
         identifier: 'DECLINE',
-        buttonTitle: 'Decline ❌',
+        buttonTitle: 'Decline',
         options: {
           isDestructive: true,
           opensAppToForeground: false,
@@ -171,43 +340,16 @@ export async function setupNotificationCategories(): Promise<void> {
   }
 }
 
+/**
+ * Android notification channel setup (JS side):
+ * - Native IncomingCallRingtoneManager owns the single canonical `incoming_calls_v3` channel.
+ * - JS ONLY creates the `messages` channel (duplicate `calls` channel removed).
+ */
 export async function setupNotificationChannels(): Promise<void> {
   if (Platform.OS === 'android') {
     try {
-      await Notifications.setNotificationChannelAsync('incoming_calls_v2', {
-        name: 'Incoming Vehicle Calls',
-        importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 1000, 800, 1000, 800],
-        lightColor: '#ef4444',
-        sound: 'ringtone.wav',
-        enableVibrate: true,
-        showBadge: true,
-        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-        bypassDnd: true,
-        audioAttributes: {
-          usage: Notifications.AndroidAudioUsage.NOTIFICATION_RINGTONE,
-          contentType: Notifications.AndroidAudioContentType.SONIFICATION,
-        },
-      });
-
-      await Notifications.setNotificationChannelAsync('calls', {
-        name: 'Incoming Vehicle Calls',
-        importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 1000, 800, 1000, 800, 1000, 800, 1000, 800],
-        lightColor: '#ef4444',
-        sound: 'ringtone.wav',
-        enableVibrate: true,
-        showBadge: true,
-        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-        bypassDnd: true,
-        audioAttributes: {
-          usage: Notifications.AndroidAudioUsage.NOTIFICATION_RINGTONE,
-          contentType: Notifications.AndroidAudioContentType.SONIFICATION,
-        },
-      });
-
       await Notifications.setNotificationChannelAsync('messages', {
-        name: 'Tag Messages',
+        name: 'Tag Messages & Missed Calls',
         importance: Notifications.AndroidImportance.HIGH,
         vibrationPattern: [0, 250, 250, 250],
         lightColor: '#4f46e5',
@@ -216,23 +358,37 @@ export async function setupNotificationChannels(): Promise<void> {
         showBadge: true,
         lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
       });
-
-      console.log('[Push] Android notification channels (calls & messages) initialized successfully');
     } catch (err: any) {
-      console.warn('[Push] Error creating Android notification channels:', err?.message || err);
+      console.warn('[Push] Error creating Android messages channel:', err?.message || err);
     }
   }
 }
 
+function attachNativeTokenRotationListener(deviceId: string, appVersion: string) {
+  if (tokenRotationListenerSub) return;
+  try {
+    tokenRotationListenerSub = Notifications.addPushTokenListener(async (tokenObj) => {
+      const nextRaw = typeof tokenObj?.data === 'string' ? tokenObj.data.trim() : '';
+      if (!nextRaw) return;
+      if (Platform.OS === 'android' && nextRaw !== currentFcmToken) {
+        currentFcmToken = nextRaw;
+        await api.patch(`/push/devices/${encodeURIComponent(deviceId)}/token`, {
+          fcmToken: nextRaw,
+          appVersion,
+        }).catch(() => {});
+      }
+    });
+  } catch {}
+}
+
 export async function registerForPushNotificationsAsync(): Promise<string | null> {
-  let token: string | null = null;
+  let expoToken: string | null = null;
+  let fcmToken: string | null = null;
 
   try {
-    // 1. Ensure channels and categories are initialized
     await setupNotificationCategories();
     await setupNotificationChannels();
 
-    // 2. Request notification permissions
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
 
@@ -242,53 +398,99 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
     }
 
     if (finalStatus !== 'granted') {
-      console.warn('[Push] Permission not granted for push notifications, status:', finalStatus);
+      console.warn('[Push] Notification permission not granted, status:', finalStatus);
       return null;
     }
 
-    // 3. Resolve project ID for Expo push token
+    const deviceId = await getOrCreateDeviceId();
+    const appVersion = String(Constants?.expoConfig?.version || '1.0.9');
+
+    // 1. Obtain native device push token (FCM token on Android) for direct FCM HTTP v1 delivery
+    if (Platform.OS === 'android') {
+      try {
+        const nativeTokenRes = await Notifications.getDevicePushTokenAsync();
+        if (typeof nativeTokenRes?.data === 'string' && nativeTokenRes.data.trim()) {
+          fcmToken = nativeTokenRes.data.trim();
+          currentFcmToken = fcmToken;
+        }
+      } catch (nativeErr: any) {
+        console.warn('[Push] Native FCM token unavailable (falling back to Expo token):', nativeErr?.message || nativeErr);
+      }
+    }
+
+    // 2. Obtain Expo push token (for non-call notifications & backward-compatible fallback)
     const projectId =
       Constants?.expoConfig?.extra?.eas?.projectId ??
       Constants?.easConfig?.projectId ??
       '3e34435b-c42a-4591-9dab-035ca16b0bb1';
 
-    let pushTokenData;
     try {
-      pushTokenData = await Notifications.getExpoPushTokenAsync({ projectId });
-    } catch (tokenErr: any) {
-      console.warn('[Push] getExpoPushTokenAsync with projectId error, retrying without arg:', tokenErr?.message);
-      pushTokenData = await Notifications.getExpoPushTokenAsync();
+      const pushTokenData = await Notifications.getExpoPushTokenAsync({ projectId });
+      expoToken = pushTokenData?.data || null;
+      currentPushToken = expoToken;
+    } catch {
+      try {
+        const pushTokenData = await Notifications.getExpoPushTokenAsync();
+        expoToken = pushTokenData?.data || null;
+        currentPushToken = expoToken;
+      } catch (tokenErr: any) {
+        console.warn('[Push] Expo push token error:', tokenErr?.message || tokenErr);
+      }
     }
 
-    token = pushTokenData?.data || null;
-    currentPushToken = token;
-    if (__DEV__) {
-      console.log('[Push] Expo push token registered.');
-    }
+    // 3. Register with new per-device /api/push/devices endpoint (deduped by deviceId)
+    if (fcmToken || expoToken || currentVoIPToken) {
+      try {
+        await api.post('/push/devices', {
+          deviceId,
+          platform: Platform.OS,
+          fcmToken: fcmToken || undefined,
+          apnsVoipToken: currentVoIPToken || undefined,
+          expoPushToken: expoToken || undefined,
+          appVersion,
+        });
+      } catch (devErr: any) {
+        // Fallback to legacy endpoint if backend hasn't deployed /push/devices yet
+        if (devErr?.response?.status === 404 && expoToken) {
+          await api.post('/push/register-device', {
+            deviceId,
+            pushToken: expoToken,
+            fcmToken: fcmToken || undefined,
+            platform: Platform.OS,
+            voipToken: currentVoIPToken,
+            appVersion,
+          }).catch(() => {});
+        } else {
+          console.warn('[Push] Device registration error:', devErr?.message || devErr);
+        }
+      }
 
-    // 4. Save device push token on backend database
-    if (token) {
-      const res = await api.post('/push/register-device', { 
-        pushToken: token,
-        platform: Platform.OS,
-        voipToken: currentVoIPToken
-      });
-      console.log('[Push] Device push token registered on backend:', res.data?.message || 'OK');
+      attachNativeTokenRotationListener(deviceId, appVersion);
     }
   } catch (error: any) {
     console.warn('[Push] Push registration error (handled):', error?.message || error);
   }
 
-  return token;
+  return fcmToken || expoToken;
 }
 
-// Invalidate / unsubscribe push token on logout
+// Invalidate / unsubscribe device & push tokens on logout
 export async function unregisterPushTokenAsync(): Promise<void> {
   try {
+    if (tokenRotationListenerSub) {
+      tokenRotationListenerSub.remove();
+      tokenRotationListenerSub = null;
+    }
+    const deviceId = await getOrCreateDeviceId().catch(() => null);
+    if (deviceId) {
+      await api.delete(`/push/devices/${encodeURIComponent(deviceId)}`).catch(() => {});
+    }
     if (currentPushToken) {
-      await api.post('/push/unsubscribe', { endpoint: currentPushToken }).catch(() => {});
+      await api.post('/push/unsubscribe', { endpoint: currentPushToken, deviceId: deviceId || undefined }).catch(() => {});
       currentPushToken = null;
     }
+    currentFcmToken = null;
+    currentVoIPToken = null;
   } catch (e) {
     console.warn('[Push] Unregister error:', e);
   }

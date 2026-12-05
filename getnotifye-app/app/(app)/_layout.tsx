@@ -9,9 +9,15 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { ApplePressable } from '../../components/AppleMotion';
 import { WebRTCAudioEngine, WebRTCAudioEngineRef } from '../../components/WebRTCAudioEngine';
 import { CallScreenModal } from '../../components/CallScreenModal';
+import { CallReliabilityModal } from '../../components/CallReliabilityModal';
 import { MobileDeliveryAddressModal } from '../../components/MobileDeliveryAddressModal';
 import { AIAssistantModal, FloatingAITrigger } from '../../components/AIAssistantModal';
-import { stopNativeIncomingRingtone } from '../../services/notifications';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {
+  startNativeIncomingRingtone,
+  stopNativeIncomingRingtone,
+  getAndroidCallReliabilityStatus,
+} from '../../services/notifications';
 
 const renderHomeTabIcon = ({ color, size }: { color: any; size: number }) => (
   <Ionicons name="home-outline" size={size} color={color} />
@@ -56,6 +62,7 @@ export default function AppLayout() {
   const [isMuted, setIsMuted] = useState(false);
   const [isSpeakerOn, setIsSpeakerOn] = useState(false);
   const [isAIOpen, setIsAIOpen] = useState(false);
+  const [showCallReliabilityModal, setShowCallReliabilityModal] = useState(false);
   const audioEngineRef = useRef<WebRTCAudioEngineRef>(null);
   const incomingCallRef = useRef<any>(null);
   const socketRef = useRef<any>(null);
@@ -404,10 +411,9 @@ export default function AppLayout() {
     let autoMissTimer: any = null;
 
     if (incomingCall && !callAccepted && (callState === 'idle' || callState === 'ringing')) {
-      // Stop native background ringtone before starting foreground JS ringtone to avoid echo
-      stopNativeIncomingRingtone();
       autoMissTimer = setTimeout(() => {
         console.log('[VoIP RN] Ringing timeout reached without answer, clearing incoming call');
+        stopNativeIncomingRingtone();
         setCallState('ended');
         setTimeout(() => {
           setIncomingCall(null);
@@ -416,38 +422,45 @@ export default function AppLayout() {
         }, 1200);
       }, 50000);
 
-      try {
-        Vibration.vibrate([500, 1000, 500, 1000], true);
-      } catch {}
       // Pre-warm the microphone hardware capture so when user answers, mic is already live
       audioEngineRef.current?.preWarmMic();
 
-      (async () => {
+      // Phase 3: On Android, native IncomingCallRingtoneManager is the SINGLE ringtone + vibration source of truth
+      // (deduplicated by activeRingingCallId — never run a competing JS expo-audio ringtone on Android)
+      if (Platform.OS === 'android') {
+        startNativeIncomingRingtone(incomingCall.callId || '');
+      } else {
         try {
-          const { createAudioPlayer, AudioModule } = await import('expo-audio');
-          if (isCancelled) return;
-          if (AudioModule?.setAudioModeAsync) {
-            await AudioModule.setAudioModeAsync({
-              playsInSilentMode: true,
-              interruptionMode: 'duckOthers',
-              allowsRecording: false,
-            }).catch(() => {});
+          Vibration.vibrate([500, 1000, 500, 1000], true);
+        } catch {}
+
+        (async () => {
+          try {
+            const { createAudioPlayer, AudioModule } = await import('expo-audio');
+            if (isCancelled) return;
+            if (AudioModule?.setAudioModeAsync) {
+              await AudioModule.setAudioModeAsync({
+                playsInSilentMode: true,
+                interruptionMode: 'duckOthers',
+                allowsRecording: false,
+              }).catch(() => {});
+            }
+            if (isCancelled) return;
+            const localRingtone = require('../../assets/ringtone.wav');
+            const player = createAudioPlayer(localRingtone);
+            if (isCancelled) {
+              try { player.remove(); } catch {}
+              return;
+            }
+            player.loop = true;
+            player.play();
+            soundObj = player;
+            ringtonePlayerRef.current = player;
+          } catch (e) {
+            console.log('Audio ringtone playback skipped:', e);
           }
-          if (isCancelled) return;
-          const localRingtone = require('../../assets/ringtone.wav');
-          const player = createAudioPlayer(localRingtone);
-          if (isCancelled) {
-            try { player.remove(); } catch {}
-            return;
-          }
-          player.loop = true;
-          player.play();
-          soundObj = player;
-          ringtonePlayerRef.current = player;
-        } catch (e) {
-          console.log('Audio ringtone playback skipped:', e);
-        }
-      })();
+        })();
+      }
     }
 
     return () => {
@@ -482,6 +495,16 @@ export default function AppLayout() {
             buttonNegative: 'Cancel',
             buttonPositive: 'Allow',
           }).catch(() => {});
+        }
+      }).catch(() => {});
+
+      // Phase 3: Trigger Android Call Reliability onboarding once if any critical setting is missing
+      AsyncStorage.getItem('getnotifye_call_reliability_prompted_v1').then(async (seen) => {
+        if (seen === '1') return;
+        const status = await getAndroidCallReliabilityStatus();
+        const needsFsi = status.apiLevel >= 34 && !status.fullScreenIntentGranted;
+        if (!status.notificationsGranted || needsFsi || !status.batteryOptimizationIgnored) {
+          setShowCallReliabilityModal(true);
         }
       }).catch(() => {});
     }
@@ -664,6 +687,15 @@ export default function AppLayout() {
         </Modal>
       );
     })()}
+
+    {/* Android Call Reliability Onboarding Modal (POST_NOTIFICATIONS, Android 14+ FSI, Battery, OEM Autostart) */}
+    <CallReliabilityModal
+      visible={showCallReliabilityModal}
+      onClose={() => {
+        setShowCallReliabilityModal(false);
+        AsyncStorage.setItem('getnotifye_call_reliability_prompted_v1', '1').catch(() => {});
+      }}
+    />
 
     {/* WebRTC Audio Engine (hidden background WebView communicating bidirectional audio) */}
     <WebRTCAudioEngine

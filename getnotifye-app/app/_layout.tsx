@@ -9,7 +9,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import api from '../services/api';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
-import { setupNotificationChannels, setupNotificationCategories, registerForPushNotificationsAsync, wakeDeviceScreen, stopNativeIncomingRingtone, consumePendingNativeCall } from '../services/notifications';
+import { setupNotificationChannels, setupNotificationCategories, registerForPushNotificationsAsync, wakeDeviceScreen, stopNativeIncomingRingtone, consumePendingNativeCall, consumePendingNativeDecline } from '../services/notifications';
 
 LogBox.ignoreLogs([
   'PushNotificationIOS has been extracted',
@@ -265,12 +265,19 @@ function RootLayoutNav() {
         }
 
         if (!parsed.callId) return;
+        const parsedExpiresAt = Number(parsed.expiresAt || 0);
+        if (parsedExpiresAt > 0 && Date.now() > parsedExpiresAt) {
+          stopNativeIncomingRingtone();
+          return;
+        }
         const callPayload = {
           callId: parsed.callId,
           callerId: parsed.callerId,
           tagId: parsed.tagId,
           tagName: parsed.tagName || 'Vehicle Tag',
           scannerId: parsed.scannerId,
+          sessionRef: parsed.sessionRef,
+          expiresAt: parsedExpiresAt || undefined,
         };
 
         if (action === 'ANSWER') {
@@ -310,16 +317,26 @@ function RootLayoutNav() {
       }
     };
 
+    const syncQueuedNativeDecline = () => {
+      consumePendingNativeDecline().then((declined) => {
+        if (declined?.callId || declined?.callerId) {
+          api.post('/calls/reject', { callId: declined.callId, callerId: declined.callerId }).catch(() => {});
+        }
+      }).catch(() => {});
+    };
+
     const nativeCallSub = DeviceEventEmitter.addListener('native-incoming-call', handleNativeCallPayload);
     consumePendingNativeCall().then((pending) => {
       if (pending) handleNativeCallPayload(pending);
     }).catch(() => {});
+    syncQueuedNativeDecline();
 
     const appStateNativeSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         consumePendingNativeCall().then((pending) => {
           if (pending) handleNativeCallPayload(pending);
         }).catch(() => {});
+        syncQueuedNativeDecline();
       }
     });
 

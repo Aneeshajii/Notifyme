@@ -8,10 +8,12 @@ import { useRouter } from 'expo-router';
 import api from '../../services/api';
 import * as SecureStore from 'expo-secure-store';
 import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
+import { CallReliabilityModal } from '../../components/CallReliabilityModal';
 
 export default function ProfileScreen() {
   const { user, logout, refreshUserData } = useAuth();
   const router = useRouter();
+  const [showReliabilityModal, setShowReliabilityModal] = useState(false);
 
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteOtp, setDeleteOtp] = useState('');
@@ -125,20 +127,7 @@ export default function ProfileScreen() {
           {Platform.OS === 'android' && (
             <ApplePressable
               style={styles.menuItem}
-              onPress={async () => {
-                if (NativeModules.CallAudioRouter) {
-                  try {
-                    const isIgnored = await NativeModules.CallAudioRouter.isBatteryOptimizationIgnored();
-                    if (!isIgnored) {
-                      await NativeModules.CallAudioRouter.requestIgnoreBatteryOptimization();
-                    } else {
-                      await NativeModules.CallAudioRouter.openAutostartSettings();
-                    }
-                  } catch {
-                    Alert.alert('Background Settings', 'Please ensure Autostart and Unrestricted Battery are enabled for GetNotifye in Phone Settings.');
-                  }
-                }
-              }}
+              onPress={() => setShowReliabilityModal(true)}
               activeScale={0.98}
             >
               <View style={styles.menuIconBox}>
@@ -146,7 +135,7 @@ export default function ProfileScreen() {
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.menuText}>Incoming Call Reliability</Text>
-                <Text style={{ fontSize: 11, color: '#64748b', marginTop: 1 }}>Allow calls to ring when phone is locked</Text>
+                <Text style={{ fontSize: 11, color: '#64748b', marginTop: 1 }}>Lock-screen calls, battery & OEM autostart</Text>
               </View>
               <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
             </ApplePressable>
@@ -437,6 +426,10 @@ export default function ProfileScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+      <CallReliabilityModal
+        visible={showReliabilityModal}
+        onClose={() => setShowReliabilityModal(false)}
+      />
       </LiquidScreen>
     </SafeAreaView>
   );
