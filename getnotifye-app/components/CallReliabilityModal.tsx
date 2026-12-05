@@ -142,11 +142,11 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
                 </View>
               </View>
               <Text style={styles.cardDesc}>
-                Prevents Android Doze mode from delaying high-priority call alerts when your phone sits idle.
+                Prevents Android Doze mode from delaying high-priority call alerts when idle. Tap below, find GetNotifye in the list, and choose "Don't optimize" or "Unrestricted".
               </Text>
               {!status?.batteryOptimizationIgnored && (
                 <ApplePressable style={styles.actionBtn} onPress={checkAndPromptBatteryOptimization}>
-                  <Text style={styles.actionBtnText}>Allow Unrestricted Battery</Text>
+                  <Text style={styles.actionBtnText}>Open Battery Settings</Text>
                 </ApplePressable>
               )}
             </View>

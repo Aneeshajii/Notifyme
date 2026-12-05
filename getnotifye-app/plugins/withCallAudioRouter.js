@@ -9,7 +9,11 @@ const {
 } = require('expo/config-plugins');
 
 const PACKAGE_NAME = 'com.getnotifye.app';
+// Fixed compile-time HTTPS API base URL (never http://, never user-supplied at runtime)
 const API_BASE_URL = 'https://notifyme-api-px9n.onrender.com/api';
+if (!API_BASE_URL.startsWith('https://')) {
+  throw new Error(`withCallAudioRouter: API_BASE_URL must use https:// (got: ${API_BASE_URL})`);
+}
 
 const INCOMING_CALL_RINGTONE_MANAGER_KT = `package ${PACKAGE_NAME}
 
@@ -489,10 +493,15 @@ import android.content.Context
 import android.content.Intent
 import org.json.JSONObject
 import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
 import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 
 class IncomingCallActionReceiver : BroadcastReceiver() {
+  companion object {
+    // Fixed build-time HTTPS endpoint (never http, never read from Intent extras or user input)
+    private const val DECLINE_ENDPOINT = "${API_BASE_URL}/calls/decline-by-ref"
+  }
+
   override fun onReceive(context: Context, intent: Intent?) {
     val action = intent?.action ?: return
     val callId = intent.getStringExtra(IncomingCallRingtoneManager.EXTRA_CALL_ID) ?: ""
@@ -518,10 +527,13 @@ class IncomingCallActionReceiver : BroadcastReceiver() {
           val appCtx = context.applicationContext
           Thread {
             var delivered = false
-            var conn: HttpURLConnection? = null
+            var conn: HttpsURLConnection? = null
             try {
-              val url = URL("${API_BASE_URL}/calls/decline-by-ref")
-              conn = (url.openConnection() as HttpURLConnection).apply {
+              val url = URL(DECLINE_ENDPOINT)
+              if (!url.protocol.equals("https", ignoreCase = true)) {
+                throw SecurityException("Refusing non-HTTPS decline endpoint")
+              }
+              conn = (url.openConnection() as HttpsURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 4000
                 readTimeout = 4000
@@ -1060,23 +1072,26 @@ class CallAudioRouterModule(
       try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
           val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
-          if (pm != null && !pm.isIgnoringBatteryOptimizations(appContext.packageName)) {
-            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-              data = Uri.parse("package:" + appContext.packageName)
-              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            appContext.startActivity(intent)
-            promise.resolve(true)
+          if (pm != null && pm.isIgnoringBatteryOptimizations(appContext.packageName)) {
+            promise.resolve(false)
             return@post
           }
-        }
-        promise.resolve(false)
-      } catch (t: Throwable) {
-        try {
-          val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+          // Play-policy-safe: open the system Battery Optimization list screen (no restricted REQUEST_IGNORE_BATTERY_OPTIMIZATIONS permission needed)
+          val listIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
           }
-          appContext.startActivity(intent)
+          appContext.startActivity(listIntent)
+          promise.resolve(true)
+          return@post
+        }
+        promise.resolve(false)
+      } catch (_: Throwable) {
+        try {
+          val detailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.parse("package:" + appContext.packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+          appContext.startActivity(detailsIntent)
           promise.resolve(true)
         } catch (_: Throwable) {
           promise.resolve(false)
@@ -1374,7 +1389,9 @@ class CallAudioRouterPackage : ReactPackage {
 }
 `;
 
-// Aligned strictly with declared services & Play Console policies (removed unused PHONE_CALL & MEDIA_PLAYBACK)
+// Aligned strictly with declared services & Play Console policies:
+// - Removed unused FOREGROUND_SERVICE_PHONE_CALL & FOREGROUND_SERVICE_MEDIA_PLAYBACK
+// - Removed Play-restricted REQUEST_IGNORE_BATTERY_OPTIMIZATIONS (uses ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS instead)
 const REQUIRED_PERMISSIONS = [
   'android.permission.WAKE_LOCK',
   'android.permission.ACCESS_WIFI_STATE',
@@ -1385,8 +1402,13 @@ const REQUIRED_PERMISSIONS = [
   'android.permission.VIBRATE',
   'android.permission.POST_NOTIFICATIONS',
   'android.permission.RECEIVE_BOOT_COMPLETED',
-  'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
 ];
+
+const DISALLOWED_PERMISSIONS = new Set([
+  'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+  'android.permission.FOREGROUND_SERVICE_PHONE_CALL',
+  'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+]);
 
 function withCallAudioRouter(config) {
   config = withAndroidManifest(config, (mod) => {
@@ -1394,6 +1416,9 @@ function withCallAudioRouter(config) {
     if (!manifest['uses-permission']) {
       manifest['uses-permission'] = [];
     }
+    manifest['uses-permission'] = manifest['uses-permission'].filter(
+      (item) => !DISALLOWED_PERMISSIONS.has(item.$?.['android:name'])
+    );
     const existing = new Set(
       manifest['uses-permission'].map((item) => item.$?.['android:name']).filter(Boolean)
     );
