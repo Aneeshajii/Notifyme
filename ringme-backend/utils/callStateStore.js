@@ -49,6 +49,141 @@ const RINGING_REDIS_TTL_SEC = 120;
 const CONNECTED_REDIS_TTL_SEC = 7200;
 const TERMINAL_TOMBSTONE_TTL_SEC = 90;
 
+// Atomic Redis Lua compare-and-delete: only deletes KEYS[1] if its value matches ARGV[1].
+// Prevents a stale lock holder or ended call from deleting a newer owner's lock or index key.
+const LUA_COMPARE_AND_DELETE = `
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+  return redis.call('DEL', KEYS[1])
+end
+return 0
+`;
+
+// Atomic single-use GET + DEL for one-time declineRef tokens.
+const LUA_GET_AND_DEL = `
+local val = redis.call('GET', KEYS[1])
+if not val then
+  return nil
+end
+redis.call('DEL', KEYS[1])
+return val
+`;
+
+// Atomic Redis Lua compare-and-set state machine transition for call sessions.
+// Eliminates read-modify-write races (e.g. answer vs cancel) even across instances and GC pauses.
+const LUA_TRANSITION_CALL = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then
+  return cjson.encode({ ok = false, transitioned = false, idempotent = false, reason = 'not_found' })
+end
+
+local cur = cjson.decode(raw)
+local nextState = ARGV[1]
+local nowMs = tonumber(ARGV[2])
+local patch = cjson.decode(ARGV[3])
+local ringingTtl = tonumber(ARGV[4])
+local connectedTtl = tonumber(ARGV[5])
+local terminalTtl = tonumber(ARGV[6])
+
+local terminal = { declined = true, cancelled = true, missed = true, ended = true }
+local allowed = {
+  ringing = { answered = true, connected = true, declined = true, cancelled = true, missed = true, ended = true },
+  answered = { connected = true, ended = true, cancelled = true, missed = true },
+  connected = { ended = true }
+}
+
+if cur.status == 'ringing' and cur.expiresAt and cur.expiresAt ~= cjson.null and nowMs > tonumber(cur.expiresAt) then
+  if nextState == 'answered' or nextState == 'connected' then
+    cur.status = 'missed'
+    cur.endedAt = nowMs
+    cur.endedReason = 'expired'
+    redis.call('SET', KEYS[1], cjson.encode(cur), 'EX', terminalTtl)
+    return cjson.encode({ ok = false, transitioned = false, idempotent = false, reason = 'expired', session = cur })
+  end
+end
+
+if terminal[cur.status] then
+  return cjson.encode({ ok = true, transitioned = false, idempotent = true, reason = 'already_terminal', session = cur })
+end
+
+if cur.status == nextState then
+  if type(patch) == 'table' then
+    for k, v in pairs(patch) do
+      if k ~= 'callId' and k ~= 'status' and k ~= 'sessionRef' and k ~= 'callerToken' then
+        cur[k] = v
+      end
+    end
+  end
+  local ttl = (cur.status == 'connected') and connectedTtl or ringingTtl
+  redis.call('SET', KEYS[1], cjson.encode(cur), 'EX', ttl)
+  return cjson.encode({ ok = true, transitioned = false, idempotent = true, reason = 'already_in_state', session = cur })
+end
+
+if not allowed[cur.status] or not allowed[cur.status][nextState] then
+  return cjson.encode({
+    ok = false,
+    transitioned = false,
+    idempotent = false,
+    reason = 'invalid_transition:' .. tostring(cur.status) .. '->' .. tostring(nextState),
+    session = cur
+  })
+end
+
+if type(patch) == 'table' then
+  for k, v in pairs(patch) do
+    if k ~= 'callId' and k ~= 'status' and k ~= 'sessionRef' and k ~= 'callerToken' then
+      cur[k] = v
+    end
+  end
+end
+cur.status = nextState
+if nextState == 'answered' and (cur.answeredAt == nil or cur.answeredAt == cjson.null) then
+  cur.answeredAt = nowMs
+end
+if nextState == 'connected' and (cur.startedAt == nil or cur.startedAt == cjson.null) then
+  cur.startedAt = nowMs
+end
+if terminal[nextState] and (cur.endedAt == nil or cur.endedAt == cjson.null) then
+  cur.endedAt = nowMs
+end
+
+local ttl = ringingTtl
+if terminal[nextState] then
+  ttl = terminalTtl
+elseif nextState == 'connected' then
+  ttl = connectedTtl
+end
+
+redis.call('SET', KEYS[1], cjson.encode(cur), 'EX', ttl)
+return cjson.encode({ ok = true, transitioned = true, idempotent = false, reason = 'transitioned', session = cur })
+`;
+
+function normalizeSession(session) {
+  if (!session || typeof session !== 'object') return null;
+  return {
+    callId: session.callId,
+    sessionRef: session.sessionRef,
+    callerToken: session.callerToken,
+    callerSocketId: session.callerSocketId || null,
+    recipientSocketId: session.recipientSocketId || null,
+    scannerId: session.scannerId || 'anonymous',
+    tagId: session.tagId,
+    ownerId: String(session.ownerId),
+    tagName: session.tagName || 'Vehicle Tag',
+    status: session.status,
+    createdAt: session.createdAt,
+    expiresAt: session.expiresAt,
+    answeredAt: session.answeredAt || null,
+    startedAt: session.startedAt || null,
+    endedAt: session.endedAt || null,
+    endedReason: session.endedReason || null,
+    logged: Boolean(session.logged),
+    signalData: session.signalData || null,
+    answerSignal: session.answerSignal || null,
+    callerCandidates: Array.isArray(session.callerCandidates) ? session.callerCandidates : [],
+    recipientCandidates: Array.isArray(session.recipientCandidates) ? session.recipientCandidates : [],
+  };
+}
+
 function generateCallId() {
   if (typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -101,63 +236,19 @@ function createCallStateStore({ redis = defaultRedis, nowFn = () => Date.now() }
     }
   }
 
-  async function withCallLock(callId, fn) {
-    if (!isRedisReady(redis)) {
-      return fn();
-    }
-    const lockKey = keyLock(callId);
-    const lockToken = crypto.randomBytes(8).toString('hex');
-    let acquired = false;
-    for (let attempt = 0; attempt < 8; attempt++) {
-      try {
-        const res = await redis.set(lockKey, lockToken, 'PX', 2000, 'NX');
-        if (res === 'OK') {
-          acquired = true;
-          break;
-        }
-      } catch {
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 15 + attempt * 10));
-    }
+  async function compareAndDeleteRedis(key, expectedVal) {
+    if (!isRedisReady(redis)) return 0;
     try {
-      return await fn();
-    } finally {
-      if (acquired) {
-        try {
-          const cur = await redis.get(lockKey);
-          if (cur === lockToken) await redis.del(lockKey);
-        } catch {}
+      if (typeof redis.eval === 'function') {
+        return await redis.eval(LUA_COMPARE_AND_DELETE, 1, key, String(expectedVal));
       }
-    }
+      const cur = await redis.get(key);
+      if (cur === String(expectedVal)) return await redis.del(key);
+    } catch {}
+    return 0;
   }
 
-  async function persistSession(session, ttlSeconds) {
-    const clean = {
-      callId: session.callId,
-      sessionRef: session.sessionRef,
-      callerToken: session.callerToken,
-      callerSocketId: session.callerSocketId || null,
-      recipientSocketId: session.recipientSocketId || null,
-      scannerId: session.scannerId || 'anonymous',
-      tagId: session.tagId,
-      ownerId: String(session.ownerId),
-      tagName: session.tagName || 'Vehicle Tag',
-      status: session.status,
-      createdAt: session.createdAt,
-      expiresAt: session.expiresAt,
-      answeredAt: session.answeredAt || null,
-      startedAt: session.startedAt || null,
-      endedAt: session.endedAt || null,
-      endedReason: session.endedReason || null,
-      logged: Boolean(session.logged),
-      signalData: session.signalData || null,
-      answerSignal: session.answerSignal || null,
-      callerCandidates: Array.isArray(session.callerCandidates) ? session.callerCandidates : [],
-      recipientCandidates: Array.isArray(session.recipientCandidates) ? session.recipientCandidates : [],
-    };
-
-    const ttl = Math.max(10, ttlSeconds || RINGING_REDIS_TTL_SEC);
+  function syncLocalIndexes(clean, ttl) {
     localCalls.set(clean.callId, { session: clean, expiresAtMs: nowFn() + ttl * 1000 });
     if (ACTIVE_STATES.has(clean.status)) {
       if (clean.tagId) localTagIndex.set(String(clean.tagId), clean.callId);
@@ -178,33 +269,66 @@ function createCallStateStore({ redis = defaultRedis, nowFn = () => Date.now() }
         localSocketIndex.delete(clean.recipientSocketId);
       }
     }
+  }
+
+  async function syncRedisIndexes(clean, ttl) {
+    if (!isRedisReady(redis)) return;
+    try {
+      if (ACTIVE_STATES.has(clean.status)) {
+        if (clean.tagId) await redis.set(keyTag(clean.tagId), clean.callId, 'EX', ttl);
+        if (clean.ownerId) await redis.set(keyUser(clean.ownerId), clean.callId, 'EX', ttl);
+        if (clean.callerSocketId) await redis.set(keySocket(clean.callerSocketId), clean.callId, 'EX', ttl);
+        if (clean.recipientSocketId) await redis.set(keySocket(clean.recipientSocketId), clean.callId, 'EX', ttl);
+      } else {
+        if (clean.tagId) await compareAndDeleteRedis(keyTag(clean.tagId), clean.callId);
+        if (clean.ownerId) await compareAndDeleteRedis(keyUser(clean.ownerId), clean.callId);
+        if (clean.callerSocketId) await compareAndDeleteRedis(keySocket(clean.callerSocketId), clean.callId);
+        if (clean.recipientSocketId) await compareAndDeleteRedis(keySocket(clean.recipientSocketId), clean.callId);
+      }
+    } catch (err) {
+      console.warn('[CallStateStore] Redis index sync error (fallback active):', err.message);
+    }
+  }
+
+  // Short-lived mutual exclusion ONLY for non-state-machine array/socket updates (appendCandidate, updateCallSockets).
+  // Lock release strictly uses atomic Lua compare-and-delete with a unique 128-bit token so one request can NEVER delete another's lock.
+  async function withCallLock(callId, fn) {
+    if (!isRedisReady(redis)) {
+      return fn();
+    }
+    const lockKey = keyLock(callId);
+    const lockToken = crypto.randomBytes(16).toString('hex');
+    let acquired = false;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      try {
+        const res = await redis.set(lockKey, lockToken, 'PX', 2000, 'NX');
+        if (res === 'OK') {
+          acquired = true;
+          break;
+        }
+      } catch {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 15 + attempt * 10));
+    }
+    try {
+      return await fn();
+    } finally {
+      if (acquired) {
+        await compareAndDeleteRedis(lockKey, lockToken);
+      }
+    }
+  }
+
+  async function persistSession(session, ttlSeconds) {
+    const clean = normalizeSession(session);
+    const ttl = Math.max(10, ttlSeconds || RINGING_REDIS_TTL_SEC);
+    syncLocalIndexes(clean, ttl);
 
     if (isRedisReady(redis)) {
       try {
         await redis.set(keyCall(clean.callId), JSON.stringify(clean), 'EX', ttl);
-        if (ACTIVE_STATES.has(clean.status)) {
-          if (clean.tagId) await redis.set(keyTag(clean.tagId), clean.callId, 'EX', ttl);
-          if (clean.ownerId) await redis.set(keyUser(clean.ownerId), clean.callId, 'EX', ttl);
-          if (clean.callerSocketId) await redis.set(keySocket(clean.callerSocketId), clean.callId, 'EX', ttl);
-          if (clean.recipientSocketId) await redis.set(keySocket(clean.recipientSocketId), clean.callId, 'EX', ttl);
-        } else {
-          if (clean.tagId) {
-            const cur = await redis.get(keyTag(clean.tagId));
-            if (cur === clean.callId) await redis.del(keyTag(clean.tagId));
-          }
-          if (clean.ownerId) {
-            const cur = await redis.get(keyUser(clean.ownerId));
-            if (cur === clean.callId) await redis.del(keyUser(clean.ownerId));
-          }
-          if (clean.callerSocketId) {
-            const cur = await redis.get(keySocket(clean.callerSocketId));
-            if (cur === clean.callId) await redis.del(keySocket(clean.callerSocketId));
-          }
-          if (clean.recipientSocketId) {
-            const cur = await redis.get(keySocket(clean.recipientSocketId));
-            if (cur === clean.callId) await redis.del(keySocket(clean.recipientSocketId));
-          }
-        }
+        await syncRedisIndexes(clean, ttl);
       } catch (err) {
         console.warn('[CallStateStore] Redis persist error (fallback active):', err.message);
       }
@@ -219,7 +343,7 @@ function createCallStateStore({ redis = defaultRedis, nowFn = () => Date.now() }
       try {
         const raw = await redis.get(keyCall(callId));
         if (raw) {
-          const parsed = JSON.parse(raw);
+          const parsed = normalizeSession(JSON.parse(raw));
           localCalls.set(callId, { session: parsed, expiresAtMs: nowFn() + 60000 });
           return parsed;
         }
@@ -328,96 +452,138 @@ function createCallStateStore({ redis = defaultRedis, nowFn = () => Date.now() }
   }
 
   /**
-   * Idempotent, concurrency-safe state transition.
+   * Atomic, idempotent state transition.
+   * When Redis is ready, executes a single atomic Redis Lua compare-and-set (LUA_TRANSITION_CALL)
+   * with zero spin-lock race window (protects concurrent answer-vs-cancel / decline-vs-answer).
+   * Falls back to synchronous in-memory CAS when Redis is unavailable.
    * Returns { ok, transitioned, idempotent, reason, session }.
    */
   async function transitionCall(callId, nextState, patch = {}) {
     if (!callId) return { ok: false, transitioned: false, reason: 'missing_call_id', session: null };
-    return withCallLock(callId, async () => {
-      const current = await getCall(callId);
-      if (!current) {
-        return { ok: false, transitioned: false, reason: 'not_found', session: null };
-      }
+    const now = nowFn();
 
-      const now = nowFn();
-
-      // Enforce hard ringing expiration even if timer missed or Redis was degraded
-      if (current.status === CALL_STATES.RINGING && now > current.expiresAt) {
-        if (nextState === CALL_STATES.ANSWERED || nextState === CALL_STATES.CONNECTED) {
-          const expired = await persistSession(
-            { ...current, status: CALL_STATES.MISSED, endedAt: now, endedReason: 'expired' },
-            TERMINAL_TOMBSTONE_TTL_SEC
-          );
-          return { ok: false, transitioned: false, reason: 'expired', session: expired };
+    // 1. Primary path: atomic Redis Lua compare-and-set
+    if (isRedisReady(redis) && typeof redis.eval === 'function') {
+      try {
+        const rawRes = await redis.eval(
+          LUA_TRANSITION_CALL,
+          1,
+          keyCall(callId),
+          String(nextState),
+          String(now),
+          JSON.stringify(patch && typeof patch === 'object' ? patch : {}),
+          String(RINGING_REDIS_TTL_SEC),
+          String(CONNECTED_REDIS_TTL_SEC),
+          String(TERMINAL_TOMBSTONE_TTL_SEC)
+        );
+        if (rawRes) {
+          const parsed = typeof rawRes === 'string' ? JSON.parse(rawRes) : rawRes;
+          const session = parsed.session ? normalizeSession(parsed.session) : null;
+          if (session) {
+            const ttl = TERMINAL_STATES.has(session.status)
+              ? TERMINAL_TOMBSTONE_TTL_SEC
+              : session.status === CALL_STATES.CONNECTED
+                ? CONNECTED_REDIS_TTL_SEC
+                : RINGING_REDIS_TTL_SEC;
+            syncLocalIndexes(session, ttl);
+            if (parsed.transitioned || parsed.reason === 'expired' || parsed.reason === 'already_in_state') {
+              await syncRedisIndexes(session, ttl);
+            }
+          }
+          return {
+            ok: Boolean(parsed.ok),
+            transitioned: Boolean(parsed.transitioned),
+            idempotent: Boolean(parsed.idempotent),
+            reason: parsed.reason,
+            session,
+          };
         }
+      } catch (err) {
+        console.warn('[CallStateStore] Redis Lua CAS transition error (fallback active):', err.message);
       }
+    }
 
-      // Already terminal: strictly idempotent no-op
-      if (TERMINAL_STATES.has(current.status)) {
-        return {
-          ok: true,
-          transitioned: false,
-          idempotent: true,
-          reason: 'already_terminal',
-          session: current,
-        };
-      }
+    // 2. Degraded fallback: synchronous single-threaded in-memory CAS (when Redis is down/disabled)
+    pruneLocal();
+    const localEntry = localCalls.get(callId);
+    const current = localEntry ? { ...localEntry.session } : null;
+    if (!current) {
+      return { ok: false, transitioned: false, reason: 'not_found', session: null };
+    }
 
-      // Same state re-requested (e.g., duplicate answer or duplicate connect): idempotent
-      if (current.status === nextState) {
-        const merged = { ...current, ...patch, status: current.status };
-        const ttl = merged.status === CALL_STATES.CONNECTED ? CONNECTED_REDIS_TTL_SEC : RINGING_REDIS_TTL_SEC;
-        const saved = await persistSession(merged, ttl);
-        return {
-          ok: true,
-          transitioned: false,
-          idempotent: true,
-          reason: 'already_in_state',
-          session: saved,
-        };
+    if (current.status === CALL_STATES.RINGING && now > current.expiresAt) {
+      if (nextState === CALL_STATES.ANSWERED || nextState === CALL_STATES.CONNECTED) {
+        const expired = await persistSession(
+          { ...current, status: CALL_STATES.MISSED, endedAt: now, endedReason: 'expired' },
+          TERMINAL_TOMBSTONE_TTL_SEC
+        );
+        return { ok: false, transitioned: false, idempotent: false, reason: 'expired', session: expired };
       }
+    }
 
-      const allowed = ALLOWED_TRANSITIONS[current.status];
-      if (!allowed || !allowed.has(nextState)) {
-        return {
-          ok: false,
-          transitioned: false,
-          idempotent: false,
-          reason: `invalid_transition:${current.status}->${nextState}`,
-          session: current,
-        };
-      }
-
-      const updated = {
-        ...current,
-        ...patch,
-        status: nextState,
-      };
-      if (nextState === CALL_STATES.ANSWERED && !updated.answeredAt) {
-        updated.answeredAt = now;
-      }
-      if (nextState === CALL_STATES.CONNECTED && !updated.startedAt) {
-        updated.startedAt = now;
-      }
-      if (TERMINAL_STATES.has(nextState) && !updated.endedAt) {
-        updated.endedAt = now;
-      }
-
-      const ttl = TERMINAL_STATES.has(nextState)
-        ? TERMINAL_TOMBSTONE_TTL_SEC
-        : nextState === CALL_STATES.CONNECTED
-          ? CONNECTED_REDIS_TTL_SEC
-          : RINGING_REDIS_TTL_SEC;
-
-      const saved = await persistSession(updated, ttl);
+    if (TERMINAL_STATES.has(current.status)) {
       return {
         ok: true,
-        transitioned: true,
-        idempotent: false,
-        reason: 'transitioned',
+        transitioned: false,
+        idempotent: true,
+        reason: 'already_terminal',
+        session: current,
+      };
+    }
+
+    if (current.status === nextState) {
+      const merged = { ...current, ...patch, status: current.status };
+      const ttl = merged.status === CALL_STATES.CONNECTED ? CONNECTED_REDIS_TTL_SEC : RINGING_REDIS_TTL_SEC;
+      const saved = await persistSession(merged, ttl);
+      return {
+        ok: true,
+        transitioned: false,
+        idempotent: true,
+        reason: 'already_in_state',
         session: saved,
       };
-    });
+    }
+
+    const allowed = ALLOWED_TRANSITIONS[current.status];
+    if (!allowed || !allowed.has(nextState)) {
+      return {
+        ok: false,
+        transitioned: false,
+        idempotent: false,
+        reason: `invalid_transition:${current.status}->${nextState}`,
+        session: current,
+      };
+    }
+
+    const updated = {
+      ...current,
+      ...patch,
+      status: nextState,
+    };
+    if (nextState === CALL_STATES.ANSWERED && !updated.answeredAt) {
+      updated.answeredAt = now;
+    }
+    if (nextState === CALL_STATES.CONNECTED && !updated.startedAt) {
+      updated.startedAt = now;
+    }
+    if (TERMINAL_STATES.has(nextState) && !updated.endedAt) {
+      updated.endedAt = now;
+    }
+
+    const ttl = TERMINAL_STATES.has(nextState)
+      ? TERMINAL_TOMBSTONE_TTL_SEC
+      : nextState === CALL_STATES.CONNECTED
+        ? CONNECTED_REDIS_TTL_SEC
+        : RINGING_REDIS_TTL_SEC;
+
+    const saved = await persistSession(updated, ttl);
+    return {
+      ok: true,
+      transitioned: true,
+      idempotent: false,
+      reason: 'transitioned',
+      session: saved,
+    };
   }
 
   async function appendCandidate(callId, side, candidate) {
@@ -473,22 +639,10 @@ function createCallStateStore({ redis = defaultRedis, nowFn = () => Date.now() }
     if (isRedisReady(redis)) {
       try {
         await redis.del(keyCall(callId));
-        if (existing?.tagId) {
-          const v = await redis.get(keyTag(existing.tagId));
-          if (v === callId) await redis.del(keyTag(existing.tagId));
-        }
-        if (existing?.ownerId) {
-          const v = await redis.get(keyUser(existing.ownerId));
-          if (v === callId) await redis.del(keyUser(existing.ownerId));
-        }
-        if (existing?.callerSocketId) {
-          const v = await redis.get(keySocket(existing.callerSocketId));
-          if (v === callId) await redis.del(keySocket(existing.callerSocketId));
-        }
-        if (existing?.recipientSocketId) {
-          const v = await redis.get(keySocket(existing.recipientSocketId));
-          if (v === callId) await redis.del(keySocket(existing.recipientSocketId));
-        }
+        if (existing?.tagId) await compareAndDeleteRedis(keyTag(existing.tagId), callId);
+        if (existing?.ownerId) await compareAndDeleteRedis(keyUser(existing.ownerId), callId);
+        if (existing?.callerSocketId) await compareAndDeleteRedis(keySocket(existing.callerSocketId), callId);
+        if (existing?.recipientSocketId) await compareAndDeleteRedis(keySocket(existing.recipientSocketId), callId);
       } catch {}
     }
   }
@@ -523,12 +677,18 @@ function createCallStateStore({ redis = defaultRedis, nowFn = () => Date.now() }
     if (isRedisReady(redis)) {
       try {
         const k = keyDeclineRef(digest);
-        const raw = await redis.get(k);
-        if (raw) {
-          const deleted = await redis.del(k);
-          if (deleted > 0) {
-            record = JSON.parse(raw);
+        let raw = null;
+        if (typeof redis.eval === 'function') {
+          raw = await redis.eval(LUA_GET_AND_DEL, 1, k);
+        } else {
+          raw = await redis.get(k);
+          if (raw) {
+            const deleted = await redis.del(k);
+            if (!deleted) raw = null;
           }
+        }
+        if (raw) {
+          record = JSON.parse(raw);
         }
       } catch {}
     }
@@ -568,6 +728,10 @@ function createCallStateStore({ redis = defaultRedis, nowFn = () => Date.now() }
     removeCall,
     issueDeclineRef,
     consumeDeclineRef,
+    _internal: {
+      compareAndDeleteRedis,
+      withCallLock,
+    },
   };
 }
 
@@ -581,4 +745,7 @@ module.exports = {
   ACTIVE_STATES,
   generateCallId,
   DEFAULT_RING_TIMEOUT_MS,
+  LUA_TRANSITION_CALL,
+  LUA_COMPARE_AND_DELETE,
+  LUA_GET_AND_DEL,
 };
