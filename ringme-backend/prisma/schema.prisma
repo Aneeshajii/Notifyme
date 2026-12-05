@@ -63,6 +63,7 @@ model User {
   blockedScanners   BlockedScanner[]
   securityAlerts    SecurityAlert[]
   pushSubscriptions PushSubscription[]
+  devices           Device[]
   announcementStates UserAnnouncementState[]
   physicalStickerOrders PhysicalStickerOrder[]
   
@@ -354,6 +355,29 @@ model PushSubscription {
   createdAt DateTime @default(now())
 
   @@index([userId])
+}
+
+model Device {
+  id             String   @id @default(uuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceId       String
+  platform       String   // android, ios, web
+  fcmToken       String?
+  apnsVoipToken  String?
+  expoPushToken  String?
+  appVersion     String?
+  isActive       Boolean  @default(true)
+  isAvailable    Boolean  @default(true)
+  tokenUpdatedAt DateTime @default(now())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([userId, deviceId])
+  @@index([userId, isActive])
+  @@index([fcmToken])
+  @@index([apnsVoipToken])
+  @@index([expoPushToken])
 }
 
 model Announcement {
