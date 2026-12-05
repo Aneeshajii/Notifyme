@@ -50,11 +50,26 @@ const exotelService = require('../services/exotelService');
 
 const callStateStore = require('../utils/callStateStore');
 
-const declineByRefLimiter = createRedisLimiter({
-    prefix: 'rl:call:declineref:',
+// Dual rate limiters for unauthenticated headless /decline-by-ref:
+// 1) Strict per-callId cap prevents brute-forcing a call's single-use declineRef
+// 2) Generous per-IP cap accommodates Indian mobile carrier CGNAT (many users sharing one IP)
+const declineByRefCallLimiter = createRedisLimiter({
+    prefix: 'rl:call:declineref:call:',
     windowMs: 5 * 60 * 1000,
-    max: 30,
-    message: { error: 'Too many call decline requests.' }
+    max: 10,
+    keyGenerator: (req) => {
+        const rawId = typeof req.body?.callId === 'string' ? req.body.callId.trim().slice(0, 80) : '';
+        return rawId ? `call:${rawId}` : `ip:${ipKeyGenerator(req.ip || '')}`;
+    },
+    message: { error: 'Too many decline attempts for this call.' }
+});
+
+const declineByRefIpLimiter = createRedisLimiter({
+    prefix: 'rl:call:declineref:ip:',
+    windowMs: 5 * 60 * 1000,
+    max: 300,
+    keyGenerator: (req) => ipKeyGenerator(req.ip || ''),
+    message: { error: 'Too many call decline requests from this network.' }
 });
 
 const cellularCallLimiter = createRedisLimiter({
@@ -389,7 +404,7 @@ router.get('/user', verifyToken, async (req, res) => {
 });
 
 // POST /api/calls/decline-by-ref - Condition 5: Single-use per-call declineRef for headless/killed Android Decline (no long-lived JWT needed)
-router.post('/decline-by-ref', declineByRefLimiter, async (req, res) => {
+router.post('/decline-by-ref', declineByRefIpLimiter, declineByRefCallLimiter, async (req, res) => {
     try {
         const { callId, declineRef } = req.body || {};
         if (!callId || !declineRef) {
