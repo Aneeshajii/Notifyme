@@ -82,6 +82,39 @@ const io = new Server(server, {
   pingTimeout: 60000,
   pingInterval: 25000
 });
+
+// Condition 7: Dedicated Redis pub/sub clients for @socket.io/redis-adapter (graceful fallback when REDIS_URL unset)
+let socketPubClient = null;
+let socketSubClient = null;
+const rawRedisUrl = (process.env.REDIS_URL || '').trim();
+if (rawRedisUrl) {
+  try {
+    const Redis = require('ioredis');
+    const { createAdapter } = require('@socket.io/redis-adapter');
+    let lastAdapterWarnAt = 0;
+    const adapterOpts = {
+      connectTimeout: 5000,
+      retryStrategy: redis._retryStrategy || ((times) => Math.min(times * 200, 5000)),
+      maxRetriesPerRequest: null, // Required for ioredis pub/sub mode
+      enableOfflineQueue: false,
+    };
+    socketPubClient = new Redis(rawRedisUrl, adapterOpts);
+    socketSubClient = socketPubClient.duplicate();
+    const onAdapterErr = (label) => (err) => {
+      const now = Date.now();
+      if (now - lastAdapterWarnAt > 30000) {
+        lastAdapterWarnAt = now;
+        console.warn(`[Socket.IO Redis Adapter] ${label} error (retrying):`, err?.message || err);
+      }
+    };
+    socketPubClient.on('error', onAdapterErr('pub'));
+    socketSubClient.on('error', onAdapterErr('sub'));
+    io.adapter(createAdapter(socketPubClient, socketSubClient));
+    console.log('[Socket.IO] Redis pub/sub adapter enabled (dedicated pub + sub clients)');
+  } catch (adapterErr) {
+    console.warn('[Socket.IO] Redis adapter setup skipped (falling back to single-instance adapter):', adapterErr.message);
+  }
+}
 app.set('io', io);
 
 const PORT = process.env.PORT || 5000;
@@ -134,10 +167,26 @@ app.use('/api', globalLimiter);
 // Database Connection is handled automatically by PrismaClient
 console.log('Using Prisma ORM for PostgreSQL');
 
-// --- In-Memory Active Calls Map & VoIP Session Helpers (Module-level singleton) ---
-// Key: callerSocketId -> { callerSocketId, scannerId, tagId, ownerId, tagName, status, startedAt, ringingTimer, logged }
+// --- Redis-Authoritative Call State Store + Local Timer/Socket Cache ---
+const callStateStore = require('./utils/callStateStore');
+app.set('callStateStore', callStateStore);
+
+// Local cache for process-local setTimeout handles (ringingTimer, disconnectTimer) & fast fallback
 const activeCalls = new Map();
+const localCallTimers = new Map(); // callId -> { ringingTimer, disconnectTimer }
 app.set('activeCalls', activeCalls);
+app.set('localCallTimers', localCallTimers);
+
+function clearLocalCallTimers(callId) {
+  if (!callId) return;
+  const t = localCallTimers.get(callId);
+  if (t) {
+    if (t.ringingTimer) clearTimeout(t.ringingTimer);
+    if (t.disconnectTimer) clearTimeout(t.disconnectTimer);
+    localCallTimers.delete(callId);
+  }
+}
+app.set('clearLocalCallTimers', clearLocalCallTimers);
 
 // Short-lived call-initiation cache (5s) so call-ringing -> call-owner skips duplicate sequential DB queries
 const callTagCache = new Map();
@@ -319,28 +368,21 @@ function appendUniqueCandidate(list, candidate) {
 app.set('appendUniqueCandidate', appendUniqueCandidate);
 
 async function deliverPendingCallsToOwner(targetSocket, ownerIdStr) {
-  let ownerCalls = [...activeCalls.values()].filter(c => c.ownerId && c.ownerId.toString() === ownerIdStr && !c.logged);
-  if (ownerCalls.length === 0 && redis && redis.status === 'ready') {
-    try {
-      const activeCallId = await redis.get(`call:user:${ownerIdStr}`);
-      if (activeCallId) {
-        const raw = await redis.get(`call:active:${activeCallId}`);
-        if (raw) {
-          const s = JSON.parse(raw);
-          if (s && !s.logged && (s.status === 'ringing' || s.status === 'answered')) {
-            ownerCalls = [s];
-          }
-        }
-      }
-    } catch (e) {
-      console.warn('[Redis] deliverPendingCallsToOwner redis lookup error:', e.message);
+  const authoritative = await callStateStore.findCall({ userId: ownerIdStr });
+  const ownerCalls = [];
+  if (authoritative && !authoritative.logged && (authoritative.status === 'ringing' || authoritative.status === 'answered')) {
+    if (authoritative.status === 'ringing' && authoritative.expiresAt && Date.now() > authoritative.expiresAt) {
+      await callStateStore.transitionCall(authoritative.callId, 'missed', { endedReason: 'timeout', logged: true });
+    } else {
+      ownerCalls.push(authoritative);
     }
   }
   for (const c of ownerCalls) {
-    if (c.disconnectTimer) {
-      clearTimeout(c.disconnectTimer);
-      c.disconnectTimer = null;
-      console.log(`Cleared disconnectTimer for call with caller ${c.callerSocketId} due to owner reconnection`);
+    const timers = localCallTimers.get(c.callId);
+    if (timers?.disconnectTimer) {
+      clearTimeout(timers.disconnectTimer);
+      timers.disconnectTimer = null;
+      debugLog(`Cleared disconnectTimer for call ${c.callId} due to owner reconnection`);
     }
     if (c.status === 'ringing' || (c.status === 'answered' && !c.answerSignal)) {
       console.log(`[VoIP Server] Delivering active call ${c.callId} (${c.status}) + ${c.callerCandidates?.length || 0} buffered candidates to owner socket: ${targetSocket.id}`);
@@ -753,27 +795,8 @@ io.on('connection', (socket) => {
           return io.to(data.callerId || socket.id).emit('owner-offline');
       }
 
-      // Prevent concurrent call collisions on the same vehicle tag
-      let tagIsBusy = false;
-      const existingActiveCall = [...activeCalls.values()].find(
-          c => c.tagId === tag.id && (c.status === 'ringing' || c.status === 'connected' || c.status === 'answered') && !c.logged
-      );
-      if (existingActiveCall && existingActiveCall.callerSocketId !== socket.id) {
-          tagIsBusy = true;
-      } else if (redis && redis.status === 'ready') {
-          try {
-              const activeCallIdInRedis = await redis.get(`call:tag:${tag.id}`);
-              if (activeCallIdInRedis && (!existingActiveCall || existingActiveCall.callId !== activeCallIdInRedis)) {
-                  const sessionRaw = await redis.get(`call:active:${activeCallIdInRedis}`);
-                  if (sessionRaw) {
-                      const s = JSON.parse(sessionRaw);
-                      if (s.callerSocketId !== socket.id && (s.status === 'ringing' || s.status === 'connected' || s.status === 'answered')) {
-                          tagIsBusy = true;
-                      }
-                  }
-              }
-          } catch {}
-      }
+      // Prevent concurrent call collisions on the same vehicle tag (Redis-authoritative)
+      const tagIsBusy = await callStateStore.isTagBusy(tag.id, socket.id);
       if (tagIsBusy) {
           console.log(`Tag ${tag.id} is already in an active call`);
           return io.to(data.callerId || socket.id).emit('call-rejected', {
@@ -799,38 +822,29 @@ io.on('connection', (socket) => {
       // Clean up previous call session from this socket if any
       if (activeCalls.has(socket.id)) {
         const prev = activeCalls.get(socket.id);
-        if (prev.ringingTimer) clearTimeout(prev.ringingTimer);
+        clearLocalCallTimers(prev.callId);
         activeCalls.delete(socket.id);
-        removeCallFromRedis(prev);
+        await callStateStore.removeCall(prev);
       }
 
-      const callId = `call_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
-      const callerToken = crypto.randomBytes(16).toString('hex');
-      const session = {
-        callId,
-        callerToken,
+      // 1. Create authoritative call session in Redis (UUID v4 callId for iOS CallKit + opaque string compat)
+      const session = await callStateStore.createCall({
         callerSocketId: socket.id,
         scannerId: callerScannerId,
         tagId: tag.id,
         ownerId: tag.ownerId,
         tagName: tag.name,
-        status: 'ringing',
-        startedAt: null,
-        ringingTimer: null,
-        logged: false,
-        callerCandidates: [],
-        recipientCandidates: [],
-        answerSignal: null
-      };
-
-      // 1. Store session in activeCalls with signalData preserved
-      session.signalData = data.signalData;
+        signalData: data.signalData,
+        ringTimeoutMs: 45000
+      });
+      const { callId, callerToken } = session;
       activeCalls.set(socket.id, session);
-      syncCallToRedis(session, 120);
 
-      // 2. Always emit incoming-call to the owner's socket room so any connected socket rings immediately
+      // 2. Always emit incoming-call to the owner's socket room (cross-instance via Redis adapter)
       io.to(ownerIdStr).to(`user-room-${ownerIdStr}`).emit('incoming-call', {
         callId,
+        sessionRef: session.sessionRef,
+        expiresAt: session.expiresAt,
         signal: data.signalData,
         callerId: socket.id,
         scannerId: callerScannerId,
@@ -839,8 +853,7 @@ io.on('connection', (socket) => {
         callerCandidates: session.callerCandidates
       });
 
-      // 3. Always confirm ringing to the caller immediately along with their per-call callerToken
-      // Only mint a scannerToken for brand-new scanner sessions (no existing conversation yet) so call-first scanners can chat smoothly without allowing spoofing of existing conversations
+      // 3. Confirm ringing to the caller with per-call callerToken
       let initialScannerToken = null;
       try {
         if (callerScannerId && callerScannerId !== 'anonymous') {
@@ -860,26 +873,26 @@ io.on('connection', (socket) => {
       io.to(socket.id).emit('ringing', {
         callId,
         callerToken,
+        sessionRef: session.sessionRef,
+        expiresAt: session.expiresAt,
         ...(initialScannerToken ? { scannerToken: initialScannerToken } : {})
       });
 
-      // 4. Send High-Priority Push Notification (Expo Mobile Push + Web Push) to wake up screen
-      // Never include raw WebRTC SDP/ICE signalData in third-party push payloads;
-      // authenticated clients fetch signaling data via GET /api/calls/session/:callId
+      // 4. Rule C: Minimized push payload (ONLY { type, callId, tagName, sessionRef, expiresAt })
+      // Never include callerId, scannerId, raw SDP, emails, phones, or credentials in push payloads.
       try {
         const { sendUserPushNotification } = require('./utils/pushHelper');
         const pushData = {
           type: 'CALL',
           callId,
-          tagId: tag.id,
           tagName: tag.name,
-          callerId: socket.id,
-          scannerId: callerScannerId
+          sessionRef: session.sessionRef,
+          expiresAt: session.expiresAt
         };
 
         sendUserPushNotification(tag.ownerId, {
-          title: '🚨 Incoming Call for Vehicle Tag!',
-          body: `Someone scanned "${tag.name}" and is calling you right now! Tap to answer.`,
+          title: 'Incoming Vehicle Call',
+          body: `Someone scanned "${tag.name}" and is calling you.`,
           data: pushData,
           channelId: 'incoming_calls_v2',
           priority: 'high',
@@ -894,17 +907,18 @@ io.on('connection', (socket) => {
       prisma.notification.create({
         data: {
           userId: tag.ownerId,
-          title: '🚨 Incoming Call for Vehicle',
-          message: `Someone scanned your tag "${tag.name}" and is calling you right now.`,
+          title: 'Incoming Call for Vehicle',
+          message: `Someone scanned your tag "${tag.name}" and is calling you.`,
           type: 'call'
         }
       }).catch(() => {});
 
-      // 6. Ringing timeout: 45 seconds if owner doesn't answer
-      session.ringingTimer = setTimeout(async () => {
-        const cur = findCallSession({ callId: session.callId }) || activeCalls.get(session.callerSocketId);
-        if (cur && cur.status === 'ringing' && !cur.logged) {
-          cur.logged = true;
+      // 6. Guaranteed ringing timeout watchdog (45s) — idempotent via callStateStore
+      const ringingTimer = setTimeout(async () => {
+        clearLocalCallTimers(callId);
+        const res = await callStateStore.transitionCall(callId, 'missed', { endedReason: 'timeout', logged: true });
+        if (res.transitioned && res.session) {
+          const cur = res.session;
           await recordCallEvent({
             tagId: cur.tagId,
             ownerId: cur.ownerId,
@@ -913,28 +927,29 @@ io.on('connection', (socket) => {
             duration: 0,
             callerSocketId: cur.callerSocketId
           });
-          io.to(cur.callerSocketId).emit('owner-offline');
+          if (cur.callerSocketId) io.to(cur.callerSocketId).emit('owner-offline');
           const oStr = cur.ownerId.toString();
           io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', { callId: cur.callId });
           try {
             const { sendUserPushNotification } = require('./utils/pushHelper');
             sendUserPushNotification(cur.ownerId, {
-              title: 'Missed Call',
+              title: 'Missed Vehicle Call',
               body: `Missed call on "${cur.tagName}"`,
               data: {
-                type: 'CALL_ENDED',
+                type: 'MISSED_CALL',
                 callId: cur.callId,
-                tagId: cur.tagId
+                tagName: cur.tagName,
+                sessionRef: cur.sessionRef
               },
-              channelId: 'incoming_calls_v2',
+              channelId: 'messages',
               priority: 'high',
-              ttl: 10
+              ttl: 300
             }).catch(() => {});
-          } catch (e) {}
-          activeCalls.delete(cur.callerSocketId);
-          removeCallFromRedis(cur);
+          } catch {}
+          if (cur.callerSocketId) activeCalls.delete(cur.callerSocketId);
         }
       }, 45000);
+      localCallTimers.set(callId, { ringingTimer, disconnectTimer: null });
     } catch (e) {
       console.error('Call routing error', e);
     }
@@ -956,34 +971,37 @@ io.on('connection', (socket) => {
     return false;
   };
 
-  // Owner answers the call (pre-signaling alert for caller)
-  socket.on('call-answered', (data) => {
-    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
+  // Owner answers the call (pre-signaling alert for caller) — Redis-authoritative & idempotent
+  socket.on('call-answered', async (data) => {
+    const session = await callStateStore.findCall({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
     if (!session || !isOwnerForSession(session)) {
       console.warn(`[Security] Rejected unauthorized call-answered from socket ${socket.id}`);
       return;
     }
-    debugLog(`[VoIP Server] Recipient answered call, notifying caller: ${session.callerSocketId}`);
-    if (session.ringingTimer) {
-      clearTimeout(session.ringingTimer);
-      session.ringingTimer = null;
+    const res = await callStateStore.transitionCall(session.callId, 'answered', { recipientSocketId: socket.id });
+    if (!res.ok) {
+      socket.emit('call-ended', { callId: session.callId, reason: res.reason });
+      return;
     }
-    session.status = 'answered';
-    session.recipientSocketId = socket.id;
-    syncCallToRedis(session, 120);
-    if (session.callerSocketId) {
-      io.to(session.callerSocketId).emit('recipient-answered', {
-        callerId: session.callerSocketId,
-        callId: session.callId,
+    clearLocalCallTimers(session.callId);
+    const updated = res.session;
+    if (updated.callerSocketId && activeCalls.has(updated.callerSocketId)) {
+      activeCalls.set(updated.callerSocketId, updated);
+    }
+    debugLog(`[VoIP Server] Recipient answered call, notifying caller: ${updated.callerSocketId}`);
+    if (updated.callerSocketId) {
+      io.to(updated.callerSocketId).emit('recipient-answered', {
+        callerId: updated.callerSocketId,
+        callId: updated.callId,
         recipientSocketId: socket.id
       });
     }
   });
 
   // Re-bind caller/recipient socket ID on reconnect and replay missed signaling state (authenticated)
-  socket.on('rejoin-call', (data) => {
-    const session = findCallSession({ callId: data?.callId });
-    if (!session || session.logged) return;
+  socket.on('rejoin-call', async (data) => {
+    const session = await callStateStore.findCall({ callId: data?.callId });
+    if (!session || callStateStore.TERMINAL_STATES.has(session.status)) return;
     if (data?.role === 'caller') {
       if (!isCallerForSession(session, data)) {
         console.warn(`[Security] Rejected unauthorized caller rejoin-call for ${data?.callId} from socket ${socket.id}`);
@@ -993,24 +1011,24 @@ io.on('connection', (socket) => {
       if (oldCallerId && oldCallerId !== socket.id) {
         activeCalls.delete(oldCallerId);
       }
-      session.callerSocketId = socket.id;
-      activeCalls.set(socket.id, session);
-      syncCallToRedis(session, session.status === 'connected' ? 7200 : 120);
-      if (session.disconnectTimer) {
-        clearTimeout(session.disconnectTimer);
-        session.disconnectTimer = null;
+      const updated = await callStateStore.updateCallSockets(session.callId, { callerSocketId: socket.id });
+      if (updated) activeCalls.set(socket.id, updated);
+      const timers = localCallTimers.get(session.callId);
+      if (timers?.disconnectTimer) {
+        clearTimeout(timers.disconnectTimer);
+        timers.disconnectTimer = null;
       }
-      if (session.answerSignal) {
+      if (updated?.answerSignal) {
         socket.emit('call-accepted', {
-          callId: session.callId,
-          signalData: session.answerSignal,
-          recipientSocketId: session.recipientSocketId,
-          ownerId: session.ownerId
+          callId: updated.callId,
+          signalData: updated.answerSignal,
+          recipientSocketId: updated.recipientSocketId,
+          ownerId: updated.ownerId
         });
       }
-      if (Array.isArray(session.recipientCandidates)) {
-        for (const cand of session.recipientCandidates) {
-          socket.emit('ice-candidate', { callId: session.callId, candidate: cand, from: session.recipientSocketId });
+      if (Array.isArray(updated?.recipientCandidates)) {
+        for (const cand of updated.recipientCandidates) {
+          socket.emit('ice-candidate', { callId: updated.callId, candidate: cand, from: updated.recipientSocketId });
         }
       }
     } else {
@@ -1018,54 +1036,56 @@ io.on('connection', (socket) => {
         console.warn(`[Security] Rejected unauthorized recipient rejoin-call for ${data?.callId} from socket ${socket.id}`);
         return;
       }
-      session.recipientSocketId = socket.id;
-      syncCallToRedis(session, session.status === 'connected' ? 7200 : 120);
-      if (Array.isArray(session.callerCandidates)) {
-        for (const cand of session.callerCandidates) {
-          socket.emit('ice-candidate', { callId: session.callId, candidate: cand, from: session.callerSocketId });
+      const updated = await callStateStore.updateCallSockets(session.callId, { recipientSocketId: socket.id });
+      if (Array.isArray(updated?.callerCandidates)) {
+        for (const cand of updated.callerCandidates) {
+          socket.emit('ice-candidate', { callId: updated.callId, candidate: cand, from: updated.callerSocketId });
         }
       }
     }
   });
 
-  // Owner answers the call with WebRTC answer signal
-  socket.on('answer-call', (data) => {
-    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
+  // Owner answers the call with WebRTC answer signal — Redis-authoritative & idempotent
+  socket.on('answer-call', async (data) => {
+    const session = await callStateStore.findCall({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
     if (!session || !isOwnerForSession(session)) {
       console.warn(`[Security] Rejected unauthorized answer-call from socket ${socket.id}`);
       return;
     }
-    debugLog(`[VoIP Server] Answer SDP received, bridging to caller: ${session.callerSocketId}`);
     const signalData = data?.signalData || data;
-    if (session.ringingTimer) {
-      clearTimeout(session.ringingTimer);
-      session.ringingTimer = null;
+    const res = await callStateStore.transitionCall(session.callId, 'connected', {
+      recipientSocketId: socket.id,
+      answerSignal: signalData
+    });
+    if (!res.ok) {
+      socket.emit('call-ended', { callId: session.callId, reason: res.reason });
+      return;
     }
-    session.status = 'connected';
-    if (!session.startedAt) session.startedAt = Date.now();
-    session.recipientSocketId = socket.id;
-    session.answerSignal = signalData;
-    syncCallToRedis(session, 7200);
+    clearLocalCallTimers(session.callId);
+    const updated = res.session;
+    if (updated.callerSocketId && activeCalls.has(updated.callerSocketId)) {
+      activeCalls.set(updated.callerSocketId, updated);
+    }
+    debugLog(`[VoIP Server] Answer SDP received, bridging to caller: ${updated.callerSocketId}`);
 
-    // Ensure answering socket also has all caller ICE candidates gathered while ringing
-    if (Array.isArray(session.callerCandidates)) {
-      for (const cand of session.callerCandidates) {
-        socket.emit('ice-candidate', { callId: session.callId, candidate: cand, from: session.callerSocketId });
+    if (Array.isArray(updated.callerCandidates)) {
+      for (const cand of updated.callerCandidates) {
+        socket.emit('ice-candidate', { callId: updated.callId, candidate: cand, from: updated.callerSocketId });
       }
     }
-    if (session.callerSocketId) {
-      io.to(session.callerSocketId).emit('call-accepted', {
-        callId: session.callId,
+    if (updated.callerSocketId) {
+      io.to(updated.callerSocketId).emit('call-accepted', {
+        callId: updated.callId,
         signalData: signalData,
         recipientSocketId: socket.id,
-        ownerId: session.ownerId
+        ownerId: updated.ownerId
       });
     }
   });
 
   // Forward ICE-restart / track renegotiation offers from caller to active recipient
-  socket.on('call-renegotiate', (data) => {
-    const session = findCallSession({ callId: data?.callId, socketId: socket.id, userId: socket.userId });
+  socket.on('call-renegotiate', async (data) => {
+    const session = await callStateStore.findCall({ callId: data?.callId, socketId: socket.id, userId: socket.userId });
     const signalData = data?.signalData || data?.signal;
     if (!session || !signalData || !isCallerForSession(session, data)) return;
     if (session.recipientSocketId) {
@@ -1085,8 +1105,8 @@ io.on('connection', (socket) => {
   });
 
   // Forward renegotiation answer back to caller
-  socket.on('answer-renegotiate', (data) => {
-    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
+  socket.on('answer-renegotiate', async (data) => {
+    const session = await callStateStore.findCall({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
     const signalData = data?.signalData || data?.signal;
     if (!session || !signalData || !isOwnerForSession(session) || !session.callerSocketId) return;
     io.to(session.callerSocketId).emit('answer-renegotiate', {
@@ -1096,20 +1116,17 @@ io.on('connection', (socket) => {
     });
   });
 
-  // Owner rejects the call
+  // Owner rejects the call (idempotent via callStateStore)
   socket.on('reject-call', async (data) => {
-    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
+    const session = await callStateStore.findCall({ callId: data?.callId, socketId: data?.callerId, userId: socket.userId });
     if (!session || !isOwnerForSession(session)) {
       console.warn(`[Security] Rejected unauthorized reject-call from socket ${socket.id}`);
       return;
     }
     debugLog(`Call rejected for caller: ${session.callerSocketId}`);
-    if (!session.logged) {
-      if (session.ringingTimer) {
-        clearTimeout(session.ringingTimer);
-        session.ringingTimer = null;
-      }
-      session.logged = true;
+    const res = await callStateStore.transitionCall(session.callId, 'declined', { endedReason: 'declined', logged: true });
+    clearLocalCallTimers(session.callId);
+    if (res.transitioned) {
       await recordCallEvent({
         tagId: session.tagId,
         ownerId: session.ownerId,
@@ -1118,17 +1135,20 @@ io.on('connection', (socket) => {
         duration: 0,
         callerSocketId: session.callerSocketId
       });
-      activeCalls.delete(session.callerSocketId);
-      removeCallFromRedis(session);
+      if (session.callerSocketId) activeCalls.delete(session.callerSocketId);
     }
     if (session.callerSocketId) {
       io.to(session.callerSocketId).emit('call-rejected', { callId: session.callId });
     }
+    if (session.ownerId) {
+      const oStr = session.ownerId.toString();
+      io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', { callId: session.callId });
+    }
   });
 
-  // End call (verified participant only)
+  // End/Cancel call (verified participant only, idempotent via callStateStore)
   const handleTerminateCall = async (data, explicitStatus) => {
-    const session = findCallSession({ callId: data?.callId, socketId: data?.callerId || socket.id, userId: socket.userId });
+    const session = await callStateStore.findCall({ callId: data?.callId, socketId: data?.callerId || socket.id, userId: socket.userId });
     if (!session) return;
     if (!isOwnerForSession(session) && !isCallerForSession(session, data)) {
       console.warn(`[Security] Rejected unauthorized call termination for ${session.callId} from socket ${socket.id}`);
@@ -1137,33 +1157,33 @@ io.on('connection', (socket) => {
 
     const callId = session.callId;
     const endedPayload = { callId };
+    const wasRinging = session.status === 'ringing';
+    const nextState = explicitStatus === 'cancelled'
+      ? 'cancelled'
+      : (session.status === 'connected' ? 'ended' : 'cancelled');
 
-    if (!session.logged) {
-      if (session.ringingTimer) {
-        clearTimeout(session.ringingTimer);
-        session.ringingTimer = null;
-      }
-      if (session.disconnectTimer) {
-        clearTimeout(session.disconnectTimer);
-        session.disconnectTimer = null;
-      }
-      session.logged = true;
-      let status = explicitStatus || 'missed';
+    const res = await callStateStore.transitionCall(callId, nextState, {
+      endedReason: explicitStatus || nextState,
+      logged: true
+    });
+    clearLocalCallTimers(callId);
+
+    if (res.transitioned) {
+      let logStatus = explicitStatus || 'missed';
       let duration = 0;
       if (!explicitStatus && session.status === 'connected' && session.startedAt) {
-        status = 'completed';
+        logStatus = 'completed';
         duration = Math.max(1, Math.floor((Date.now() - session.startedAt) / 1000));
       }
       await recordCallEvent({
         tagId: session.tagId,
         ownerId: session.ownerId,
         scannerId: session.scannerId,
-        status,
+        status: logStatus,
         duration,
         callerSocketId: session.callerSocketId
       });
-      activeCalls.delete(session.callerSocketId);
-      removeCallFromRedis(session);
+      if (session.callerSocketId) activeCalls.delete(session.callerSocketId);
     }
 
     if (session.callerSocketId && session.callerSocketId !== socket.id) {
@@ -1175,22 +1195,23 @@ io.on('connection', (socket) => {
     if (session.ownerId) {
       const oStr = session.ownerId.toString();
       io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', endedPayload);
-      if (session.status === 'ringing') {
+      if (res.transitioned && wasRinging) {
         try {
           const { sendUserPushNotification } = require('./utils/pushHelper');
           sendUserPushNotification(session.ownerId, {
             title: explicitStatus === 'cancelled' ? 'Call Cancelled' : 'Call Ended',
             body: `Caller ${explicitStatus === 'cancelled' ? 'cancelled' : 'ended'} call on "${session.tagName || 'Tag'}"`,
             data: {
-              type: 'CALL_ENDED',
+              type: 'CALL_CANCELLED',
               callId: session.callId,
-              tagId: session.tagId
+              tagName: session.tagName,
+              sessionRef: session.sessionRef
             },
             channelId: 'incoming_calls_v2',
             priority: 'high',
-            ttl: 10
+            ttl: 15
           }).catch(() => {});
-        } catch (e) {}
+        } catch {}
       }
     }
   };
@@ -1261,17 +1282,17 @@ io.on('connection', (socket) => {
   socket.on('message-delivered', (data) => { routeChatIndicator('message-delivered', data); });
   socket.on('message-read', (data) => { routeChatIndicator('message-read', data); });
 
-  socket.on('ice-candidate', (data) => {
+  socket.on('ice-candidate', async (data) => {
     const candidate = data?.candidate;
     if (!candidate) return;
 
-    const session = findCallSession({
+    const session = await callStateStore.findCall({
       callId: data?.callId,
       socketId: data?.to && !activeCalls.has(socket.id) ? data.to : socket.id,
       userId: socket.userId
     });
 
-    if (!session) return;
+    if (!session || callStateStore.TERMINAL_STATES.has(session.status)) return;
 
     const callerAuthed = isCallerForSession(session, data);
     const ownerAuthed = isOwnerForSession(session);
@@ -1281,7 +1302,7 @@ io.on('connection', (socket) => {
     }
 
     if (callerAuthed && !ownerAuthed) {
-      appendUniqueCandidate(session.callerCandidates, candidate);
+      await callStateStore.appendCandidate(session.callId, 'caller', candidate);
       const payload = { candidate, callId: session.callId, from: socket.id };
       if (session.recipientSocketId) {
         io.to(session.recipientSocketId).emit('ice-candidate', payload);
@@ -1290,14 +1311,15 @@ io.on('connection', (socket) => {
         io.to(oStr).to(`user-room-${oStr}`).emit('ice-candidate', payload);
       }
     } else {
-      appendUniqueCandidate(session.recipientCandidates, candidate);
-      io.to(session.callerSocketId).emit('ice-candidate', {
-        candidate,
-        callId: session.callId,
-        from: socket.id
-      });
+      await callStateStore.appendCandidate(session.callId, 'recipient', candidate);
+      if (session.callerSocketId) {
+        io.to(session.callerSocketId).emit('ice-candidate', {
+          candidate,
+          callId: session.callId,
+          from: socket.id
+        });
+      }
     }
-    syncCallToRedis(session, session.status === 'connected' ? 7200 : 120);
   });
 
   socket.on('disconnect', async () => {
@@ -1305,27 +1327,34 @@ io.on('connection', (socket) => {
     callOwnerSocketTimestamps.delete(socket.id);
 
     // If disconnected socket was a caller in an active call
-    const callerSession = activeCalls.get(socket.id);
-    if (callerSession && !callerSession.logged) {
+    const callerSession = await callStateStore.findCall({ socketId: socket.id });
+    if (callerSession && callerSession.callerSocketId === socket.id && !callStateStore.TERMINAL_STATES.has(callerSession.status)) {
       const graceMs = callerSession.status === 'connected' ? 25000 : 15000;
-      callerSession.disconnectTimer = setTimeout(async () => {
-        const check = activeCalls.get(socket.id);
-        if (check && !check.logged) {
-          check.logged = true;
-          const duration = check.startedAt ? Math.max(1, Math.floor((Date.now() - check.startedAt) / 1000)) : 0;
-          await recordCallEvent({
-            tagId: check.tagId,
-            ownerId: check.ownerId,
-            scannerId: check.scannerId,
-            status: check.status === 'connected' ? 'completed' : 'missed',
-            duration
-          });
-          const oStr = check.ownerId.toString();
-          io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', { callId: check.callId });
-          activeCalls.delete(socket.id);
-          removeCallFromRedis(check);
-        }
-      }, graceMs);
+      const existingTimers = localCallTimers.get(callerSession.callId) || { ringingTimer: null, disconnectTimer: null };
+      if (!existingTimers.disconnectTimer) {
+        existingTimers.disconnectTimer = setTimeout(async () => {
+          const check = await callStateStore.getCall(callerSession.callId);
+          if (check && check.callerSocketId === socket.id && !callStateStore.TERMINAL_STATES.has(check.status)) {
+            const nextState = check.status === 'connected' ? 'ended' : 'cancelled';
+            const res = await callStateStore.transitionCall(check.callId, nextState, { endedReason: 'caller_disconnect', logged: true });
+            clearLocalCallTimers(check.callId);
+            if (res.transitioned) {
+              const duration = check.startedAt ? Math.max(1, Math.floor((Date.now() - check.startedAt) / 1000)) : 0;
+              await recordCallEvent({
+                tagId: check.tagId,
+                ownerId: check.ownerId,
+                scannerId: check.scannerId,
+                status: check.status === 'connected' ? 'completed' : 'missed',
+                duration
+              });
+              const oStr = check.ownerId.toString();
+              io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', { callId: check.callId });
+              activeCalls.delete(socket.id);
+            }
+          }
+        }, graceMs);
+        localCallTimers.set(callerSession.callId, existingTimers);
+      }
     }
 
     // If disconnected socket was an owner
@@ -1340,30 +1369,38 @@ io.on('connection', (socket) => {
         return;
       }
 
-      const ownerSessions = [...activeCalls.values()].filter(c => c.ownerId.toString() === uStr);
-      for (const s of ownerSessions) {
-        if (!s.logged && !s.disconnectTimer) {
-          s.disconnectTimer = setTimeout(async () => {
+      const ownerCall = await callStateStore.findCall({ userId: uStr });
+      if (ownerCall && !callStateStore.TERMINAL_STATES.has(ownerCall.status)) {
+        const existingTimers = localCallTimers.get(ownerCall.callId) || { ringingTimer: null, disconnectTimer: null };
+        if (!existingTimers.disconnectTimer) {
+          existingTimers.disconnectTimer = setTimeout(async () => {
             const rRoom = io.sockets.adapter.rooms.get(`user-room-${uStr}`);
             if (rRoom && rRoom.size > 0) {
-              debugLog(`Owner ${uStr} reconnected during grace period, preserving call ${s.callId}`);
+              debugLog(`Owner ${uStr} reconnected during grace period, preserving call ${ownerCall.callId}`);
               return;
             }
-            if (!s.logged) {
-              s.logged = true;
-              const duration = s.startedAt ? Math.max(1, Math.floor((Date.now() - s.startedAt) / 1000)) : 0;
-              await recordCallEvent({
-                tagId: s.tagId,
-                ownerId: s.ownerId,
-                scannerId: s.scannerId,
-                status: s.status === 'connected' ? 'completed' : 'missed',
-                duration
-              });
-              io.to(s.callerSocketId).emit('call-ended', { callId: s.callId });
-              activeCalls.delete(s.callerSocketId);
-              removeCallFromRedis(s);
+            const cur = await callStateStore.getCall(ownerCall.callId);
+            if (cur && !callStateStore.TERMINAL_STATES.has(cur.status)) {
+              const nextState = cur.status === 'connected' ? 'ended' : 'missed';
+              const res = await callStateStore.transitionCall(cur.callId, nextState, { endedReason: 'owner_disconnect', logged: true });
+              clearLocalCallTimers(cur.callId);
+              if (res.transitioned) {
+                const duration = cur.startedAt ? Math.max(1, Math.floor((Date.now() - cur.startedAt) / 1000)) : 0;
+                await recordCallEvent({
+                  tagId: cur.tagId,
+                  ownerId: cur.ownerId,
+                  scannerId: cur.scannerId,
+                  status: cur.status === 'connected' ? 'completed' : 'missed',
+                  duration
+                });
+                if (cur.callerSocketId) {
+                  io.to(cur.callerSocketId).emit('call-ended', { callId: cur.callId });
+                  activeCalls.delete(cur.callerSocketId);
+                }
+              }
             }
           }, 20000);
+          localCallTimers.set(ownerCall.callId, existingTimers);
         }
       }
     }
@@ -1675,7 +1712,13 @@ if (shouldRunCron) {
     }, 1000 * 60 * 60), // every 60 mins
     setInterval(async () => {
       await syncAnnouncementStatuses();
-    }, 1000 * 60) // every 1 min
+    }, 1000 * 60), // every 1 min
+    setInterval(async () => {
+      await withLock('cron:expo-receipts', 240, async () => {
+        const { getDefaultCallDispatcher } = require('./utils/pushHelper');
+        await getDefaultCallDispatcher().pollExpoPushReceipts();
+      });
+    }, 1000 * 60 * 5) // every 5 mins
   );
 } else {
   console.log('[Cron] Background cron jobs disabled on this instance (set RUN_CRON=true to enable).');
@@ -1728,6 +1771,12 @@ async function gracefulShutdown(signal) {
   } catch {}
   try {
     await prisma.$disconnect();
+  } catch {}
+  try {
+    if (socketPubClient && typeof socketPubClient.quit === 'function') await socketPubClient.quit();
+  } catch {}
+  try {
+    if (socketSubClient && typeof socketSubClient.quit === 'function') await socketSubClient.quit();
   } catch {}
   try {
     if (redis && typeof redis.quit === 'function' && redis.isEnabled) {

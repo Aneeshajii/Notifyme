@@ -48,6 +48,15 @@ const https = require('https');
 const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
 const exotelService = require('../services/exotelService');
 
+const callStateStore = require('../utils/callStateStore');
+
+const declineByRefLimiter = createRedisLimiter({
+    prefix: 'rl:call:declineref:',
+    windowMs: 5 * 60 * 1000,
+    max: 30,
+    message: { error: 'Too many call decline requests.' }
+});
+
 const cellularCallLimiter = createRedisLimiter({
     prefix: 'rl:call:cellular:',
     windowMs: 15 * 60 * 1000,
@@ -246,30 +255,30 @@ router.get('/ice-servers', iceServersLimiter, async (req, res) => {
     }
 });
 
-// GET /api/calls/session/:callId - Recover offer, answer, or missed ICE candidates after reconnect/push wakeup
+// GET /api/calls/session/:callId - Authoritative call session lookup (Redis-backed, strict participant auth)
 router.get('/session/:callId', async (req, res) => {
     try {
-        const findCallSession = req.app.get('findCallSession');
-        let session = findCallSession ? findCallSession({ callId: req.params.callId }) : null;
+        const store = req.app.get('callStateStore') || callStateStore;
+        let session = await store.getCall(req.params.callId);
         if (!session) {
-            const redis = req.app.get('redis') || require('../redisClient');
-            if (redis && redis.status === 'ready') {
-                try {
-                    const raw = await redis.get(`call:active:${req.params.callId}`);
-                    if (raw) session = JSON.parse(raw);
-                } catch {}
-            }
-        }
-        if (!session) {
-            return res.json({ active: false });
+            return res.json({ active: false, status: 'ended' });
         }
         const participant = verifyCallParticipant(req, session);
         if (!participant.authorized) {
             return res.status(401).json({ error: 'Unauthorized: Call participant authentication required.' });
         }
+        if (session.status === 'ringing' && session.expiresAt && Date.now() > session.expiresAt) {
+            const expired = await store.transitionCall(session.callId, 'missed', { endedReason: 'expired', logged: true });
+            session = expired.session || session;
+        }
+        if (store.TERMINAL_STATES.has(session.status)) {
+            return res.json({ active: false, callId: session.callId, status: session.status });
+        }
         return res.json({
             active: true,
             callId: session.callId,
+            sessionRef: session.sessionRef || null,
+            expiresAt: session.expiresAt || null,
             callerId: session.callerSocketId,
             ownerId: session.ownerId,
             tagId: session.tagId,
@@ -379,25 +388,33 @@ router.get('/user', verifyToken, async (req, res) => {
     }
 });
 
-// POST /api/calls/reject - Reject an incoming call via REST API (used by notifications & background tasks)
-router.post('/reject', verifyToken, async (req, res) => {
+// POST /api/calls/decline-by-ref - Condition 5: Single-use per-call declineRef for headless/killed Android Decline (no long-lived JWT needed)
+router.post('/decline-by-ref', declineByRefLimiter, async (req, res) => {
     try {
-        const { callId, callerId } = req.body;
-        const findCallSession = req.app.get('findCallSession');
+        const { callId, declineRef } = req.body || {};
+        if (!callId || !declineRef) {
+            return res.status(400).json({ error: 'callId and declineRef are required.' });
+        }
+        const store = req.app.get('callStateStore') || callStateStore;
+        const consumed = await store.consumeDeclineRef(declineRef, callId);
+        if (!consumed.valid) {
+            return res.status(401).json({ error: 'Invalid, expired, or already used decline reference.' });
+        }
+
+        const session = await store.getCall(consumed.callId);
+        if (!session || String(session.ownerId) !== String(consumed.userId)) {
+            return res.status(404).json({ error: 'Call session not found.' });
+        }
+
+        const trans = await store.transitionCall(session.callId, 'declined', { endedReason: 'declined_native', logged: true });
+        const clearLocalCallTimers = req.app.get('clearLocalCallTimers');
+        if (clearLocalCallTimers) clearLocalCallTimers(session.callId);
+
         const recordCallEvent = req.app.get('recordCallEvent');
         const activeCalls = req.app.get('activeCalls');
         const io = req.app.get('io');
 
-        const session = findCallSession ? findCallSession({ callId, socketId: callerId }) : null;
-        if (session && session.ownerId && String(session.ownerId) !== String(req.user.id)) {
-            return res.status(403).json({ error: 'Forbidden' });
-        }
-        if (session && !session.logged) {
-            if (session.ringingTimer) {
-                clearTimeout(session.ringingTimer);
-                session.ringingTimer = null;
-            }
-            session.logged = true;
+        if (trans.transitioned) {
             if (recordCallEvent) {
                 await recordCallEvent({
                     tagId: session.tagId,
@@ -407,9 +424,54 @@ router.post('/reject', verifyToken, async (req, res) => {
                     duration: 0
                 });
             }
-            if (activeCalls) activeCalls.delete(session.callerSocketId);
-            const removeCallFromRedis = req.app.get('removeCallFromRedis');
-            if (removeCallFromRedis) removeCallFromRedis(session);
+            if (activeCalls && session.callerSocketId) activeCalls.delete(session.callerSocketId);
+        }
+        if (session.callerSocketId && io) {
+            io.to(session.callerSocketId).emit('call-rejected', { callId: session.callId });
+        }
+        if (session.ownerId && io) {
+            const oStr = session.ownerId.toString();
+            io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', { callId: session.callId });
+        }
+        return res.json({ success: true, status: trans.session?.status || 'declined' });
+    } catch (error) {
+        return res.status(500).json({ error: error.message });
+    }
+});
+
+// POST /api/calls/reject - Reject an incoming call via REST API (idempotent, Redis-authoritative)
+router.post('/reject', verifyToken, async (req, res) => {
+    try {
+        const { callId, callerId } = req.body;
+        const store = req.app.get('callStateStore') || callStateStore;
+        const recordCallEvent = req.app.get('recordCallEvent');
+        const activeCalls = req.app.get('activeCalls');
+        const clearLocalCallTimers = req.app.get('clearLocalCallTimers');
+        const io = req.app.get('io');
+
+        const session = await store.findCall({ callId, socketId: callerId, userId: req.user.id });
+        if (session && session.ownerId && String(session.ownerId) !== String(req.user.id)) {
+            return res.status(403).json({ error: 'Forbidden' });
+        }
+        if (session) {
+            const trans = await store.transitionCall(session.callId, 'declined', { endedReason: 'declined', logged: true });
+            if (clearLocalCallTimers) clearLocalCallTimers(session.callId);
+            if (trans.transitioned) {
+                if (recordCallEvent) {
+                    await recordCallEvent({
+                        tagId: session.tagId,
+                        ownerId: session.ownerId,
+                        scannerId: session.scannerId,
+                        status: 'rejected',
+                        duration: 0
+                    });
+                }
+                if (activeCalls && session.callerSocketId) activeCalls.delete(session.callerSocketId);
+            }
+            if (session.ownerId && io) {
+                const oStr = session.ownerId.toString();
+                io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', { callId: session.callId });
+            }
         }
         const target = session?.callerSocketId || callerId;
         if (target && io) {
@@ -421,79 +483,85 @@ router.post('/reject', verifyToken, async (req, res) => {
     }
 });
 
-// POST /api/calls/answer - Acknowledge call answer via REST API
+// POST /api/calls/answer - Acknowledge call answer via REST API (idempotent, rejects expired/terminal)
 router.post('/answer', verifyToken, async (req, res) => {
     try {
         const { callId, callerId } = req.body;
-        const findCallSession = req.app.get('findCallSession');
+        const store = req.app.get('callStateStore') || callStateStore;
+        const clearLocalCallTimers = req.app.get('clearLocalCallTimers');
         const io = req.app.get('io');
 
-        const session = findCallSession ? findCallSession({ callId, socketId: callerId }) : null;
+        const session = await store.findCall({ callId, socketId: callerId, userId: req.user.id });
         if (session && session.ownerId && String(session.ownerId) !== String(req.user.id)) {
             return res.status(403).json({ error: 'Forbidden' });
         }
+        let updated = session;
         if (session) {
-            if (session.ringingTimer) {
-                clearTimeout(session.ringingTimer);
-                session.ringingTimer = null;
+            const trans = await store.transitionCall(session.callId, 'answered');
+            if (!trans.ok || (trans.reason === 'already_terminal')) {
+                return res.status(410).json({
+                    error: 'Call has expired or already ended.',
+                    status: trans.session?.status || 'ended'
+                });
             }
-            session.status = 'answered';
-            const syncCallToRedis = req.app.get('syncCallToRedis');
-            if (syncCallToRedis) syncCallToRedis(session, 120);
+            if (clearLocalCallTimers) clearLocalCallTimers(session.callId);
+            updated = trans.session;
         }
-        const target = session?.callerSocketId || callerId;
+        const target = updated?.callerSocketId || callerId;
         if (target && io) {
             io.to(target).emit('recipient-answered', {
                 callerId: target,
-                callId: session?.callId || callId
+                callId: updated?.callId || callId
             });
         }
         res.json({
             success: true,
             message: 'Call answered acknowledged',
-            callerCandidates: session?.callerCandidates || []
+            callerCandidates: updated?.callerCandidates || []
         });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
 });
 
-// POST /api/calls/answer-sdp - REST fallback to deliver WebRTC answer SDP reliably if socket reconnecting
+// POST /api/calls/answer-sdp - REST fallback to deliver WebRTC answer SDP reliably
 router.post('/answer-sdp', verifyToken, async (req, res) => {
     try {
         const { callId, callerId, signalData } = req.body;
         if (!signalData) {
             return res.status(400).json({ error: 'signalData required' });
         }
-        const findCallSession = req.app.get('findCallSession');
+        const store = req.app.get('callStateStore') || callStateStore;
+        const clearLocalCallTimers = req.app.get('clearLocalCallTimers');
         const io = req.app.get('io');
 
-        const session = findCallSession ? findCallSession({ callId, socketId: callerId }) : null;
+        const session = await store.findCall({ callId, socketId: callerId, userId: req.user.id });
         if (session && session.ownerId && String(session.ownerId) !== String(req.user.id)) {
             return res.status(403).json({ error: 'Forbidden' });
         }
+        let updated = session;
         if (session) {
-            if (session.ringingTimer) {
-                clearTimeout(session.ringingTimer);
-                session.ringingTimer = null;
+            const trans = await store.transitionCall(session.callId, 'connected', { answerSignal: signalData });
+            if (!trans.ok || trans.reason === 'already_terminal') {
+                return res.status(410).json({
+                    error: 'Call has expired or already ended.',
+                    status: trans.session?.status || 'ended'
+                });
             }
-            session.status = 'connected';
-            if (!session.startedAt) session.startedAt = Date.now();
-            session.answerSignal = signalData;
-            const syncCallToRedis = req.app.get('syncCallToRedis');
-            if (syncCallToRedis) syncCallToRedis(session, 7200);
+            if (clearLocalCallTimers) clearLocalCallTimers(session.callId);
+            updated = trans.session;
         }
-        const target = session?.callerSocketId || callerId;
+        const target = updated?.callerSocketId || callerId;
         if (target && io) {
             io.to(target).emit('call-accepted', {
-                callId: session?.callId || callId,
+                callId: updated?.callId || callId,
                 signalData,
-                ownerId: session?.ownerId
+                ownerId: updated?.ownerId
             });
         }
         return res.json({
             success: true,
-            callerCandidates: session?.callerCandidates || []
+            callerCandidates: updated?.callerCandidates || []
         });
     } catch (error) {
         return res.status(500).json({ error: error.message });
@@ -507,11 +575,10 @@ router.post('/ice-candidate', async (req, res) => {
         if (!candidate || !callId) {
             return res.status(400).json({ error: 'callId and candidate are required' });
         }
-        const findCallSession = req.app.get('findCallSession');
-        const appendUniqueCandidate = req.app.get('appendUniqueCandidate');
+        const store = req.app.get('callStateStore') || callStateStore;
         const io = req.app.get('io');
-        const session = findCallSession ? findCallSession({ callId, socketId: to }) : null;
-        if (!session) {
+        const session = await store.findCall({ callId, socketId: to });
+        if (!session || store.TERMINAL_STATES.has(session.status)) {
             return res.status(404).json({ error: 'Active call session not found' });
         }
         const participant = verifyCallParticipant(req, session);
@@ -519,10 +586,8 @@ router.post('/ice-candidate', async (req, res) => {
             return res.status(401).json({ error: 'Unauthorized: Call participant authentication required.' });
         }
 
-        const syncCallToRedis = req.app.get('syncCallToRedis');
         if (participant.role === 'caller') {
-            if (appendUniqueCandidate) appendUniqueCandidate(session.callerCandidates, candidate);
-            if (syncCallToRedis) syncCallToRedis(session, 7200);
+            await store.appendCandidate(session.callId, 'caller', candidate);
             if (io) {
                 const payload = { candidate, callId: session.callId };
                 if (session.recipientSocketId) {
@@ -533,8 +598,7 @@ router.post('/ice-candidate', async (req, res) => {
                 }
             }
         } else {
-            if (appendUniqueCandidate) appendUniqueCandidate(session.recipientCandidates, candidate);
-            if (syncCallToRedis) syncCallToRedis(session, 7200);
+            await store.appendCandidate(session.callId, 'recipient', candidate);
             const target = session.callerSocketId || to;
             if (target && io) {
                 io.to(target).emit('ice-candidate', { candidate, callId: session.callId });
@@ -546,19 +610,20 @@ router.post('/ice-candidate', async (req, res) => {
     }
 });
 
-// POST /api/calls/end - Terminate an active or pending call (authenticated participant only)
+// POST /api/calls/end - Terminate an active or pending call (authenticated participant only, idempotent)
 router.post('/end', async (req, res) => {
     try {
         const { callId, callerId } = req.body;
         if (!callId && !callerId) {
             return res.status(400).json({ error: 'callId is required' });
         }
-        const findCallSession = req.app.get('findCallSession');
+        const store = req.app.get('callStateStore') || callStateStore;
         const recordCallEvent = req.app.get('recordCallEvent');
         const activeCalls = req.app.get('activeCalls');
+        const clearLocalCallTimers = req.app.get('clearLocalCallTimers');
         const io = req.app.get('io');
 
-        const session = findCallSession ? findCallSession({ callId, socketId: callerId }) : null;
+        const session = await store.findCall({ callId, socketId: callerId });
         if (!session) {
             return res.status(404).json({ error: 'Active call session not found' });
         }
@@ -567,16 +632,16 @@ router.post('/end', async (req, res) => {
             return res.status(401).json({ error: 'Unauthorized: Call participant authentication required.' });
         }
         const endedPayload = { callId: session.callId };
+        const wasConnected = session.status === 'connected';
+        const nextState = wasConnected ? 'ended' : 'cancelled';
 
-        if (session && !session.logged) {
-            if (session.ringingTimer) {
-                clearTimeout(session.ringingTimer);
-                session.ringingTimer = null;
-            }
-            session.logged = true;
+        const trans = await store.transitionCall(session.callId, nextState, { endedReason: nextState, logged: true });
+        if (clearLocalCallTimers) clearLocalCallTimers(session.callId);
+
+        if (trans.transitioned) {
             let status = 'missed';
             let duration = 0;
-            if (session.status === 'connected' && session.startedAt) {
+            if (wasConnected && session.startedAt) {
                 status = 'completed';
                 duration = Math.max(1, Math.floor((Date.now() - session.startedAt) / 1000));
             }
@@ -589,34 +654,31 @@ router.post('/end', async (req, res) => {
                     duration
                 });
             }
-            if (session.status !== 'connected' && session.ownerId) {
+            if (!wasConnected && session.ownerId) {
                 try {
                     const { sendUserPushNotification } = require('../utils/pushHelper');
                     sendUserPushNotification(session.ownerId, {
                         title: 'Call Cancelled',
                         body: `Caller cancelled call on "${session.tagName || 'Tag'}"`,
                         data: {
-                            type: 'CALL_ENDED',
+                            type: 'CALL_CANCELLED',
                             callId: session.callId,
-                            status: 'ended'
+                            tagName: session.tagName,
+                            sessionRef: session.sessionRef
                         }
                     });
                 } catch (e) {
                     console.warn('[VoIP REST] Push notify call-ended error:', e.message);
                 }
             }
-            if (activeCalls) activeCalls.delete(session.callerSocketId);
-            const removeCallFromRedis = req.app.get('removeCallFromRedis');
-            if (removeCallFromRedis) removeCallFromRedis(session);
+            if (activeCalls && session.callerSocketId) activeCalls.delete(session.callerSocketId);
         }
 
-        if (session) {
-            if (session.callerSocketId && io) io.to(session.callerSocketId).emit('call-ended', endedPayload);
-            if (session.recipientSocketId && io) io.to(session.recipientSocketId).emit('call-ended', endedPayload);
-            if (session.ownerId && io) {
-                const oStr = session.ownerId.toString();
-                io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', endedPayload);
-            }
+        if (session.callerSocketId && io) io.to(session.callerSocketId).emit('call-ended', endedPayload);
+        if (session.recipientSocketId && io) io.to(session.recipientSocketId).emit('call-ended', endedPayload);
+        if (session.ownerId && io) {
+            const oStr = session.ownerId.toString();
+            io.to(oStr).to(`user-room-${oStr}`).emit('call-ended', endedPayload);
         }
         res.json({ success: true, message: 'Call ended' });
     } catch (error) {
