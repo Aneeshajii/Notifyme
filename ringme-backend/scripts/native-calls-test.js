@@ -9,7 +9,13 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-const { createCallStateStore, CALL_STATES } = require('../utils/callStateStore');
+const {
+  createCallStateStore,
+  CALL_STATES,
+  LUA_TRANSITION_CALL,
+  LUA_COMPARE_AND_DELETE,
+  LUA_GET_AND_DEL,
+} = require('../utils/callStateStore');
 const {
   createPushDispatchService,
   buildFcmCallPayload,
@@ -33,16 +39,27 @@ async function runTest(name, fn) {
   }
 }
 
-// Lightweight in-memory mock Redis supporting get/set(EX,PX,NX)/del/hset/hgetall/hdel/expire
+// Lightweight in-memory mock Redis supporting get/set(EX,PX,NX)/del/hset/hgetall/hdel/expire/eval
 function createMockRedis() {
   const kv = new Map();
   const hashes = new Map();
+  const stats = { evalCalls: 0, casCalls: 0, cadCalls: 0, getDelCalls: 0, lockSets: 0 };
+  const terminal = new Set(['declined', 'cancelled', 'missed', 'ended']);
+  const allowed = {
+    ringing: new Set(['answered', 'connected', 'declined', 'cancelled', 'missed', 'ended']),
+    answered: new Set(['connected', 'ended', 'cancelled', 'missed']),
+    connected: new Set(['ended']),
+  };
+
   return {
     status: 'ready',
+    _kv: kv,
+    _stats: stats,
     async get(k) {
       return kv.has(k) ? kv.get(k) : null;
     },
     async set(k, v, ...args) {
+      if (String(k).startsWith('call:lock:')) stats.lockSets += 1;
       const hasNx = args.includes('NX');
       if (hasNx && kv.has(k)) return null;
       kv.set(k, v);
@@ -67,6 +84,87 @@ function createMockRedis() {
       const m = hashes.get(k);
       if (!m) return 0;
       return m.delete(field) ? 1 : 0;
+    },
+    async eval(script, numKeys, ...rest) {
+      stats.evalCalls += 1;
+      const keys = rest.slice(0, numKeys);
+      const argv = rest.slice(numKeys);
+
+      // Emulate LUA_COMPARE_AND_DELETE atomically
+      if (script === LUA_COMPARE_AND_DELETE) {
+        stats.cadCalls += 1;
+        const [k] = keys;
+        const [expected] = argv;
+        if (kv.has(k) && String(kv.get(k)) === String(expected)) {
+          kv.delete(k);
+          return 1;
+        }
+        return 0;
+      }
+
+      // Emulate LUA_GET_AND_DEL atomically
+      if (script === LUA_GET_AND_DEL) {
+        stats.getDelCalls += 1;
+        const [k] = keys;
+        if (!kv.has(k)) return null;
+        const val = kv.get(k);
+        kv.delete(k);
+        return val;
+      }
+
+      // Emulate LUA_TRANSITION_CALL atomically (single synchronous turn = atomic CAS)
+      if (script === LUA_TRANSITION_CALL) {
+        stats.casCalls += 1;
+        const [k] = keys;
+        const [nextState, nowStr, patchJson] = argv;
+        const raw = kv.has(k) ? kv.get(k) : null;
+        if (!raw) {
+          return JSON.stringify({ ok: false, transitioned: false, idempotent: false, reason: 'not_found' });
+        }
+        const cur = JSON.parse(raw);
+        const nowMs = Number(nowStr);
+        const patch = JSON.parse(patchJson || '{}');
+
+        if (cur.status === 'ringing' && cur.expiresAt && nowMs > Number(cur.expiresAt)) {
+          if (nextState === 'answered' || nextState === 'connected') {
+            cur.status = 'missed';
+            cur.endedAt = nowMs;
+            cur.endedReason = 'expired';
+            kv.set(k, JSON.stringify(cur));
+            return JSON.stringify({ ok: false, transitioned: false, idempotent: false, reason: 'expired', session: cur });
+          }
+        }
+        if (terminal.has(cur.status)) {
+          return JSON.stringify({ ok: true, transitioned: false, idempotent: true, reason: 'already_terminal', session: cur });
+        }
+        if (cur.status === nextState) {
+          for (const [pk, pv] of Object.entries(patch)) {
+            if (!['callId', 'status', 'sessionRef', 'callerToken'].includes(pk)) cur[pk] = pv;
+          }
+          kv.set(k, JSON.stringify(cur));
+          return JSON.stringify({ ok: true, transitioned: false, idempotent: true, reason: 'already_in_state', session: cur });
+        }
+        if (!allowed[cur.status] || !allowed[cur.status].has(nextState)) {
+          return JSON.stringify({
+            ok: false,
+            transitioned: false,
+            idempotent: false,
+            reason: `invalid_transition:${cur.status}->${nextState}`,
+            session: cur,
+          });
+        }
+        for (const [pk, pv] of Object.entries(patch)) {
+          if (!['callId', 'status', 'sessionRef', 'callerToken'].includes(pk)) cur[pk] = pv;
+        }
+        cur.status = nextState;
+        if (nextState === 'answered' && !cur.answeredAt) cur.answeredAt = nowMs;
+        if (nextState === 'connected' && !cur.startedAt) cur.startedAt = nowMs;
+        if (terminal.has(nextState) && !cur.endedAt) cur.endedAt = nowMs;
+        kv.set(k, JSON.stringify(cur));
+        return JSON.stringify({ ok: true, transitioned: true, idempotent: false, reason: 'transitioned', session: cur });
+      }
+
+      throw new Error('Unsupported Lua script in mock Redis');
     },
   };
 }
@@ -655,11 +753,18 @@ function createMockRedis() {
     assert.strictEqual(notifSrc.includes("api.post('/push/devices'"), true);
 
     // Item 6: Play Console foreground service alignment (MICROPHONE declared, unused PHONE_CALL & MEDIA_PLAYBACK removed)
-    assert.strictEqual(pluginSrc.includes('FOREGROUND_SERVICE_MICROPHONE'), true);
+    const reqPermsBlock = pluginSrc.slice(
+      pluginSrc.indexOf('const REQUIRED_PERMISSIONS = ['),
+      pluginSrc.indexOf('];', pluginSrc.indexOf('const REQUIRED_PERMISSIONS = ['))
+    );
+    assert.strictEqual(reqPermsBlock.includes('FOREGROUND_SERVICE_MICROPHONE'), true);
     assert.strictEqual(pluginSrc.includes("'android:foregroundServiceType': 'microphone'"), true);
-    assert.strictEqual(pluginSrc.includes('FOREGROUND_SERVICE_PHONE_CALL'), false, 'Unused FOREGROUND_SERVICE_PHONE_CALL must be removed');
+    assert.strictEqual(reqPermsBlock.includes('FOREGROUND_SERVICE_PHONE_CALL'), false, 'Unused FOREGROUND_SERVICE_PHONE_CALL must not be in REQUIRED_PERMISSIONS');
+    assert.strictEqual(reqPermsBlock.includes('FOREGROUND_SERVICE_MEDIA_PLAYBACK'), false, 'Unused FOREGROUND_SERVICE_MEDIA_PLAYBACK must not be in REQUIRED_PERMISSIONS');
+    assert.strictEqual(reqPermsBlock.includes('REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'), false, 'Restricted REQUEST_IGNORE_BATTERY_OPTIMIZATIONS must not be in REQUIRED_PERMISSIONS');
     assert.strictEqual(appJsonSrc.includes('FOREGROUND_SERVICE_PHONE_CALL'), false, 'Unused FOREGROUND_SERVICE_PHONE_CALL must be removed from app.json');
     assert.strictEqual(appJsonSrc.includes('FOREGROUND_SERVICE_MEDIA_PLAYBACK'), false, 'Unused FOREGROUND_SERVICE_MEDIA_PLAYBACK must be removed from app.json');
+    assert.strictEqual(appJsonSrc.includes('REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'), false, 'Restricted REQUEST_IGNORE_BATTERY_OPTIMIZATIONS must not be in app.json');
     assert.strictEqual(appJsonSrc.includes('FOREGROUND_SERVICE_MICROPHONE'), true);
 
     // Item 7: Android 14+ FSI graceful fallback + CallReliabilityModal wired & triggered
@@ -669,6 +774,111 @@ function createMockRedis() {
     assert.strictEqual(profileSrc.includes('<CallReliabilityModal'), true, 'Profile must open CallReliabilityModal');
   });
 
-  console.log(`\nPhase 2 Native Calls Suite Results: ${passed} passed, ${failed} failed\n`);
+  await runTest('13. Phase 3.5: Atomic Redis Lua CAS (answer-vs-cancel / decline-vs-answer races) & unique-token compare-and-delete lock release', async () => {
+    const sharedRedis = createMockRedis();
+    const instanceA = createCallStateStore({ redis: sharedRedis });
+    const instanceB = createCallStateStore({ redis: sharedRedis });
+
+    // A. Answer-vs-Cancel race: cancel first -> answer sees already_terminal (never corrupts state)
+    const call1 = await instanceA.createCall({
+      callerSocketId: 'sock-race-1',
+      tagId: 'tag-race-1',
+      ownerId: 'owner-race-1',
+    });
+    const locksBefore = sharedRedis._stats.lockSets;
+    const casBefore = sharedRedis._stats.casCalls;
+    const [cancelWin, answerLose] = await Promise.all([
+      instanceA.transitionCall(call1.callId, CALL_STATES.CANCELLED, { endedReason: 'caller_cancelled' }),
+      instanceB.transitionCall(call1.callId, CALL_STATES.ANSWERED, { recipientSocketId: 'sock-rec-1' }),
+    ]);
+    assert.strictEqual(sharedRedis._stats.lockSets, locksBefore, 'transitionCall must use atomic Lua CAS, NOT spin-lock');
+    assert.strictEqual(sharedRedis._stats.casCalls, casBefore + 2, 'Both transitions must run through LUA_TRANSITION_CALL');
+    assert.strictEqual(cancelWin.transitioned, true);
+    assert.strictEqual(answerLose.transitioned, false);
+    assert.strictEqual(answerLose.reason, 'already_terminal');
+    assert.strictEqual((await instanceA.getCall(call1.callId)).status, CALL_STATES.CANCELLED);
+
+    // B. Answer-vs-Cancel race: answer first -> cancel cleanly transitions answered -> cancelled
+    const call2 = await instanceA.createCall({
+      callerSocketId: 'sock-race-2',
+      tagId: 'tag-race-2',
+      ownerId: 'owner-race-2',
+    });
+    const [answerFirst, cancelSecond] = await Promise.all([
+      instanceB.transitionCall(call2.callId, CALL_STATES.ANSWERED, { recipientSocketId: 'sock-rec-2' }),
+      instanceA.transitionCall(call2.callId, CALL_STATES.CANCELLED, { endedReason: 'caller_cancelled' }),
+    ]);
+    assert.strictEqual(answerFirst.transitioned, true);
+    assert.strictEqual(cancelSecond.transitioned, true);
+    assert.strictEqual((await instanceB.getCall(call2.callId)).status, CALL_STATES.CANCELLED);
+
+    // C. Answer-vs-Decline race (both orderings): strictly ONE winner transitions
+    const call3 = await instanceA.createCall({ callerSocketId: 's3', tagId: 't3', ownerId: 'o3' });
+    const [r3a, r3b] = await Promise.all([
+      instanceA.transitionCall(call3.callId, CALL_STATES.ANSWERED),
+      instanceB.transitionCall(call3.callId, CALL_STATES.DECLINED),
+    ]);
+    assert.strictEqual([r3a.transitioned, r3b.transitioned].filter(Boolean).length, 1, 'Exactly one of answer/decline must win');
+    assert.strictEqual(r3a.transitioned, true);
+    assert.strictEqual(r3b.ok, false);
+    assert.strictEqual(r3b.reason, 'invalid_transition:answered->declined');
+
+    const call4 = await instanceA.createCall({ callerSocketId: 's4', tagId: 't4', ownerId: 'o4' });
+    const [r4a, r4b] = await Promise.all([
+      instanceB.transitionCall(call4.callId, CALL_STATES.DECLINED),
+      instanceA.transitionCall(call4.callId, CALL_STATES.ANSWERED),
+    ]);
+    assert.strictEqual([r4a.transitioned, r4b.transitioned].filter(Boolean).length, 1, 'Exactly one of decline/answer must win');
+    assert.strictEqual(r4a.transitioned, true);
+    assert.strictEqual(r4b.reason, 'already_terminal');
+
+    // D. Unique-token compare-and-delete lock release: stale holder CANNOT delete newer holder's lock
+    const lockKey = 'call:lock:stale-test';
+    await sharedRedis.set(lockKey, 'token-holder-B', 'PX', 2000);
+    const delWrong = await instanceA._internal.compareAndDeleteRedis(lockKey, 'stale-token-holder-A');
+    assert.strictEqual(delWrong, 0, 'Stale token must NOT delete another holder lock');
+    assert.strictEqual(await sharedRedis.get(lockKey), 'token-holder-B', 'Holder B lock must remain intact');
+    const delRight = await instanceA._internal.compareAndDeleteRedis(lockKey, 'token-holder-B');
+    assert.strictEqual(delRight, 1, 'Matching token deletes own lock');
+    assert.strictEqual(await sharedRedis.get(lockKey), null);
+
+    // E. Atomic single-use declineRef concurrent race: strictly 1 valid consumer
+    const ref = await instanceA.issueDeclineRef({ callId: call1.callId, deviceId: 'dev-1', userId: 'owner-race-1' });
+    const [cA, cB] = await Promise.all([
+      instanceA.consumeDeclineRef(ref, call1.callId),
+      instanceB.consumeDeclineRef(ref, call1.callId),
+    ]);
+    assert.strictEqual([cA.valid, cB.valid].filter(Boolean).length, 1, 'Atomic LUA_GET_AND_DEL must grant exactly one declineRef use');
+  });
+
+  await runTest('14. Phase 3.5: decline-by-ref dual rate limits (callId + CGNAT IP), fixed HTTPS native URL, Play-safe battery settings & versionCode bump', () => {
+    const callsSrc = fs.readFileSync(path.join(__dirname, '..', 'routes', 'calls.js'), 'utf8');
+    assert.strictEqual(callsSrc.includes('declineByRefIpLimiter'), true, 'Must enforce generous per-IP CGNAT limiter');
+    assert.strictEqual(callsSrc.includes('declineByRefCallLimiter'), true, 'Must enforce strict per-callId limiter');
+    assert.strictEqual(callsSrc.includes("router.post('/decline-by-ref', declineByRefIpLimiter, declineByRefCallLimiter"), true);
+    assert.strictEqual(callsSrc.includes("prefix: 'rl:call:declineref:call:'"), true);
+    assert.strictEqual(callsSrc.includes("prefix: 'rl:call:declineref:ip:'"), true);
+
+    const appRoot = path.resolve(__dirname, '..', '..', 'getnotifye-app');
+    const pluginSrc = fs.readFileSync(path.join(appRoot, 'plugins', 'withCallAudioRouter.js'), 'utf8');
+    const appJson = JSON.parse(fs.readFileSync(path.join(appRoot, 'app.json'), 'utf8'));
+
+    // Native decline endpoint must be fixed HTTPS at build time using HttpsURLConnection
+    assert.strictEqual(pluginSrc.includes("const API_BASE_URL = 'https://"), true, 'Native API_BASE_URL must be fixed https://');
+    assert.strictEqual(pluginSrc.includes('private const val DECLINE_ENDPOINT = "${API_BASE_URL}/calls/decline-by-ref"'), true);
+    assert.strictEqual(pluginSrc.includes('HttpsURLConnection'), true, 'Native decline must use HttpsURLConnection');
+    assert.strictEqual(pluginSrc.includes('url.protocol.equals("https", ignoreCase = true)'), true, 'Must enforce HTTPS protocol at runtime too');
+    assert.strictEqual(/['"`]http:\/\//i.test(pluginSrc), false, 'Plugin must never contain plain http:// URL literals');
+
+    // Play-safe battery settings: ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS only, never ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+    assert.strictEqual(pluginSrc.includes('ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS'), true);
+    assert.strictEqual(pluginSrc.includes('ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'), false, 'Must not invoke Play-restricted direct battery exemption prompt');
+    assert.strictEqual(pluginSrc.includes('DISALLOWED_PERMISSIONS'), true, 'Manifest transform must actively strip disallowed permissions');
+
+    // versionCode bumped above Build 12
+    assert.ok(Number(appJson.expo.android.versionCode) >= 13, `android.versionCode must be >= 13 (got ${appJson.expo.android.versionCode})`);
+  });
+
+  console.log(`\nPhase 2/3/3.5 Native Calls Suite Results: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();
