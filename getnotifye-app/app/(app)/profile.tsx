@@ -409,6 +409,9 @@ export default function ProfileScreen() {
                         otp: newEmailOtp.trim(),
                         currentRefreshToken: currentRefreshToken || undefined
                       });
+                      if (res.data?.accessToken) {
+                        await SecureStore.setItemAsync('userToken', res.data.accessToken).catch(() => {});
+                      }
                       await refreshUserData();
                       setShowEmailModal(false);
                       Alert.alert('Email Updated', res.data?.message || 'Your email address has been updated.');

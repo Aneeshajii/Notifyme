@@ -62,25 +62,28 @@ export default function AppLayout() {
   const callStartedRef = useRef(false);
   const callOfferFetchingRef = useRef<string | null>(null);
   const ringtonePlayerRef = useRef<any>(null);
-  const iceServersLoadedRef = useRef(false);
+  const iceServersLoadedAtRef = useRef<number>(0);
   const iceServersPromiseRef = useRef<Promise<void> | null>(null);
   const callStateRef = useRef(callState);
   callStateRef.current = callState;
   const endCallRef = useRef(endCall);
   endCallRef.current = endCall;
 
+  // Refresh Cloudflare TURN credentials if older than 45 min (server TTL is 60 min)
+  const ICE_REFRESH_TTL_MS = 45 * 60 * 1000;
+
   const ensureIceServersLoaded = useCallback(() => {
-    if (iceServersLoadedRef.current) return Promise.resolve();
+    if (iceServersLoadedAtRef.current && Date.now() - iceServersLoadedAtRef.current < ICE_REFRESH_TTL_MS) {
+      return Promise.resolve();
+    }
     if (!iceServersPromiseRef.current) {
       iceServersPromiseRef.current = api.get('/calls/ice-servers').then((res) => {
         if (Array.isArray(res.data?.iceServers) && res.data.iceServers.length > 0) {
           audioEngineRef.current?.setIceServers(res.data.iceServers);
-          iceServersLoadedRef.current = true;
+          iceServersLoadedAtRef.current = Date.now();
         }
       }).catch(() => {}).finally(() => {
-        if (!iceServersLoadedRef.current) {
-          iceServersPromiseRef.current = null;
-        }
+        iceServersPromiseRef.current = null;
       });
     }
     return iceServersPromiseRef.current;

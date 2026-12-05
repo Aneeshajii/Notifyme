@@ -589,11 +589,16 @@ function urlBase64ToUint8Array(base64String: string) {
   }, [user?.id]);
 
   useEffect(() => {
-    axios.get(`${API_BASE}/calls/ice-servers`).then((res) => {
-      if (Array.isArray(res.data?.iceServers) && res.data.iceServers.length > 0) {
-        webIceServersRef.current = res.data.iceServers;
-      }
-    }).catch(() => {});
+    const refreshWebIceServers = () => {
+      axios.get(`${API_BASE}/calls/ice-servers`).then((res) => {
+        if (Array.isArray(res.data?.iceServers) && res.data.iceServers.length > 0) {
+          webIceServersRef.current = res.data.iceServers;
+        }
+      }).catch(() => {});
+    };
+    refreshWebIceServers();
+    // Refresh TURN credentials every 45 minutes (server TTL is 60 min)
+    const iceRefreshInterval = setInterval(refreshWebIceServers, 45 * 60 * 1000);
 
     const handleIncomingCallAlert = (data: any) => {
       setIncomingCall((prev: any) => ({
@@ -690,6 +695,7 @@ function urlBase64ToUint8Array(base64String: string) {
     navigator.serviceWorker?.addEventListener('message', handleSwMessage);
 
     return () => {
+      clearInterval(iceRefreshInterval);
       socket.off('incoming-call-alert', handleIncomingCallAlert);
       socket.off('call-ended', handleRemoteCallEnded);
       socket.off('call-rejected', handleRemoteCallRejected);
@@ -1185,6 +1191,10 @@ function urlBase64ToUint8Array(base64String: string) {
         otp: emailNewOtp.trim(),
         currentRefreshToken
       });
+      if (res.data?.accessToken) {
+        localStorage.setItem('userToken', res.data.accessToken);
+        axios.defaults.headers.common['Authorization'] = `Bearer ${res.data.accessToken}`;
+      }
       if (res.data?.user && user) {
         const mergedUser = { ...user, ...res.data.user, tags: res.data.user?.tags || user.tags };
         setUser(mergedUser);
