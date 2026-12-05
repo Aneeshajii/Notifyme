@@ -860,15 +860,29 @@ function createMockRedis() {
     assert.strictEqual(callsSrc.includes("prefix: 'rl:call:declineref:ip:'"), true);
 
     const appRoot = path.resolve(__dirname, '..', '..', 'getnotifye-app');
-    const pluginSrc = fs.readFileSync(path.join(appRoot, 'plugins', 'withCallAudioRouter.js'), 'utf8');
+    const pluginPath = path.join(appRoot, 'plugins', 'withCallAudioRouter.js');
+    const pluginSrc = fs.readFileSync(pluginPath, 'utf8');
     const appJson = JSON.parse(fs.readFileSync(path.join(appRoot, 'app.json'), 'utf8'));
+    const easJson = JSON.parse(fs.readFileSync(path.join(appRoot, 'eas.json'), 'utf8'));
+    const configTsSrc = fs.readFileSync(path.join(appRoot, 'constants', 'config.ts'), 'utf8');
 
-    // Native decline endpoint must be fixed HTTPS at build time using HttpsURLConnection
-    assert.strictEqual(pluginSrc.includes("const API_BASE_URL = 'https://"), true, 'Native API_BASE_URL must be fixed https://');
-    assert.strictEqual(pluginSrc.includes('private const val DECLINE_ENDPOINT = "${API_BASE_URL}/calls/decline-by-ref"'), true);
+    // Native decline endpoint must come from EAS profile env, validated as HTTPS at build time, using HttpsURLConnection
+    assert.strictEqual(pluginSrc.includes('function resolveBuildApiBaseUrl('), true, 'Plugin must resolve API base URL from EAS profile env');
+    assert.strictEqual(pluginSrc.includes('private const val DECLINE_ENDPOINT = "${apiBaseUrl}/calls/decline-by-ref"'), true);
     assert.strictEqual(pluginSrc.includes('HttpsURLConnection'), true, 'Native decline must use HttpsURLConnection');
     assert.strictEqual(pluginSrc.includes('url.protocol.equals("https", ignoreCase = true)'), true, 'Must enforce HTTPS protocol at runtime too');
     assert.strictEqual(/['"`]http:\/\//i.test(pluginSrc), false, 'Plugin must never contain plain http:// URL literals');
+    assert.strictEqual(configTsSrc.includes('process.env.EXPO_PUBLIC_API_BASE_URL'), true, 'JS config.ts must share EXPO_PUBLIC_API_BASE_URL');
+
+    // EAS profiles must set EXPO_PUBLIC_API_BASE_URL (preview/development -> staging HTTPS, production -> prod HTTPS)
+    assert.ok(String(easJson.build.preview.env?.EXPO_PUBLIC_API_BASE_URL || '').startsWith('https://'), 'eas.json preview must set HTTPS EXPO_PUBLIC_API_BASE_URL');
+    assert.ok(String(easJson.build.development.env?.EXPO_PUBLIC_API_BASE_URL || '').startsWith('https://'), 'eas.json development must set HTTPS EXPO_PUBLIC_API_BASE_URL');
+    assert.ok(String(easJson.build.production.env?.EXPO_PUBLIC_API_BASE_URL || '').startsWith('https://'), 'eas.json production must set HTTPS EXPO_PUBLIC_API_BASE_URL');
+    assert.notStrictEqual(
+      easJson.build.preview.env.EXPO_PUBLIC_API_BASE_URL,
+      easJson.build.production.env.EXPO_PUBLIC_API_BASE_URL,
+      'preview profile must NOT default to production API URL'
+    );
 
     // Play-safe battery settings: ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS only, never ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
     assert.strictEqual(pluginSrc.includes('ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS'), true);
@@ -877,6 +891,14 @@ function createMockRedis() {
 
     // versionCode bumped above Build 12
     assert.ok(Number(appJson.expo.android.versionCode) >= 13, `android.versionCode must be >= 13 (got ${appJson.expo.android.versionCode})`);
+
+    // Docs exist with EAS env instructions & backward-compat 1.0.9 test item
+    const docsRoot = path.resolve(__dirname, '..', '..', 'docs');
+    const setupDoc = fs.readFileSync(path.join(docsRoot, 'CALLS_SETUP.md'), 'utf8');
+    const testPlanDoc = fs.readFileSync(path.join(docsRoot, 'CALLS_TEST_PLAN.md'), 'utf8');
+    assert.strictEqual(setupDoc.includes('EXPO_PUBLIC_API_BASE_URL'), true);
+    assert.strictEqual(setupDoc.includes('docker run --rm -p 6379:6379 redis:7'), true);
+    assert.strictEqual(testPlanDoc.includes('1.0.9'), true, 'Test plan must include v1.0.9 backward-compat item');
   });
 
   console.log(`\nPhase 2/3/3.5 Native Calls Suite Results: ${passed} passed, ${failed} failed\n`);
