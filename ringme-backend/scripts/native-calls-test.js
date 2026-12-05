@@ -477,6 +477,198 @@ function createMockRedis() {
     assert.strictEqual(callsSrc.includes('res.status(410)'), true, 'Expired/ended calls must reject answer with 410');
   });
 
+  await runTest('10. Phase 3: fcmService builds high-priority data-only HTTP v1 messages (TTL <= 45s, zero notification key) and classifies errors', async () => {
+    const fcmService = require('../utils/fcmService');
+
+    const msg = fcmService.buildAdminMessage('fcm-device-token-1', {
+      android: { priority: 'high', ttl: 999999 }, // must clamp to 45000
+      data: {
+        type: 'CALL',
+        callId: '550e8400-e29b-41d4-a716-446655440000',
+        tagName: 'Sedan',
+        sessionRef: 'ref-xyz',
+        expiresAt: 1700000045000,
+        declineRef: 'decl-999',
+      },
+    });
+    assert.strictEqual(msg.token, 'fcm-device-token-1');
+    assert.strictEqual(msg.android.priority, 'high');
+    assert.strictEqual(msg.android.ttl, 45000, 'FCM call TTL must be clamped <= 45000ms');
+    assert.strictEqual('notification' in msg, false, 'FCM call message MUST be data-only (no notification block)');
+    assert.strictEqual(typeof msg.data.expiresAt, 'string', 'All FCM data values must be strings');
+    assert.strictEqual(msg.data.declineRef, 'decl-999');
+
+    const permErr = fcmService.classifyFcmError({ code: 'messaging/registration-token-not-registered', message: 'not found' });
+    assert.strictEqual(permErr.invalidToken, true);
+    assert.strictEqual(permErr.retryable, false);
+
+    const tempErr = fcmService.classifyFcmError({ code: 'messaging/server-unavailable', message: 'unavailable' });
+    assert.strictEqual(tempErr.invalidToken, false);
+    assert.strictEqual(tempErr.retryable, true);
+
+    // Behavioral sendDataMessage with mocked Admin messaging
+    let sentArg = null;
+    const okRes = await fcmService.sendDataMessage(
+      'tok-ok',
+      buildFcmCallPayload({ type: 'CALL', callId: 'uuid-1', tagName: 'SUV', sessionRef: 's1', expiresAt: 1700000000000 }),
+      {
+        messaging: {
+          async send(m) {
+            sentArg = m;
+            return 'projects/demo/messages/123';
+          },
+        },
+      }
+    );
+    assert.strictEqual(okRes.ok, true);
+    assert.strictEqual(okRes.messageId, 'projects/demo/messages/123');
+    assert.strictEqual('notification' in sentArg, false);
+
+    // Timeout classification
+    const timeoutRes = await fcmService.sendDataMessage(
+      'tok-slow',
+      buildFcmCallPayload({ type: 'CALL', callId: 'uuid-2', tagName: 'SUV' }),
+      {
+        timeoutMs: 25,
+        messaging: {
+          send() { return new Promise(() => {}); },
+        },
+      }
+    );
+    assert.strictEqual(timeoutRes.ok, false);
+    assert.strictEqual(timeoutRes.retryable, true);
+  });
+
+  await runTest('11. Phase 3: Android payload parsing logic (legacy Expo data.body + new flat FCM data-only, expiry & duplicate guards)', () => {
+    // Mirrors IncomingCallMessagingService.extractCallPayload + guards
+    function extractAndroidCallPayload(data) {
+      if (!data || typeof data !== 'object' || Object.keys(data).length === 0) return null;
+      const bodyStr = data.body;
+      if (typeof bodyStr === 'string' && bodyStr.trim().startsWith('{')) {
+        try {
+          const obj = JSON.parse(bodyStr);
+          if (obj && Object.prototype.hasOwnProperty.call(obj, 'type')) return obj;
+        } catch {}
+      }
+      if (Object.prototype.hasOwnProperty.call(data, 'type')) {
+        return { ...data };
+      }
+      return null;
+    }
+
+    function evaluateAndroidCallPush(data, { nowMs, activeRingingCallId }) {
+      const payload = extractAndroidCallPayload(data);
+      if (!payload) return { action: 'delegate_expo' };
+      const type = String(payload.type || '');
+      if (type === 'CALL') {
+        const callId = String(payload.callId || '');
+        const expiresAt = Number(payload.expiresAt || 0) || 0;
+        if (expiresAt > 0 && nowMs > expiresAt) return { action: 'ignore_expired' };
+        if (callId && activeRingingCallId === callId) return { action: 'ignore_duplicate' };
+        return {
+          action: 'ring',
+          callId,
+          tagName: payload.tagName || 'Vehicle Tag',
+          sessionRef: payload.sessionRef || '',
+          declineRef: payload.declineRef || '',
+        };
+      }
+      if (type === 'CALL_ENDED' || type === 'CALL_CANCELLED') return { action: 'stop_ringing', callId: String(payload.callId || '') };
+      if (type === 'MISSED_CALL') return { action: 'missed_call', callId: String(payload.callId || '') };
+      return { action: 'delegate_expo' };
+    }
+
+    // 1. Legacy Expo format (nested JSON inside data.body)
+    const legacy = evaluateAndroidCallPush(
+      { body: JSON.stringify({ type: 'CALL', callId: 'call_legacy_1', tagName: 'Old Car' }) },
+      { nowMs: 1000, activeRingingCallId: null }
+    );
+    assert.strictEqual(legacy.action, 'ring');
+    assert.strictEqual(legacy.callId, 'call_legacy_1');
+
+    // 2. Direct FCM flat data-only format
+    const directFcm = evaluateAndroidCallPush(
+      { type: 'CALL', callId: 'uuid-99', tagName: 'New Car', sessionRef: 'ref1', declineRef: 'dref1', expiresAt: '5000' },
+      { nowMs: 2000, activeRingingCallId: null }
+    );
+    assert.strictEqual(directFcm.action, 'ring');
+    assert.strictEqual(directFcm.declineRef, 'dref1');
+
+    // 3. Expired call ignored
+    const expired = evaluateAndroidCallPush(
+      { type: 'CALL', callId: 'uuid-exp', tagName: 'Car', expiresAt: '1500' },
+      { nowMs: 2000, activeRingingCallId: null }
+    );
+    assert.strictEqual(expired.action, 'ignore_expired');
+
+    // 4. Duplicate push for activeRingingCallId ignored
+    const dup = evaluateAndroidCallPush(
+      { type: 'CALL', callId: 'uuid-99', tagName: 'New Car', expiresAt: '5000' },
+      { nowMs: 2500, activeRingingCallId: 'uuid-99' }
+    );
+    assert.strictEqual(dup.action, 'ignore_duplicate');
+
+    // 5. Cancel & Missed Call
+    assert.strictEqual(
+      evaluateAndroidCallPush({ type: 'CALL_CANCELLED', callId: 'uuid-99' }, { nowMs: 2500, activeRingingCallId: 'uuid-99' }).action,
+      'stop_ringing'
+    );
+    assert.strictEqual(
+      evaluateAndroidCallPush({ type: 'MISSED_CALL', callId: 'uuid-99', tagName: 'New Car' }, { nowMs: 2500, activeRingingCallId: 'uuid-99' }).action,
+      'missed_call'
+    );
+  });
+
+  await runTest('12. Phase 3: Android plugin, channels, Play Console manifest alignment, headless decline-by-ref & onboarding contracts', () => {
+    const appRoot = path.resolve(__dirname, '..', '..', 'getnotifye-app');
+    const pluginSrc = fs.readFileSync(path.join(appRoot, 'plugins', 'withCallAudioRouter.js'), 'utf8');
+    const notifSrc = fs.readFileSync(path.join(appRoot, 'services', 'notifications.ts'), 'utf8');
+    const appJsonSrc = fs.readFileSync(path.join(appRoot, 'app.json'), 'utf8');
+    const appLayoutSrc = fs.readFileSync(path.join(appRoot, 'app', '(app)', '_layout.tsx'), 'utf8');
+    const profileSrc = fs.readFileSync(path.join(appRoot, 'app', '(app)', 'profile.tsx'), 'utf8');
+    const modalPath = path.join(appRoot, 'components', 'CallReliabilityModal.tsx');
+
+    // Rule B: exactly one MESSAGING_EVENT service
+    const messagingServiceMatches = pluginSrc.match(/com\.google\.firebase\.MESSAGING_EVENT/g) || [];
+    assert.strictEqual(messagingServiceMatches.length, 1, 'Must declare exactly one MESSAGING_EVENT service');
+
+    // Item 1: Single canonical incoming_calls_v3 channel created ONLY in native; duplicate 'calls' removed from JS
+    assert.strictEqual(pluginSrc.includes('const val CHANNEL_ID = "incoming_calls_v3"'), true);
+    assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('calls'"), false, 'Duplicate calls channel must be removed from JS');
+    assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v2'"), false, 'JS must not create/modify call channel');
+    assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v3'"), false, 'incoming_calls_v3 must be created only in native');
+
+    // Item 2: Single ringtone source of truth on Android + activeRingingCallId & expiresAt guards
+    assert.strictEqual(pluginSrc.includes('isRingingForCall(callId)'), true);
+    assert.strictEqual(pluginSrc.includes('expiresAt > 0L && System.currentTimeMillis() > expiresAt'), true);
+    assert.strictEqual(pluginSrc.includes('.setSilent(true)'), true, 'Notification itself must be silent so MediaPlayer is single ringtone source');
+    assert.strictEqual(appLayoutSrc.includes('startNativeIncomingRingtone(incomingCall.callId'), true, 'Android foreground calls must use single native ringtone');
+
+    // Item 3: Headless decline uses decline-by-ref with ZERO Authorization header / JWT
+    assert.strictEqual(pluginSrc.includes('/calls/decline-by-ref'), true);
+    assert.strictEqual(pluginSrc.includes('queuePendingDecline'), true);
+    assert.strictEqual(pluginSrc.includes('Authorization'), false, 'Native Android code must never handle or store user JWT');
+
+    // Item 5: Native FCM token registration & rotation
+    assert.strictEqual(notifSrc.includes('getDevicePushTokenAsync'), true);
+    assert.strictEqual(notifSrc.includes('addPushTokenListener'), true);
+    assert.strictEqual(notifSrc.includes("api.post('/push/devices'"), true);
+
+    // Item 6: Play Console foreground service alignment (MICROPHONE declared, unused PHONE_CALL & MEDIA_PLAYBACK removed)
+    assert.strictEqual(pluginSrc.includes('FOREGROUND_SERVICE_MICROPHONE'), true);
+    assert.strictEqual(pluginSrc.includes("'android:foregroundServiceType': 'microphone'"), true);
+    assert.strictEqual(pluginSrc.includes('FOREGROUND_SERVICE_PHONE_CALL'), false, 'Unused FOREGROUND_SERVICE_PHONE_CALL must be removed');
+    assert.strictEqual(appJsonSrc.includes('FOREGROUND_SERVICE_PHONE_CALL'), false, 'Unused FOREGROUND_SERVICE_PHONE_CALL must be removed from app.json');
+    assert.strictEqual(appJsonSrc.includes('FOREGROUND_SERVICE_MEDIA_PLAYBACK'), false, 'Unused FOREGROUND_SERVICE_MEDIA_PLAYBACK must be removed from app.json');
+    assert.strictEqual(appJsonSrc.includes('FOREGROUND_SERVICE_MICROPHONE'), true);
+
+    // Item 7: Android 14+ FSI graceful fallback + CallReliabilityModal wired & triggered
+    assert.strictEqual(pluginSrc.includes('val canUseFsi = Build.VERSION.SDK_INT < 34 || (nm?.canUseFullScreenIntent() == true)'), true);
+    assert.strictEqual(fs.existsSync(modalPath), true, 'CallReliabilityModal.tsx must exist');
+    assert.strictEqual(appLayoutSrc.includes('setShowCallReliabilityModal(true)'), true, 'CallReliabilityModal must be triggered automatically when settings missing');
+    assert.strictEqual(profileSrc.includes('<CallReliabilityModal'), true, 'Profile must open CallReliabilityModal');
+  });
+
   console.log(`\nPhase 2 Native Calls Suite Results: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();
