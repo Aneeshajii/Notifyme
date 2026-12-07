@@ -1429,7 +1429,7 @@ async function healthCheckHandler(req, res) {
   }
 
   let redisStatus = 'disabled';
-  if (redis && redis.isEnabled) {
+  if (redis && (redis.isEnabled || redis.status !== 'disabled')) {
     try {
       const pong = await withTimeout(redis.ping(), 1500);
       redisStatus = pong === 'PONG' ? 'ok' : 'down';
@@ -1438,11 +1438,15 @@ async function healthCheckHandler(req, res) {
     }
   }
 
+  const fcmService = require('./utils/fcmService');
+  const fcmStatus = fcmService.isConfigured() ? 'configured' : 'disabled';
+
   const healthy = dbStatus === 'ok' && (redisStatus === 'ok' || redisStatus === 'disabled');
   return res.status(healthy ? 200 : 503).json({
     status: healthy ? 'ok' : (dbStatus === 'ok' ? 'degraded' : 'error'),
     db: dbStatus,
     redis: redisStatus,
+    fcm: fcmStatus,
     uptimeSec: Math.floor(process.uptime())
   });
 }

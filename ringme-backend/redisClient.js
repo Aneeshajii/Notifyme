@@ -17,6 +17,7 @@ if (!redisUrl) {
   }
   // Lightweight safe stub compatible with existing `redis.status === 'ready'` checks
   redis = {
+    isEnabled: false,
     status: 'disabled',
     options: { retryStrategy: redisRetryStrategy, maxRetriesPerRequest: 2, enableOfflineQueue: false },
     async get() { return null; },
@@ -42,6 +43,7 @@ if (!redisUrl) {
       return msg.includes('READONLY') || msg.includes('ECONNRESET');
     }
   });
+  redis.isEnabled = true;
 
   redis.on('ready', () => {
     console.log('[Redis] Connected and ready');
