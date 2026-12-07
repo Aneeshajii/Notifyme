@@ -8,13 +8,13 @@
       "developmentClient": true,
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://notifyme-api-staging.onrender.com/api"
+        "EXPO_PUBLIC_API_BASE_URL": "https://getnotifye-api-staging.onrender.com/api"
       }
     },
     "preview": {
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_API_BASE_URL": "https://notifyme-api-staging.onrender.com/api"
+        "EXPO_PUBLIC_API_BASE_URL": "https://getnotifye-api-staging.onrender.com/api"
       },
       "android": {
         "buildType": "apk"
