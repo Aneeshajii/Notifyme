@@ -93,10 +93,10 @@ if (rawRedisUrl) {
     const { createAdapter } = require('@socket.io/redis-adapter');
     let lastAdapterWarnAt = 0;
     const adapterOpts = {
-      connectTimeout: 5000,
+      connectTimeout: 10000,
       retryStrategy: redis._retryStrategy || ((times) => Math.min(times * 200, 5000)),
       maxRetriesPerRequest: null, // Required for ioredis pub/sub mode
-      enableOfflineQueue: false,
+      enableOfflineQueue: true,   // Required so RedisAdapter's initial psubscribe() queues until TCP/TLS connects
     };
     socketPubClient = new Redis(rawRedisUrl, adapterOpts);
     socketSubClient = socketPubClient.duplicate();
