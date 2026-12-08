@@ -10,7 +10,9 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { ApplePressable } from './AppleMotion';
+import { THEME, GOLD_GRADIENT } from '../constants/theme';
 import {
   AndroidCallReliabilityStatus,
   getAndroidCallReliabilityStatus,
@@ -74,7 +76,7 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
         <View style={styles.sheet}>
           <View style={styles.headerRow}>
             <View style={styles.headerIcon}>
-              <Ionicons name="call-outline" size={22} color="#4f46e5" />
+              <Ionicons name="call-outline" size={22} color={THEME.gold} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.title}>Incoming Call Reliability</Text>
@@ -83,7 +85,7 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
               </Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeIconBtn}>
-              <Ionicons name="close" size={22} color="#64748b" />
+              <Ionicons name="close" size={22} color={THEME.textSecondary} />
             </TouchableOpacity>
           </View>
 
@@ -180,8 +182,16 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
             </Text>
           </ScrollView>
 
-          <ApplePressable style={[styles.doneBtn, allCoreReady && styles.doneBtnReady]} onPress={onClose}>
-            <Text style={styles.doneBtnText}>{allCoreReady ? 'All Set — Done' : 'Continue for Now'}</Text>
+          <ApplePressable onPress={onClose} style={{ borderRadius: 14, overflow: 'hidden' }}>
+            {allCoreReady ? (
+              <View style={[styles.doneBtn, styles.doneBtnReady]}>
+                <Text style={styles.doneBtnTextWhite}>All Set — Done</Text>
+              </View>
+            ) : (
+              <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.doneBtn}>
+                <Text style={styles.doneBtnText}>Continue for Now</Text>
+              </LinearGradient>
+            )}
           </ApplePressable>
         </View>
       </View>
@@ -192,13 +202,15 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.72)',
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: '#ffffff',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    backgroundColor: THEME.surface,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderTopWidth: 1,
+    borderColor: THEME.goldBorder,
     padding: 20,
     maxHeight: '86%',
   },
@@ -212,7 +224,9 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 12,
-    backgroundColor: '#eef2ff',
+    backgroundColor: THEME.goldTint,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -220,13 +234,14 @@ const styles = StyleSheet.create({
     padding: 4,
   },
   title: {
-    fontSize: 18,
+    fontFamily: THEME.serifFont,
+    fontSize: 20,
     fontWeight: '700',
-    color: '#0f172a',
+    color: THEME.textPrimary,
   },
   subtitle: {
     fontSize: 13,
-    color: '#475569',
+    color: THEME.textSecondary,
     marginTop: 2,
     lineHeight: 18,
   },
@@ -234,12 +249,12 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   card: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: THEME.surfaceElevated,
     borderRadius: 16,
     padding: 14,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: THEME.borderSubtle,
   },
   cardTop: {
     flexDirection: 'row',
@@ -251,12 +266,12 @@ const styles = StyleSheet.create({
   cardTitle: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#0f172a',
+    color: THEME.textPrimary,
     flex: 1,
   },
   cardDesc: {
     fontSize: 12.5,
-    color: '#475569',
+    color: THEME.textSecondary,
     lineHeight: 18,
   },
   badge: {
@@ -264,55 +279,61 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 999,
   },
-  badgeOk: { backgroundColor: '#dcfce7' },
-  badgeWarn: { backgroundColor: '#fef3c7' },
-  badgeInfo: { backgroundColor: '#e0e7ff' },
+  badgeOk: { backgroundColor: THEME.successTint },
+  badgeWarn: { backgroundColor: THEME.warningTint },
+  badgeInfo: { backgroundColor: THEME.goldTint },
   badgeText: { fontSize: 11, fontWeight: '700' },
-  badgeTextOk: { color: '#166534' },
-  badgeTextWarn: { color: '#92400e' },
-  badgeTextInfo: { color: '#3730a3' },
+  badgeTextOk: { color: THEME.success },
+  badgeTextWarn: { color: THEME.gold },
+  badgeTextInfo: { color: THEME.gold },
   actionBtn: {
     marginTop: 10,
-    backgroundColor: '#4f46e5',
+    backgroundColor: THEME.gold,
     paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
   },
   actionBtnText: {
-    color: '#ffffff',
+    color: THEME.inkOnGold,
     fontSize: 13,
     fontWeight: '700',
   },
   secondaryBtn: {
     marginTop: 10,
-    backgroundColor: '#e2e8f0',
+    backgroundColor: THEME.surface,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
     paddingVertical: 10,
     borderRadius: 10,
     alignItems: 'center',
   },
   secondaryBtnText: {
-    color: '#0f172a',
+    color: THEME.gold,
     fontSize: 13,
     fontWeight: '700',
   },
   footnote: {
     fontSize: 11.5,
-    color: '#64748b',
+    color: THEME.textMuted,
     lineHeight: 16,
     marginTop: 4,
     marginBottom: 8,
   },
   doneBtn: {
-    backgroundColor: '#0f172a',
     paddingVertical: 14,
     borderRadius: 14,
     alignItems: 'center',
   },
   doneBtnReady: {
-    backgroundColor: '#16a34a',
+    backgroundColor: THEME.success,
   },
   doneBtnText: {
-    color: '#ffffff',
+    color: THEME.inkOnGold,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  doneBtnTextWhite: {
+    color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '700',
   },

@@ -9,6 +9,8 @@ import api from '../../services/api';
 import * as SecureStore from 'expo-secure-store';
 import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 import { CallReliabilityModal } from '../../components/CallReliabilityModal';
+import { LinearGradient } from 'expo-linear-gradient';
+import { THEME, GOLD_GRADIENT, CARD_SHADOW } from '../../constants/theme';
 
 export default function ProfileScreen() {
   const { user, logout, refreshUserData } = useAuth();
@@ -88,42 +90,43 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
+      <LinearGradient
+        colors={['rgba(246, 211, 101, 0.10)', 'rgba(11, 11, 14, 0)']}
+        style={styles.ambientGlow}
+        pointerEvents="none"
+      />
       <LiquidScreen>
         <View style={styles.header}>
         <Text style={styles.headerTitle}>Profile</Text>
       </View>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
-        
-
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
 
         <View style={styles.profileCard}>
-          <View style={styles.avatar}>
+          <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.avatar}>
             <Text style={styles.avatarText}>{user?.name?.[0]?.toUpperCase()}</Text>
-          </View>
+          </LinearGradient>
           <Text style={styles.name}>{user?.name}</Text>
           <Text style={styles.email}>{user?.email}</Text>
         </View>
 
-
-
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>BILLING & PLAN</Text>
-          
+
           <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/subscriptions')} activeScale={0.98}>
             <View style={styles.menuIconBox}>
-              <Ionicons name="card-outline" size={20} color="#0f172a" />
+              <Ionicons name="card-outline" size={20} color={THEME.gold} />
             </View>
             <Text style={styles.menuText}>Subscription Plan</Text>
             <View style={styles.planStatusBox}>
               <Text style={styles.planStatusText}>{user?.isPremium ? 'Pro' : 'Basic'}</Text>
             </View>
-            <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
+            <Ionicons name="chevron-forward" size={18} color={THEME.textMuted} />
           </ApplePressable>
         </View>
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>SETTINGS & SUPPORT</Text>
-          
+
           {Platform.OS === 'android' && (
             <ApplePressable
               style={styles.menuItem}
@@ -131,40 +134,40 @@ export default function ProfileScreen() {
               activeScale={0.98}
             >
               <View style={styles.menuIconBox}>
-                <Ionicons name="notifications-outline" size={20} color="#0f172a" />
+                <Ionicons name="notifications-outline" size={20} color={THEME.gold} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.menuText}>Incoming Call Reliability</Text>
-                <Text style={{ fontSize: 11, color: '#64748b', marginTop: 1 }}>Lock-screen calls, battery & OEM autostart</Text>
+                <Text style={{ fontSize: 11.5, color: THEME.textSecondary, marginTop: 2 }}>Lock-screen calls, battery & OEM autostart</Text>
               </View>
-              <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
+              <Ionicons name="chevron-forward" size={18} color={THEME.textMuted} />
             </ApplePressable>
           )}
 
           <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/privacy')} activeScale={0.98}>
             <View style={styles.menuIconBox}>
-              <Ionicons name="shield-outline" size={20} color="#0f172a" />
+              <Ionicons name="shield-outline" size={20} color={THEME.gold} />
             </View>
             <Text style={styles.menuText}>Privacy Center</Text>
-            <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
+            <Ionicons name="chevron-forward" size={18} color={THEME.textMuted} />
           </ApplePressable>
 
           <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/about')} activeScale={0.98}>
             <View style={styles.menuIconBox}>
-              <Ionicons name="information-circle-outline" size={20} color="#0f172a" />
+              <Ionicons name="information-circle-outline" size={20} color={THEME.gold} />
             </View>
             <Text style={styles.menuText}>About Us</Text>
-            <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
+            <Ionicons name="chevron-forward" size={18} color={THEME.textMuted} />
           </ApplePressable>
-          
+
           <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/support')} activeScale={0.98}>
             <View style={styles.menuIconBox}>
-              <Ionicons name="help-circle-outline" size={20} color="#0f172a" />
+              <Ionicons name="help-circle-outline" size={20} color={THEME.gold} />
             </View>
             <Text style={styles.menuText}>Support Center</Text>
-            <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
+            <Ionicons name="chevron-forward" size={18} color={THEME.textMuted} />
           </ApplePressable>
-          
+
           <ApplePressable
             style={styles.menuItem}
             onPress={() => {
@@ -178,28 +181,28 @@ export default function ProfileScreen() {
             activeScale={0.98}
           >
             <View style={styles.menuIconBox}>
-              <Ionicons name="at-outline" size={20} color="#0f172a" />
+              <Ionicons name="at-outline" size={20} color={THEME.gold} />
             </View>
             <Text style={styles.menuText}>Change Email Address</Text>
-            <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
+            <Ionicons name="chevron-forward" size={18} color={THEME.textMuted} />
           </ApplePressable>
 
           <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/contact?from=profile')} activeScale={0.98}>
             <View style={styles.menuIconBox}>
-              <Ionicons name="mail-outline" size={20} color="#0f172a" />
+              <Ionicons name="mail-outline" size={20} color={THEME.gold} />
             </View>
             <Text style={styles.menuText}>Contact Us</Text>
-            <Ionicons name="chevron-forward" size={20} color="#cbd5e1" />
+            <Ionicons name="chevron-forward" size={18} color={THEME.textMuted} />
           </ApplePressable>
         </View>
 
         <ApplePressable style={styles.logoutBtn} onPress={handleLogout} activeScale={0.97}>
-          <Ionicons name="log-out-outline" size={20} color="#ef4444" />
+          <Ionicons name="log-out-outline" size={20} color={THEME.danger} />
           <Text style={styles.logoutText}>Log Out</Text>
         </ApplePressable>
 
         <ApplePressable style={styles.deleteBtn} onPress={handleDeleteAccount} activeScale={0.97}>
-          <Ionicons name="trash-outline" size={18} color="#94a3b8" />
+          <Ionicons name="trash-outline" size={18} color={THEME.textMuted} />
           <Text style={styles.deleteText}>Delete Account</Text>
         </ApplePressable>
         <View style={{ height: 120 }} />
@@ -353,7 +356,7 @@ export default function ProfileScreen() {
                   <Text style={styles.resendCodeText}>No password? Send code to current email</Text>
                 </ApplePressable>
                 <ApplePressable
-                  style={[styles.confirmDeleteBtn, { backgroundColor: '#4f46e5' }, (!newEmail.trim() || emailBusy) && styles.confirmDeleteBtnDisabled]}
+                  style={[styles.confirmDeleteBtn, { backgroundColor: THEME.goldDark }, (!newEmail.trim() || emailBusy) && styles.confirmDeleteBtnDisabled]}
                   disabled={!newEmail.trim() || emailBusy}
                   onPress={async () => {
                     setEmailBusy(true);
@@ -372,7 +375,7 @@ export default function ProfileScreen() {
                     }
                   }}
                 >
-                  {emailBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.confirmDeleteBtnText}>Send Code to New Email</Text>}
+                  {emailBusy ? <ActivityIndicator color={THEME.inkOnGold} /> : <Text style={[styles.confirmDeleteBtnText, { color: THEME.inkOnGold }]}>Send Code to New Email</Text>}
                 </ApplePressable>
               </>
             ) : (
@@ -380,7 +383,7 @@ export default function ProfileScreen() {
                 <TextInput
                   style={styles.deleteOtpInput}
                   placeholder="000000"
-                  placeholderTextColor="#cbd5e1"
+                  placeholderTextColor={THEME.textMuted}
                   keyboardType="number-pad"
                   maxLength={6}
                   value={newEmailOtp}
@@ -388,7 +391,7 @@ export default function ProfileScreen() {
                   editable={!emailBusy}
                 />
                 <ApplePressable
-                  style={[styles.confirmDeleteBtn, { backgroundColor: '#10b981' }, (newEmailOtp.trim().length < 6 || emailBusy) && styles.confirmDeleteBtnDisabled]}
+                  style={[styles.confirmDeleteBtn, { backgroundColor: THEME.goldDark }, (newEmailOtp.trim().length < 6 || emailBusy) && styles.confirmDeleteBtnDisabled]}
                   disabled={newEmailOtp.trim().length < 6 || emailBusy}
                   onPress={async () => {
                     setEmailBusy(true);
@@ -411,7 +414,7 @@ export default function ProfileScreen() {
                     }
                   }}
                 >
-                  {emailBusy ? <ActivityIndicator color="#fff" /> : <Text style={styles.confirmDeleteBtnText}>Confirm New Email</Text>}
+                  {emailBusy ? <ActivityIndicator color={THEME.inkOnGold} /> : <Text style={[styles.confirmDeleteBtnText, { color: THEME.inkOnGold }]}>Confirm New Email</Text>}
                 </ApplePressable>
               </>
             )}
@@ -436,130 +439,113 @@ export default function ProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
-  header: { paddingHorizontal: 24, paddingVertical: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
-  headerTitle: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
-  scrollContent: { padding: 24, paddingBottom: 130 },
-  profileCard: { 
-    alignItems: 'center', 
-    backgroundColor: '#fff', 
-    padding: 24, 
-    borderRadius: 24, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    borderWidth: 1, 
-    borderColor: '#e2e8f0', 
-    marginBottom: 24, 
-    shadowColor: '#0f172a', 
-    shadowOffset: { width: 0, height: 8 }, 
-    shadowOpacity: 0.04, 
-    shadowRadius: 16, 
-    elevation: 2 
+  container: { flex: 1, backgroundColor: THEME.bg },
+  ambientGlow: { position: 'absolute', top: 0, left: 0, right: 0, height: 240 },
+  header: { paddingHorizontal: 22, paddingTop: 14, paddingBottom: 14 },
+  headerTitle: { fontFamily: THEME.serifFont, fontSize: 30, fontWeight: '700', color: THEME.textPrimary },
+  scrollContent: { padding: 22, paddingBottom: 130 },
+  profileCard: {
+    alignItems: 'center',
+    backgroundColor: THEME.surface,
+    padding: 24,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+    marginBottom: 26,
+    ...CARD_SHADOW,
   },
-  avatar: { width: 80, height: 80, borderRadius: 40, backgroundColor: '#e0e7ff', justifyContent: 'center', alignItems: 'center', marginBottom: 16 },
-  avatarText: { fontSize: 32, fontWeight: '700', color: '#4f46e5' },
-  name: { fontSize: 22, fontWeight: '700', color: '#0f172a', marginBottom: 4 },
-  email: { fontSize: 15, color: '#64748b', marginBottom: 12 },
-  premiumBadge: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fef3c7', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, gap: 4 },
-  premiumText: { color: '#d97706', fontSize: 12, fontWeight: '700' },
+  avatar: { width: 78, height: 78, borderRadius: 39, justifyContent: 'center', alignItems: 'center', marginBottom: 14 },
+  avatarText: { fontFamily: THEME.serifFont, fontSize: 32, fontWeight: '700', color: THEME.inkOnGold },
+  name: { fontFamily: THEME.serifFont, fontSize: 22, fontWeight: '700', color: THEME.textPrimary, marginBottom: 4 },
+  email: { fontSize: 14.5, color: THEME.textSecondary, marginBottom: 4 },
+  premiumBadge: { flexDirection: 'row', alignItems: 'center', backgroundColor: THEME.goldTint, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, gap: 4 },
+  premiumText: { color: THEME.gold, fontSize: 12, fontWeight: '700' },
   section: { marginBottom: 24 },
-  sectionTitle: { fontSize: 12, fontWeight: '700', color: '#94a3b8', letterSpacing: 1, marginBottom: 12, marginLeft: 8 },
-  menuItem: { 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    backgroundColor: '#fff', 
-    padding: 16, 
-    borderRadius: 18, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    marginBottom: 8, 
-    borderWidth: 1, 
-    borderColor: '#e2e8f0',
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.02,
-    shadowRadius: 8,
-    elevation: 1
+  sectionTitle: { fontSize: 11.5, fontWeight: '700', color: THEME.goldDark, letterSpacing: 1.4, marginBottom: 12, marginLeft: 6 },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.surface,
+    padding: 16,
+    borderRadius: 18,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
   },
-  menuIconBox: { 
-    width: 40, 
-    height: 40, 
-    borderRadius: 12, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    backgroundColor: '#f1f5f9', 
-    justifyContent: 'center', 
-    alignItems: 'center', 
-    marginRight: 16 
+  menuIconBox: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: THEME.goldTint,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 14,
   },
-  menuText: { flex: 1, fontSize: 16, fontWeight: '600', color: '#0f172a' },
-  planStatusBox: { 
-    backgroundColor: '#f1f5f9', 
-    paddingHorizontal: 10, 
-    paddingVertical: 4, 
-    borderRadius: 8, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    marginRight: 12 
+  menuText: { flex: 1, fontSize: 15.5, fontWeight: '600', color: THEME.textPrimary },
+  planStatusBox: {
+    backgroundColor: THEME.goldTintStrong,
+    borderWidth: 1,
+    borderColor: THEME.goldBorderStrong,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    marginRight: 10,
   },
-  planStatusText: { fontSize: 12, fontWeight: '700', color: '#64748b' },
-  logoutBtn: { 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    justifyContent: 'center', 
-    backgroundColor: '#fff', 
-    padding: 16, 
-    borderRadius: 18, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    marginTop: 16, 
-    borderWidth: 1, 
-    borderColor: '#fecaca', 
-    shadowColor: '#ef4444', 
-    shadowOffset: { width: 0, height: 4 }, 
-    shadowOpacity: 0.04, 
-    shadowRadius: 8, 
-    elevation: 1 
+  planStatusText: { fontSize: 12, fontWeight: '700', color: THEME.gold },
+  logoutBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: THEME.dangerTint,
+    padding: 16,
+    borderRadius: 18,
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.3)',
   },
-  logoutText: { color: '#ef4444', fontSize: 16, fontWeight: '600', marginLeft: 8 },
+  logoutText: { color: THEME.danger, fontSize: 16, fontWeight: '700', marginLeft: 8 },
   deleteBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 14, marginTop: 8 },
-  deleteText: { color: '#94a3b8', fontSize: 14, fontWeight: '500', marginLeft: 6 },
+  deleteText: { color: THEME.textMuted, fontSize: 14, fontWeight: '500', marginLeft: 6 },
 
-  // Delete Account Confirmation Modal Styles
   deleteModalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.6)',
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
     justifyContent: 'flex-end',
   },
   deleteModalCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: THEME.surface,
     borderTopLeftRadius: 32,
     borderTopRightRadius: 32,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    padding: 28,
+    borderTopWidth: 1,
+    borderColor: THEME.goldBorder,
+    padding: 26,
     paddingBottom: Platform.OS === 'ios' ? 44 : 28,
     alignItems: 'center',
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: -8 },
-    shadowOpacity: 0.1,
-    shadowRadius: 20,
-    elevation: 8,
   },
   deleteWarningIconBox: {
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: '#fee2e2',
+    backgroundColor: THEME.dangerTint,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.35)',
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 16,
   },
   deleteModalTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontFamily: THEME.serifFont,
+    fontSize: 22,
+    fontWeight: '700',
+    color: THEME.textPrimary,
     marginBottom: 8,
     textAlign: 'center',
-    letterSpacing: -0.3,
   },
   deleteModalSubtitle: {
     fontSize: 14,
-    color: '#64748b',
+    color: THEME.textSecondary,
     textAlign: 'center',
     lineHeight: 20,
     marginBottom: 16,
@@ -568,42 +554,42 @@ const styles = StyleSheet.create({
   deleteEmailBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f1f5f9',
+    backgroundColor: THEME.surfaceElevated,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 20,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
     gap: 6,
     marginBottom: 20,
   },
   deleteEmailText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#334155',
+    color: THEME.textPrimary,
   },
   deleteOtpInput: {
     width: '100%',
-    backgroundColor: '#f8fafc',
-    borderWidth: 2,
-    borderColor: '#cbd5e1',
+    backgroundColor: THEME.surfaceElevated,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
     borderRadius: 16,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
     paddingVertical: 14,
-    fontSize: 28,
+    fontSize: 26,
     fontWeight: '800',
     letterSpacing: 10,
     textAlign: 'center',
-    color: '#0f172a',
+    color: THEME.textPrimary,
     marginBottom: 12,
   },
   resendCodeBtn: {
     paddingVertical: 8,
     paddingHorizontal: 12,
-    marginBottom: 20,
+    marginBottom: 16,
   },
   resendCodeText: {
     fontSize: 14,
-    color: '#4f46e5',
+    color: THEME.gold,
     fontWeight: '600',
   },
   confirmDeleteBtn: {
@@ -611,35 +597,30 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#dc2626',
+    backgroundColor: THEME.danger,
     paddingVertical: 16,
-    borderRadius: 16,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    borderRadius: 14,
     marginBottom: 12,
-    shadowColor: '#dc2626',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
-    elevation: 2,
   },
   confirmDeleteBtnDisabled: {
-    backgroundColor: '#fca5a5',
-    shadowOpacity: 0,
+    opacity: 0.45,
   },
   confirmDeleteBtnText: {
     color: '#ffffff',
-    fontSize: 16,
+    fontSize: 15.5,
     fontWeight: '700',
   },
   cancelDeleteBtn: {
     width: '100%',
     paddingVertical: 14,
-    borderRadius: 16,
+    borderRadius: 14,
     alignItems: 'center',
-    backgroundColor: '#f1f5f9',
+    backgroundColor: THEME.surfaceElevated,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
   },
   cancelDeleteBtnText: {
-    color: '#475569',
+    color: THEME.textSecondary,
     fontSize: 15,
     fontWeight: '600',
   },

@@ -15,6 +15,7 @@ import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-si
 import * as AuthSession from 'expo-auth-session';
 import api from '../../services/api';
 import * as SecureStore from 'expo-secure-store';
+import { THEME, GOLD_GRADIENT, CARD_SHADOW, GOLD_GLOW_SHADOW } from '../../constants/theme';
 
 const GOOGLE_WEB_CLIENT_ID = '908105327441-30fotv2b3e8omgono9r41gjqrq4dvo0u.apps.googleusercontent.com';
 
@@ -209,25 +210,43 @@ export default function LoginScreen() {
   return (
     <View style={styles.container}>
       <StatusBar style="light" />
+      <LinearGradient
+        colors={['rgba(246, 211, 101, 0.14)', 'rgba(212, 175, 55, 0.04)', 'rgba(11, 11, 14, 0)']}
+        locations={[0, 0.35, 0.75]}
+        style={styles.ambientGlow}
+        pointerEvents="none"
+      />
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.inner}>
         <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
 
           <View style={styles.logoContainer}>
-            <Image
-              source={require('../../assets/logo.png')}
-              style={styles.brandLogo}
-              resizeMode="contain"
-            />
-            <Text style={styles.brandTagline}>We Simplify your daily lyf</Text>
+            <Text style={styles.brandWordmark}>GetNotifye</Text>
+            <Text style={styles.brandTagline}>WE SIMPLIFY YOUR DAILY LYF</Text>
           </View>
 
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>
-              {isForgotPassword ? (isResetOtp ? 'New Password' : 'Reset Password') : isOtp ? 'Verify Email' : isRegister ? 'Create Account' : 'Login to continue'}
-            </Text>
-            <Text style={styles.cardSubtitle}>
-              {isForgotPassword ? (isResetOtp ? `Enter the 6-digit code sent to ${email} and choose your new password.` : 'Enter your email address to receive a 6-digit verification code.') : isOtp ? 'We sent a 6-digit code to your email' : isRegister ? 'Join GetNotifye today' : 'Please log in to use this feature and manage your GetNotifye account.'}
-            </Text>
+            {(isForgotPassword || isOtp || isRegister) && (
+              <>
+                <Text style={styles.cardTitle}>
+                  {isForgotPassword
+                    ? isResetOtp
+                      ? 'New Password'
+                      : 'Reset Password'
+                    : isOtp
+                    ? 'Verify Email'
+                    : 'Create Account'}
+                </Text>
+                <Text style={styles.cardSubtitle}>
+                  {isForgotPassword
+                    ? isResetOtp
+                      ? `Enter the 6-digit code sent to ${email} and choose your new password.`
+                      : 'Enter your email address to receive a 6-digit verification code.'
+                    : isOtp
+                    ? 'We sent a 6-digit code to your email'
+                    : 'Join GetNotifye today'}
+                </Text>
+              </>
+            )}
 
             {isForgotPassword ? (
               isResetOtp ? (
@@ -235,7 +254,7 @@ export default function LoginScreen() {
                   <TextInput
                     style={[styles.input, { letterSpacing: 4, textAlign: 'center', fontSize: 18, fontWeight: '700' }]}
                     placeholder="6-digit Code"
-                    placeholderTextColor="#64748b"
+                    placeholderTextColor={THEME.textSecondary}
                     value={resetOtp}
                     onChangeText={setResetOtp}
                     keyboardType="number-pad"
@@ -245,31 +264,34 @@ export default function LoginScreen() {
                   <TextInput
                     style={styles.input}
                     placeholder="New Password (10-128 chars)"
-                    placeholderTextColor="#64748b"
+                    placeholderTextColor={THEME.textSecondary}
                     value={newPassword}
                     onChangeText={setNewPassword}
                     secureTextEntry
                   />
 
-                  <TouchableOpacity 
-                    style={[styles.primaryBtn, { backgroundColor: '#6366f1' }]} 
-                    onPress={handleResetPassword} 
+                  <TouchableOpacity
+                    style={styles.primaryBtnWrap}
+                    onPress={handleResetPassword}
                     disabled={isLoading}
+                    activeOpacity={0.88}
                   >
-                    {isLoading ? (
-                      <ActivityIndicator color="white" />
-                    ) : (
-                      <Text style={styles.primaryBtnText}>Reset Password</Text>
-                    )}
+                    <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.primaryBtn}>
+                      {isLoading ? (
+                        <ActivityIndicator color={THEME.inkOnGold} />
+                      ) : (
+                        <Text style={styles.primaryBtnText}>Reset Password</Text>
+                      )}
+                    </LinearGradient>
                   </TouchableOpacity>
 
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between', width: '100%', marginTop: 14 }}>
                     <TouchableOpacity onPress={handleSendResetCode} disabled={isLoading}>
-                      <Text style={{ color: '#94a3b8', fontSize: 13 }}>Resend Code</Text>
+                      <Text style={{ color: THEME.textSecondary, fontSize: 13 }}>Resend Code</Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity onPress={() => { setIsForgotPassword(false); setIsResetOtp(false); }}>
-                      <Text style={{ color: '#818cf8', fontSize: 13, fontWeight: '700' }}>Back to Sign In</Text>
+                      <Text style={{ color: THEME.gold, fontSize: 13, fontWeight: '700' }}>Back to Sign In</Text>
                     </TouchableOpacity>
                   </View>
                 </>
@@ -278,23 +300,26 @@ export default function LoginScreen() {
                   <TextInput
                     style={styles.input}
                     placeholder="Email Address"
-                    placeholderTextColor="#64748b"
+                    placeholderTextColor={THEME.textSecondary}
                     value={email}
                     onChangeText={setEmail}
                     keyboardType="email-address"
                     autoCapitalize="none"
                   />
 
-                  <TouchableOpacity 
-                    style={[styles.primaryBtn, { backgroundColor: '#6366f1' }]} 
-                    onPress={handleSendResetCode} 
+                  <TouchableOpacity
+                    style={styles.primaryBtnWrap}
+                    onPress={handleSendResetCode}
                     disabled={isLoading}
+                    activeOpacity={0.88}
                   >
-                    {isLoading ? (
-                      <ActivityIndicator color="white" />
-                    ) : (
-                      <Text style={styles.primaryBtnText}>Send Reset Code</Text>
-                    )}
+                    <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.primaryBtn}>
+                      {isLoading ? (
+                        <ActivityIndicator color={THEME.inkOnGold} />
+                      ) : (
+                        <Text style={styles.primaryBtnText}>Send Reset Code</Text>
+                      )}
+                    </LinearGradient>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -312,7 +337,7 @@ export default function LoginScreen() {
                 <TextInput
                   style={[styles.input, { letterSpacing: 6, textAlign: 'center', fontSize: 20, fontWeight: '700' }]}
                   placeholder="6-digit OTP"
-                  placeholderTextColor="#64748b"
+                  placeholderTextColor={THEME.textSecondary}
                   value={otpCode}
                   onChangeText={setOtpCode}
                   keyboardType="number-pad"
@@ -320,15 +345,18 @@ export default function LoginScreen() {
                 />
 
                 <TouchableOpacity
-                  style={[styles.primaryBtn, { backgroundColor: '#6366f1' }]}
+                  style={styles.primaryBtnWrap}
                   onPress={handleVerifyRegistrationOtp}
                   disabled={isLoading}
+                  activeOpacity={0.88}
                 >
-                  {isLoading ? (
-                    <ActivityIndicator color="white" />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>Verify & Create Account</Text>
-                  )}
+                  <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.primaryBtn}>
+                    {isLoading ? (
+                      <ActivityIndicator color={THEME.inkOnGold} />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>Verify & Create Account</Text>
+                    )}
+                  </LinearGradient>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -347,7 +375,7 @@ export default function LoginScreen() {
                     <TextInput
                       style={styles.input}
                       placeholder="First Name"
-                      placeholderTextColor="#64748b"
+                      placeholderTextColor={THEME.textSecondary}
                       value={name}
                       onChangeText={setName}
                       autoCapitalize="words"
@@ -355,7 +383,7 @@ export default function LoginScreen() {
                     <TextInput
                       style={styles.input}
                       placeholder="Last Name"
-                      placeholderTextColor="#64748b"
+                      placeholderTextColor={THEME.textSecondary}
                       value={lastName}
                       onChangeText={setLastName}
                       autoCapitalize="words"
@@ -366,7 +394,7 @@ export default function LoginScreen() {
                 <TextInput
                   style={styles.input}
                   placeholder="Email Address"
-                  placeholderTextColor="#64748b"
+                  placeholderTextColor={THEME.textSecondary}
                   value={email}
                   onChangeText={setEmail}
                   keyboardType="email-address"
@@ -376,7 +404,7 @@ export default function LoginScreen() {
                 <TextInput
                   style={styles.input}
                   placeholder={isRegister ? 'Password (10-128 chars)' : 'Password'}
-                  placeholderTextColor="#64748b"
+                  placeholderTextColor={THEME.textSecondary}
                   value={password}
                   onChangeText={setPassword}
                   secureTextEntry
@@ -384,32 +412,35 @@ export default function LoginScreen() {
 
                 {!isRegister && (
                   <TouchableOpacity
-                    style={{ alignSelf: 'flex-end', marginTop: -4, marginBottom: 12 }}
+                    style={styles.forgotWrap}
                     onPress={() => {
                       setIsForgotPassword(true);
                       setIsResetOtp(false);
                       setIsRegister(false);
                     }}
                   >
-                    <Text style={{ color: '#818cf8', fontSize: 13, fontWeight: '600' }}>Forgot Password?</Text>
+                    <Text style={styles.forgotText}>Forgot Password?</Text>
                   </TouchableOpacity>
                 )}
 
-                <TouchableOpacity 
-                  style={[styles.primaryBtn, { backgroundColor: '#6366f1' }]} 
-                  onPress={handleEmailAuth} 
+                <TouchableOpacity
+                  style={styles.primaryBtnWrap}
+                  onPress={handleEmailAuth}
                   disabled={isLoading}
+                  activeOpacity={0.88}
                 >
-                  {isLoading ? (
-                    <ActivityIndicator color="white" />
-                  ) : (
-                    <Text style={styles.primaryBtnText}>{isRegister ? 'Create Account' : 'Sign In'}</Text>
-                  )}
+                  <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.primaryBtn}>
+                    {isLoading ? (
+                      <ActivityIndicator color={THEME.inkOnGold} />
+                    ) : (
+                      <Text style={styles.primaryBtnText}>{isRegister ? 'Create Account' : 'Sign In'}</Text>
+                    )}
+                  </LinearGradient>
                 </TouchableOpacity>
 
                 <View style={styles.divider}>
                   <View style={styles.dividerLine} />
-                  <Text style={styles.dividerText}>OR</Text>
+                  <Text style={styles.dividerText}>or</Text>
                   <View style={styles.dividerLine} />
                 </View>
 
@@ -417,18 +448,19 @@ export default function LoginScreen() {
                   <AppleAuthentication.AppleAuthenticationButton
                     buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}
                     buttonStyle={AppleAuthentication.AppleAuthenticationButtonStyle.WHITE}
-                    cornerRadius={12}
+                    cornerRadius={14}
                     style={styles.appleBtn}
                     onPress={onAppleBtnPress}
                   />
                 )}
 
-                <TouchableOpacity 
-                  style={styles.googleBtn} 
+                <TouchableOpacity
+                  style={styles.googleBtn}
                   onPress={onGoogleBtnPress}
                   disabled={isLoading}
+                  activeOpacity={0.85}
                 >
-                  <Ionicons name="logo-google" size={20} color="#ffffff" />
+                  <Ionicons name="logo-google" size={18} color={THEME.gold} />
                   <Text style={styles.googleBtnText}>Continue with Google</Text>
                 </TouchableOpacity>
 
@@ -437,8 +469,8 @@ export default function LoginScreen() {
                   onPress={() => setIsRegister(!isRegister)}
                 >
                   <Text style={styles.switchText}>
-                    {isRegister ? 'Already have an account? ' : "Don't have an account? "}
-                    <Text style={styles.switchLink}>{isRegister ? 'Sign In' : 'Sign Up'}</Text>
+                    {isRegister ? 'Already have an account? ' : 'New here? '}
+                    <Text style={styles.switchLink}>{isRegister ? 'Sign In' : 'Create Account'}</Text>
                   </Text>
                 </TouchableOpacity>
               </>
@@ -451,56 +483,97 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#05070a' },
+  container: { flex: 1, backgroundColor: THEME.bg },
+  ambientGlow: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 360,
+  },
   inner: { flex: 1 },
-  scroll: { flexGrow: 1, justifyContent: 'center', padding: 20 },
-  logoContainer: { alignItems: 'center', marginBottom: 26 },
-  brandLogo: { width: 220, height: 60 },
+  scroll: { flexGrow: 1, justifyContent: 'center', padding: 22, paddingVertical: 36 },
+  logoContainer: { alignItems: 'center', marginBottom: 32 },
+  brandWordmark: {
+    fontFamily: THEME.serifFont,
+    fontSize: 38,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+    letterSpacing: -0.6,
+  },
   brandTagline: {
-    color: '#94a3b8',
-    fontSize: 13.5,
-    fontStyle: 'italic',
+    color: THEME.goldDark,
+    fontSize: 11.5,
     fontWeight: '600',
     marginTop: 8,
-    letterSpacing: 0.5,
+    letterSpacing: 3.1,
+    textAlign: 'center',
   },
   card: {
-    backgroundColor: '#0e1422',
+    backgroundColor: THEME.surface,
     borderRadius: 24,
-    padding: 26,
+    padding: 24,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 25 },
-    shadowOpacity: 0.35,
-    shadowRadius: 50,
-    elevation: 12,
+    borderColor: THEME.goldBorder,
+    ...CARD_SHADOW,
     alignItems: 'center',
   },
-  cardTitle: { fontSize: 22, fontWeight: '700', color: '#ffffff', marginBottom: 8, textAlign: 'center' },
-  cardSubtitle: { fontSize: 13.5, color: '#94a3b8', marginBottom: 22, textAlign: 'center', paddingHorizontal: 6, lineHeight: 19 },
+  cardTitle: {
+    fontFamily: THEME.serifFont,
+    fontSize: 22,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+    marginBottom: 6,
+    textAlign: 'center',
+  },
+  cardSubtitle: {
+    fontSize: 13.5,
+    color: THEME.textSecondary,
+    marginBottom: 20,
+    textAlign: 'center',
+    paddingHorizontal: 6,
+    lineHeight: 19,
+  },
   input: {
     width: '100%',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
-    borderRadius: 12,
-    padding: 13,
+    borderColor: THEME.borderSubtle,
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     fontSize: 15,
-    color: '#ffffff',
-    backgroundColor: '#182133',
-    marginBottom: 12,
+    color: THEME.textPrimary,
+    backgroundColor: THEME.surfaceElevated,
+    marginBottom: 14,
+  },
+  forgotWrap: {
+    alignSelf: 'flex-end',
+    marginTop: -2,
+    marginBottom: 16,
+  },
+  forgotText: {
+    color: THEME.goldDark,
+    fontSize: 13,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
+  primaryBtnWrap: {
+    width: '100%',
+    borderRadius: 14,
+    overflow: 'hidden',
+    ...GOLD_GLOW_SHADOW,
   },
   primaryBtn: {
     width: '100%',
-    borderRadius: 12,
-    padding: 13,
+    borderRadius: 14,
+    paddingVertical: 15,
     alignItems: 'center',
-    marginTop: 4,
+    justifyContent: 'center',
   },
-  primaryBtnText: { color: '#ffffff', fontSize: 15, fontWeight: '700' },
-  divider: { flexDirection: 'row', alignItems: 'center', marginVertical: 16 },
-  dividerLine: { flex: 1, height: 1, backgroundColor: 'rgba(255, 255, 255, 0.1)' },
-  dividerText: { marginHorizontal: 12, color: '#64748b', fontSize: 13, fontWeight: '600' },
+  primaryBtnText: { color: THEME.inkOnGold, fontSize: 16, fontWeight: '700' },
+  divider: { flexDirection: 'row', alignItems: 'center', marginVertical: 18, width: '100%' },
+  dividerLine: { flex: 1, height: 1, backgroundColor: THEME.borderSubtle },
+  dividerText: { marginHorizontal: 14, color: THEME.textSecondary, fontSize: 13, fontWeight: '500' },
   appleBtn: {
     width: '100%',
     height: 48,
@@ -512,14 +585,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-    backgroundColor: '#182133',
-    borderRadius: 12,
-    padding: 13,
-    marginBottom: 16,
+    borderColor: THEME.borderLight,
+    backgroundColor: THEME.surfaceElevated,
+    borderRadius: 14,
+    paddingVertical: 14,
+    marginBottom: 14,
   },
-  googleBtnText: { color: '#ffffff', fontSize: 15, fontWeight: '600', marginLeft: 10 },
-  switchBtn: { alignItems: 'center', paddingVertical: 8 },
-  switchText: { fontSize: 14, color: '#94a3b8' },
-  switchLink: { color: '#818cf8', fontWeight: '700' },
+  googleBtnText: { color: THEME.textPrimary, fontSize: 15, fontWeight: '600', marginLeft: 10 },
+  switchBtn: { alignItems: 'center', paddingVertical: 6 },
+  switchText: { fontSize: 13.5, color: THEME.textSecondary },
+  switchLink: { color: THEME.gold, fontWeight: '700' },
 });

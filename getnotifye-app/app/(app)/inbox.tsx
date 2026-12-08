@@ -13,6 +13,8 @@ import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import { ApplePressable } from '../../components/AppleMotion';
 import { setActiveConversationId } from '../../services/notifications';
+import { THEME, GOLD_GRADIENT } from '../../constants/theme';
+import { LinearGradient } from 'expo-linear-gradient';
 
 // Helper for relative time (e.g., "10m ago")
 const getRelativeTime = (dateStr: string) => {
@@ -64,14 +66,14 @@ const ConversationRowItem = memo(({ item, onOpen }: { item: any; onOpen: (c: any
           {item.unread > 0 && <View style={styles.unreadDot} />}
         </View>
         <View style={styles.convAvatar}>
-          <Ionicons name="person" size={24} color="#6366f1" />
+          <Ionicons name="person" size={22} color={THEME.gold} />
         </View>
         <View style={styles.convInfo}>
           <View style={styles.convTop}>
             <Text style={styles.convName} numberOfLines={1}>
               {item.scannerName || item.lastMessage.senderInfo || 'Anonymous Scanner'}
             </Text>
-            <Text style={[styles.convTime, item.unread > 0 && { color: '#007AFF', fontWeight: '600' }]}>
+            <Text style={[styles.convTime, item.unread > 0 && { color: THEME.gold, fontWeight: '600' }]}>
               {getRelativeTime(item.lastMessage.createdAt)}
             </Text>
           </View>
@@ -159,7 +161,7 @@ const MessageBubble = memo(({
                 <Ionicons
                   name={isPlayingThisAudio ? "pause" : "play"}
                   size={18}
-                  color={isOwner ? "#007AFF" : "#ffffff"}
+                  color={isOwner ? THEME.gold : THEME.inkOnGold}
                   style={{ marginLeft: isPlayingThisAudio ? 0 : 2 }}
                 />
               </View>
@@ -189,8 +191,8 @@ const MessageBubble = memo(({
               activeScale={0.96}
             >
               <View style={styles.locationBubble}>
-                <Ionicons name="location" size={20} color="#007AFF" />
-                <Text style={styles.locationText}>View Location</Text>
+                <Ionicons name="location" size={20} color={isOwner ? THEME.inkOnGold : THEME.gold} />
+                <Text style={[styles.locationText, isOwner && { color: THEME.inkOnGold }]}>View Location</Text>
               </View>
             </ApplePressable>
           )}
@@ -206,7 +208,7 @@ const MessageBubble = memo(({
           {formatMessageTime(item.createdAt)}
         </Text>
         {isOwner && (
-          <Ionicons name="checkmark-done" size={14} color="rgba(255, 255, 255, 0.75)" style={{ marginLeft: 3 }} />
+          <Ionicons name="checkmark-done" size={14} color={THEME.inkMutedOnGold} style={{ marginLeft: 3 }} />
         )}
       </View>
     </View>
@@ -734,9 +736,19 @@ export default function InboxScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
+      <LinearGradient
+        colors={['rgba(246, 211, 101, 0.10)', 'rgba(11, 11, 14, 0)']}
+        style={styles.ambientGlow}
+        pointerEvents="none"
+      />
+      <View style={styles.screenHeader}>
+        <Text style={styles.screenTitle}>Messages</Text>
+      </View>
       {conversations.length === 0 ? (
         <View style={styles.emptyBox}>
-          <Text style={styles.emptyEmoji}>💬</Text>
+          <View style={styles.emptyIconCircle}>
+            <Ionicons name="chatbubbles-outline" size={34} color={THEME.gold} />
+          </View>
           <Text style={styles.emptyTitle}>No messages yet</Text>
           <Text style={styles.emptySubtitle}>When someone scans your QR and messages you, it will appear here.</Text>
         </View>
@@ -744,8 +756,8 @@ export default function InboxScreen() {
         <FlatList
           data={conversations}
           keyExtractor={(item) => item.id}
-          contentContainerStyle={{ paddingBottom: 120, paddingTop: 10 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
+          contentContainerStyle={{ paddingBottom: 120, paddingTop: 4 }}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={THEME.gold} />}
           initialNumToRender={10}
           maxToRenderPerBatch={10}
           windowSize={5}
@@ -766,15 +778,15 @@ export default function InboxScreen() {
           <SafeAreaView style={styles.chatContainer} edges={['top', 'bottom']}>
             <View style={styles.chatHeader}>
               <ApplePressable onPress={closeConversation} style={styles.backBtn} activeScale={0.94}>
-                <Ionicons name="chevron-back" size={28} color="#007AFF" />
+                <Ionicons name="chevron-back" size={26} color={THEME.gold} />
                 <Text style={styles.backBtnText}>Back</Text>
               </ApplePressable>
               <View style={styles.chatHeaderInfo}>
-                <Text style={styles.chatName}>{selectedConv.scannerName || selectedConv.lastMessage.senderInfo || 'Anonymous Scanner'}</Text>
+                <Text style={styles.chatName} numberOfLines={1}>{selectedConv.scannerName || selectedConv.lastMessage.senderInfo || 'Anonymous Scanner'}</Text>
                 <Text style={styles.chatTag}>Tag: {selectedConv.tagName}</Text>
               </View>
               <ApplePressable onPress={handleChatOptions} style={styles.chatMenuBtn} activeScale={0.9}>
-                <Ionicons name="ellipsis-horizontal" size={22} color="#0f172a" />
+                <Ionicons name="ellipsis-horizontal" size={22} color={THEME.gold} />
               </ApplePressable>
             </View>
             <KeyboardAvoidingView 
@@ -802,18 +814,18 @@ export default function InboxScreen() {
               />
               <View style={styles.inputBar}>
                 <ApplePressable style={styles.iconBtn} onPress={recording ? stopRecording : startRecording} activeScale={0.88}>
-                  <Ionicons name="mic" size={24} color="#8e8e93" />
+                  <Ionicons name="mic" size={22} color={recording ? THEME.danger : THEME.gold} />
                 </ApplePressable>
                 <ApplePressable style={styles.iconBtn} onPress={pickImage} activeScale={0.88}>
-                  <Ionicons name="image" size={24} color="#8e8e93" />
+                  <Ionicons name="image" size={22} color={THEME.gold} />
                 </ApplePressable>
                 <ApplePressable style={styles.iconBtn} onPress={shareLocation} activeScale={0.88}>
-                  <Ionicons name="location" size={24} color="#8e8e93" />
+                  <Ionicons name="location" size={22} color={THEME.gold} />
                 </ApplePressable>
                 <TextInput
                   style={styles.chatInput}
                   placeholder="Type a message..."
-                  placeholderTextColor="#94a3b8"
+                  placeholderTextColor={THEME.textMuted}
                   value={replyText}
                   onChangeText={setReplyText}
                   multiline
@@ -825,7 +837,7 @@ export default function InboxScreen() {
                   disabled={!replyText.trim() || sending}
                   activeScale={0.9}
                 >
-                  <Ionicons name="arrow-up" size={20} color="white" />
+                  <Ionicons name="arrow-up" size={18} color={!replyText.trim() ? THEME.textMuted : THEME.inkOnGold} />
                 </ApplePressable>
               </View>
             </KeyboardAvoidingView>
@@ -837,77 +849,120 @@ export default function InboxScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#ffffff' }, // Clean white background for iOS lists
-  chatContainer: { flex: 1, backgroundColor: '#ffffff' },
-  emptyBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 40 },
-  emptyEmoji: { fontSize: 56, marginBottom: 16 },
-  emptyTitle: { fontSize: 20, fontWeight: '700', color: '#000', marginBottom: 8 },
-  emptySubtitle: { fontSize: 14, color: '#8e8e93', textAlign: 'center', lineHeight: 20 },
-  
-  convRowPressable: {
-    backgroundColor: '#ffffff',
+  container: { flex: 1, backgroundColor: THEME.bg },
+  ambientGlow: { position: 'absolute', top: 0, left: 0, right: 0, height: 240 },
+  screenHeader: {
+    paddingHorizontal: 22,
+    paddingTop: 14,
+    paddingBottom: 14,
   },
-  convRow: { 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    backgroundColor: '#ffffff', 
-    paddingRight: 20,
-    paddingVertical: 12,
+  screenTitle: {
+    fontFamily: THEME.serifFont,
+    fontSize: 30,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+    letterSpacing: -0.4,
+  },
+  chatContainer: { flex: 1, backgroundColor: THEME.bg },
+  emptyBox: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 40 },
+  emptyIconCircle: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: THEME.surface,
+    borderWidth: 1,
+    borderColor: THEME.goldBorderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 18,
+  },
+  emptyTitle: { fontFamily: THEME.serifFont, fontSize: 22, fontWeight: '700', color: THEME.textPrimary, marginBottom: 8 },
+  emptySubtitle: { fontSize: 14, color: THEME.textSecondary, textAlign: 'center', lineHeight: 20 },
+
+  convRowPressable: {
+    backgroundColor: 'transparent',
+  },
+  convRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.surface,
+    marginHorizontal: 18,
+    marginBottom: 10,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+    paddingRight: 16,
+    paddingVertical: 14,
   },
   unreadIndicatorContainer: {
-    width: 24,
+    width: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
   unreadDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#007AFF', // Standard iOS blue
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: THEME.gold,
   },
-  convAvatar: { 
-    width: 52, 
-    height: 52, 
-    borderRadius: 16, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    backgroundColor: '#f2f2f7', 
-    justifyContent: 'center', 
-    alignItems: 'center', 
-    marginRight: 14 
+  convAvatar: {
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: THEME.goldTint,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 14,
   },
-  convInfo: { 
+  convInfo: {
     flex: 1,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#c6c6c8',
-    paddingBottom: 16,
-    paddingTop: 4,
   },
   convTop: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
-  convName: { fontSize: 16, fontWeight: '600', color: '#000', flex: 1, marginRight: 8, letterSpacing: -0.3 },
-  convTime: { fontSize: 14, color: '#8e8e93' },
-  convPreview: { fontSize: 15, color: '#8e8e93', lineHeight: 20, paddingRight: 20 },
-  
+  convName: { fontSize: 16, fontWeight: '700', color: THEME.textPrimary, flex: 1, marginRight: 8, letterSpacing: -0.2 },
+  convTime: { fontSize: 13, color: THEME.textSecondary },
+  convPreview: { fontSize: 14, color: THEME.textSecondary, lineHeight: 19, paddingRight: 12 },
+
   // Chat View Styles
-  chatHeader: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#ffffff', paddingHorizontal: 8, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#c6c6c8' },
-  backBtn: { flexDirection: 'row', alignItems: 'center', padding: 4 },
-  backBtnText: { fontSize: 17, color: '#007AFF', marginLeft: -4 },
-  chatHeaderInfo: { flex: 1, alignItems: 'center' },
-  chatMenuBtn: { padding: 6, alignItems: 'center', justifyContent: 'center' },
-  chatName: { fontSize: 17, fontWeight: '600', color: '#000' },
-  chatTag: { fontSize: 12, color: '#8e8e93', marginTop: 2 },
-  
-  chatContent: { padding: 16, gap: 12, flexGrow: 1, backgroundColor: '#f2f2f7' },
-  bubble: { 
-    maxWidth: '75%', 
-    borderRadius: 20, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    paddingHorizontal: 16, 
-    paddingVertical: 10 
+  chatHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.surface,
+    paddingHorizontal: 10,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.goldBorder,
   },
-  bubbleScanner: { backgroundColor: '#e5e5ea', alignSelf: 'flex-start', borderBottomLeftRadius: 4 },
-  bubbleOwner: { backgroundColor: '#007AFF', alignSelf: 'flex-end', borderBottomRightRadius: 4 },
-  bubbleText: { fontSize: 16, color: '#000', lineHeight: 22 },
-  bubbleTextOwner: { color: 'white' },
+  backBtn: { flexDirection: 'row', alignItems: 'center', padding: 4 },
+  backBtnText: { fontSize: 16, fontWeight: '600', color: THEME.gold, marginLeft: -2 },
+  chatHeaderInfo: { flex: 1, alignItems: 'center', paddingHorizontal: 8 },
+  chatMenuBtn: { padding: 6, alignItems: 'center', justifyContent: 'center' },
+  chatName: { fontFamily: THEME.serifFont, fontSize: 18, fontWeight: '700', color: THEME.textPrimary },
+  chatTag: { fontSize: 12, color: THEME.goldDark, marginTop: 2, fontWeight: '600' },
+
+  chatContent: { padding: 16, gap: 12, flexGrow: 1, backgroundColor: THEME.bg },
+  bubble: {
+    maxWidth: '78%',
+    borderRadius: 20,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  bubbleScanner: {
+    backgroundColor: THEME.surface,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+    alignSelf: 'flex-start',
+    borderBottomLeftRadius: 4,
+  },
+  bubbleOwner: {
+    backgroundColor: THEME.goldDark,
+    alignSelf: 'flex-end',
+    borderBottomRightRadius: 4,
+  },
+  bubbleText: { fontSize: 15.5, color: THEME.textPrimary, lineHeight: 22 },
+  bubbleTextOwner: { color: THEME.inkOnGold, fontWeight: '500' },
   bubbleTimeRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -916,41 +971,28 @@ const styles = StyleSheet.create({
     marginTop: 4,
     marginLeft: 14,
   },
-  bubbleTimeRowScanner: {
-    justifyContent: 'flex-end',
+  bubbleTimeRowScanner: { justifyContent: 'flex-end' },
+  bubbleTimeRowOwner: { justifyContent: 'flex-end' },
+  bubbleTimeText: { fontSize: 11, lineHeight: 13 },
+  bubbleTimeTextScanner: { color: THEME.textMuted },
+  bubbleTimeTextOwner: { color: THEME.inkMutedOnGold },
+  bubbleImage: {
+    width: 200,
+    height: 200,
+    borderRadius: 16,
+    marginBottom: 4,
+    resizeMode: 'cover',
   },
-  bubbleTimeRowOwner: {
-    justifyContent: 'flex-end',
+  locationBubble: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(246, 211, 101, 0.14)',
+    padding: 8,
+    borderRadius: 12,
+    gap: 6,
+    marginBottom: 4,
   },
-  bubbleTimeText: {
-    fontSize: 11,
-    lineHeight: 13,
-  },
-  bubbleTimeTextScanner: {
-    color: '#8e8e93',
-  },
-  bubbleTimeTextOwner: {
-    color: 'rgba(255, 255, 255, 0.75)',
-  },
-  bubbleImage: { 
-    width: 200, 
-    height: 200, 
-    borderRadius: 16, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    marginBottom: 4, 
-    resizeMode: 'cover' 
-  },
-  locationBubble: { 
-    flexDirection: 'row', 
-    alignItems: 'center', 
-    backgroundColor: 'rgba(255,255,255,0.2)', 
-    padding: 8, 
-    borderRadius: 12, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    gap: 6, 
-    marginBottom: 4 
-  },
-  locationText: { fontSize: 14, fontWeight: '600', color: '#007AFF' },
+  locationText: { fontSize: 14, fontWeight: '600', color: THEME.gold },
 
   audioBubble: {
     flexDirection: 'row',
@@ -969,43 +1011,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  audioPlayBtnScanner: {
-    backgroundColor: '#007AFF',
-  },
-  audioPlayBtnOwner: {
-    backgroundColor: '#ffffff',
-  },
-  audioMeta: {
-    flex: 1,
-    justifyContent: 'center',
-  },
+  audioPlayBtnScanner: { backgroundColor: THEME.gold },
+  audioPlayBtnOwner: { backgroundColor: THEME.inkOnGold },
+  audioMeta: { flex: 1, justifyContent: 'center' },
   audioWaveform: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
     height: 24,
   },
-  audioWaveBar: {
-    width: 3,
-    borderRadius: 2,
-  },
-  audioWaveBarScanner: {
-    backgroundColor: '#8e8e93',
-  },
-  audioWaveBarOwner: {
-    backgroundColor: 'rgba(255, 255, 255, 0.85)',
-  },
-  audioLabel: {
-    fontSize: 11,
-    fontWeight: '500',
-    marginTop: 2,
-  },
-  audioLabelScanner: {
-    color: '#636366',
-  },
-  audioLabelOwner: {
-    color: 'rgba(255, 255, 255, 0.85)',
-  },
+  audioWaveBar: { width: 3, borderRadius: 2 },
+  audioWaveBarScanner: { backgroundColor: THEME.goldDark },
+  audioWaveBarOwner: { backgroundColor: THEME.inkMutedOnGold },
+  audioLabel: { fontSize: 11, fontWeight: '600', marginTop: 2 },
+  audioLabelScanner: { color: THEME.textSecondary },
+  audioLabelOwner: { color: THEME.inkMutedOnGold },
 
   callEventRow: {
     flexDirection: 'row',
@@ -1021,61 +1041,49 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  callEventMissedCircle: {
-    backgroundColor: '#fee2e2',
+  callEventMissedCircle: { backgroundColor: THEME.dangerTint },
+  callEventCompletedCircle: { backgroundColor: THEME.successTint },
+  callEventTextContainer: { flex: 1 },
+  callEventTitle: { fontSize: 15, fontWeight: '700', color: THEME.textPrimary },
+  callEventTitleMissed: { color: THEME.danger },
+  callEventTitleOwner: { color: THEME.inkOnGold },
+  callEventSub: { fontSize: 12, color: THEME.textSecondary, marginTop: 2 },
+  callEventSubOwner: { color: THEME.inkMutedOnGold },
+
+  inputBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: THEME.surface,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    paddingBottom: Platform.OS === 'ios' ? 12 : 10,
+    borderTopWidth: 1,
+    borderTopColor: THEME.goldBorder,
+    gap: 8,
   },
-  callEventCompletedCircle: {
-    backgroundColor: '#dcfce7',
-  },
-  callEventTextContainer: {
-    flex: 1,
-  },
-  callEventTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#0f172a',
-  },
-  callEventTitleMissed: {
-    color: '#ef4444',
-  },
-  callEventTitleOwner: {
-    color: '#ffffff',
-  },
-  callEventSub: {
-    fontSize: 12,
-    color: '#64748b',
-    marginTop: 2,
-  },
-  callEventSubOwner: {
-    color: 'rgba(255, 255, 255, 0.85)',
-  },
-  
-  inputBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#f2f2f7', paddingHorizontal: 12, paddingVertical: 10, paddingBottom: Platform.OS === 'ios' ? 12 : 10, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#c6c6c8', gap: 8 },
   iconBtn: { padding: 4 },
-  chatInput: { 
-    flex: 1, 
-    backgroundColor: '#ffffff', 
-    borderRadius: 20, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    paddingHorizontal: 16, 
-    paddingTop: 10, 
-    paddingBottom: 10, 
-    fontSize: 16, 
-    color: '#000', 
-    maxHeight: 100, 
-    borderWidth: 1, 
-    borderColor: '#e5e5ea' 
+  chatInput: {
+    flex: 1,
+    backgroundColor: THEME.surfaceElevated,
+    borderRadius: 20,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 10,
+    fontSize: 15.5,
+    color: THEME.textPrimary,
+    maxHeight: 100,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
   },
-  sendBtn: { 
-    width: 32, 
-    height: 32, 
-    borderRadius: 16, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    backgroundColor: '#007AFF', 
-    justifyContent: 'center', 
-    alignItems: 'center' 
+  sendBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: THEME.gold,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  sendBtnDisabled: { backgroundColor: '#c7c7cc' },
+  sendBtnDisabled: { backgroundColor: THEME.surfaceElevated },
 });
 
 

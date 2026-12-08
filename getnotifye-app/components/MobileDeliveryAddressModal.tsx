@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../services/api';
+import { THEME } from '../constants/theme';
 
 interface MobileDeliveryAddressModalProps {
   visible: boolean;
@@ -145,13 +146,13 @@ const MobileDeliveryAddressModalComponent: React.FC<MobileDeliveryAddressModalPr
   return (
     <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={() => {}}>
       <KeyboardAvoidingView
-        style={{ flex: 1, backgroundColor: '#ffffff' }}
+        style={{ flex: 1, backgroundColor: THEME.bg }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         {/* Header */}
         <View style={styles.header}>
           <View style={styles.iconContainer}>
-            <Ionicons name="cube-outline" size={30} color="#fbbf24" />
+            <Ionicons name="cube-outline" size={28} color={THEME.gold} />
           </View>
           <View style={{ flex: 1, marginLeft: 14 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -168,8 +169,8 @@ const MobileDeliveryAddressModalComponent: React.FC<MobileDeliveryAddressModalPr
 
         {fetchingInitial ? (
           <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-            <ActivityIndicator size="large" color="#4f46e5" />
-            <Text style={{ marginTop: 12, color: '#64748b', fontSize: 14 }}>Loading address...</Text>
+            <ActivityIndicator size="large" color={THEME.gold} />
+            <Text style={{ marginTop: 12, color: THEME.textSecondary, fontSize: 14 }}>Loading address...</Text>
           </View>
         ) : (
           <ScrollView
@@ -282,14 +283,14 @@ const MobileDeliveryAddressModalComponent: React.FC<MobileDeliveryAddressModalPr
             {/* Country */}
             <Text style={styles.label}>Country</Text>
             <TextInput
-              style={[styles.input, { backgroundColor: '#f1f5f9', color: '#64748b' }]}
+              style={[styles.input, { backgroundColor: THEME.inputBg, color: THEME.textSecondary }]}
               editable={false}
               value="India"
             />
 
             {/* Notice */}
             <View style={styles.noticeBox}>
-              <Ionicons name="information-circle-outline" size={20} color="#1d4ed8" style={{ marginTop: 1 }} />
+              <Ionicons name="information-circle-outline" size={20} color={THEME.gold} style={{ marginTop: 1 }} />
               <Text style={styles.noticeText}>
                 Your address is securely stored and used only for shipping your physical vehicle QR sticker. You can track your dispatch directly in your account.
               </Text>
@@ -302,10 +303,10 @@ const MobileDeliveryAddressModalComponent: React.FC<MobileDeliveryAddressModalPr
               disabled={loading}
             >
               {loading ? (
-                <ActivityIndicator color="#ffffff" size="small" />
+                <ActivityIndicator color={THEME.inkOnGold} size="small" />
               ) : (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Ionicons name="checkmark-circle-outline" size={20} color="#ffffff" />
+                  <Ionicons name="checkmark-circle-outline" size={20} color={THEME.inkOnGold} />
                   <Text style={styles.submitButtonText}>Save Address & Continue</Text>
                 </View>
               )}
@@ -319,7 +320,9 @@ const MobileDeliveryAddressModalComponent: React.FC<MobileDeliveryAddressModalPr
 
 const styles = StyleSheet.create({
   header: {
-    backgroundColor: '#1e1b4b',
+    backgroundColor: THEME.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: THEME.goldBorder,
     padding: 20,
     paddingTop: Platform.OS === 'ios' ? 56 : 28,
     flexDirection: 'row',
@@ -329,84 +332,82 @@ const styles = StyleSheet.create({
     width: 52,
     height: 52,
     borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.15)',
+    backgroundColor: THEME.goldTint,
+    borderWidth: 1,
+    borderColor: THEME.goldBorderStrong,
     justifyContent: 'center',
     alignItems: 'center',
   },
   headerTitle: {
-    color: '#ffffff',
-    fontSize: 18,
-    fontWeight: '800',
+    fontFamily: THEME.serifFont,
+    color: THEME.textPrimary,
+    fontSize: 20,
+    fontWeight: '700',
   },
   badge: {
-    backgroundColor: '#fbbf24',
-    paddingHorizontal: 6,
+    backgroundColor: THEME.gold,
+    paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 8,
   },
   badgeText: {
-    color: '#78350f',
+    color: THEME.inkOnGold,
     fontSize: 10,
     fontWeight: '800',
   },
   headerSubtitle: {
-    color: '#e0e7ff',
-    fontSize: 12,
+    color: THEME.textSecondary,
+    fontSize: 12.5,
     marginTop: 4,
-    lineHeight: 16,
+    lineHeight: 17,
   },
   scrollContent: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: THEME.bg,
   },
   label: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '700',
-    color: '#334155',
+    color: THEME.goldDark,
     marginBottom: 6,
     marginTop: 12,
   },
   input: {
-    backgroundColor: '#ffffff',
+    backgroundColor: THEME.surface,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 10,
+    borderColor: THEME.goldBorder,
+    borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 15,
-    color: '#0f172a',
+    color: THEME.textPrimary,
   },
   noticeBox: {
     flexDirection: 'row',
-    backgroundColor: '#eff6ff',
+    backgroundColor: THEME.goldTint,
     borderWidth: 1,
-    borderColor: '#bfdbfe',
-    borderRadius: 10,
+    borderColor: THEME.goldBorder,
+    borderRadius: 12,
     padding: 12,
     gap: 10,
     marginTop: 18,
   },
   noticeText: {
     flex: 1,
-    fontSize: 12,
-    color: '#1e40af',
+    fontSize: 12.5,
+    color: THEME.textSecondary,
     lineHeight: 17,
   },
   submitButton: {
-    backgroundColor: '#4f46e5',
-    borderRadius: 12,
+    backgroundColor: THEME.gold,
+    borderRadius: 14,
     paddingVertical: 15,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 22,
-    shadowColor: '#4f46e5',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
   },
   submitButtonText: {
-    color: '#ffffff',
+    color: THEME.inkOnGold,
     fontSize: 16,
     fontWeight: '700',
   },

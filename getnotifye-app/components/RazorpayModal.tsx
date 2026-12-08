@@ -14,6 +14,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { ApplePressable } from './AppleMotion';
 import api from '../services/api';
+import { THEME } from '../constants/theme';
 
 export interface RazorpayOrderInfo {
   orderId: string;
@@ -307,7 +308,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
         <View style={styles.header}>
           <View style={styles.headerBrand}>
             <View style={styles.shieldBadge}>
-              <Ionicons name="shield-checkmark" size={16} color="#10b981" />
+              <Ionicons name="shield-checkmark" size={16} color={THEME.gold} />
             </View>
             <View>
               <Text style={styles.headerTitle}>Razorpay Secure Checkout</Text>
@@ -322,14 +323,14 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
             disabled={isVerifying}
             activeScale={0.9}
           >
-            <Ionicons name="close" size={22} color="#0f172a" />
+            <Ionicons name="close" size={20} color={THEME.gold} />
           </ApplePressable>
         </View>
 
         {/* Verification Overlay */}
         {isVerifying ? (
           <View style={styles.verificationBox}>
-            <ActivityIndicator size="large" color="#0f172a" />
+            <ActivityIndicator size="large" color={THEME.gold} />
             <Text style={styles.verifyingTitle}>Verifying Payment...</Text>
             <Text style={styles.verifyingSubtitle}>
               Confirming transaction with bank and activating your plan.
@@ -339,7 +340,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
           <View style={styles.webViewWrapper}>
             {webViewLoading && (
               <View style={styles.loaderOverlay}>
-                <ActivityIndicator size="large" color="#38bdf8" />
+                <ActivityIndicator size="large" color={THEME.gold} />
                 <Text style={styles.loaderText}>Loading payment options...</Text>
               </View>
             )}
@@ -366,7 +367,7 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#0f172a',
+    backgroundColor: THEME.bg,
   },
   header: {
     flexDirection: 'row',
@@ -374,9 +375,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 16,
     paddingVertical: 14,
-    backgroundColor: '#ffffff',
+    backgroundColor: THEME.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#e2e8f0',
+    borderBottomColor: THEME.goldBorder,
   },
   headerBrand: {
     flexDirection: 'row',
@@ -387,68 +388,74 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#ecfdf5',
+    backgroundColor: THEME.goldTint,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
   headerTitle: {
-    fontSize: 15,
+    fontFamily: THEME.serifFont,
+    fontSize: 16,
     fontWeight: '700',
-    color: '#0f172a',
+    color: THEME.textPrimary,
   },
   headerSubtitle: {
     fontSize: 12,
     fontWeight: '500',
-    color: '#64748b',
+    color: THEME.goldDark,
     marginTop: 1,
   },
   closeBtn: {
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: THEME.surfaceElevated,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
   webViewWrapper: {
     flex: 1,
     position: 'relative',
-    backgroundColor: '#0f172a',
+    backgroundColor: THEME.bg,
   },
   webView: {
     flex: 1,
-    backgroundColor: '#0f172a',
+    backgroundColor: THEME.bg,
   },
   loaderOverlay: {
     ...(StyleSheet.absoluteFill as any),
-    backgroundColor: '#0f172a',
+    backgroundColor: THEME.bg,
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 10,
     gap: 12,
   },
   loaderText: {
-    color: '#94a3b8',
+    color: THEME.textSecondary,
     fontSize: 14,
     fontWeight: '500',
   },
   verificationBox: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: THEME.bg,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
     gap: 12,
   },
   verifyingTitle: {
-    fontSize: 18,
+    fontFamily: THEME.serifFont,
+    fontSize: 20,
     fontWeight: '700',
-    color: '#0f172a',
+    color: THEME.textPrimary,
     marginTop: 8,
   },
   verifyingSubtitle: {
     fontSize: 14,
-    color: '#64748b',
+    color: THEME.textSecondary,
     textAlign: 'center',
     maxWidth: 280,
   },

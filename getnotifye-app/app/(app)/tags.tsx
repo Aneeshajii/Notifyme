@@ -1,51 +1,94 @@
-import React, { useState, useCallback, memo } from 'react';
+import React, { useState, useCallback, useEffect, memo } from 'react';
 import {
   View, Text, StyleSheet, FlatList, ScrollView,
   Alert, RefreshControl, Modal, TextInput, ActivityIndicator, Share, Platform
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import QRCode from 'react-native-qrcode-svg';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
-import { WEB_APP_URL } from '../../constants/config';
 import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
-import { useRouter } from 'expo-router';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { THEME, GOLD_GRADIENT, CARD_SHADOW, GOLD_GLOW_SHADOW } from '../../constants/theme';
 
 const SCANNER_BASE = 'https://notifyme-pztc.vercel.app/scan';
 
 interface TagCardItemProps {
   tag: any;
+  index: number;
   onSelect: (tag: any) => void;
 }
 
-const TagCardItem = memo(({ tag, onSelect }: TagCardItemProps) => {
-  const qrValue = React.useMemo(() => `${SCANNER_BASE}/${tag.id}`, [tag.id]);
+const TagCardItem = memo(({ tag, index, onSelect }: TagCardItemProps) => {
+  const isGold = index % 2 === 0;
+  const statusLabel = tag.status === 'deleted' ? 'Deleted' : (tag.isActive ? 'Active' : 'Paused');
 
-  return (
-    <ApplePressable activeScale={0.97} onPress={() => onSelect(tag)} style={styles.tagCard}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <View style={styles.tagLeft}>
-          <View style={styles.qrPreview}>
-            <QRCode value={qrValue} size={56} />
+  const cardInner = (
+    <>
+      <View style={styles.cardTopRow}>
+        <View style={{ flex: 1, paddingRight: 16 }}>
+          <Text style={[styles.tagName, { color: isGold ? THEME.inkOnGold : THEME.textPrimary }]} numberOfLines={1}>
+            {tag.name}
+          </Text>
+
+          <View
+            style={[
+              styles.statusBadge,
+              isGold
+                ? { backgroundColor: THEME.inkOnGold }
+                : { backgroundColor: tag.isActive ? THEME.goldTintStrong : THEME.surfaceElevated, borderWidth: 1, borderColor: tag.isActive ? THEME.goldBorderStrong : THEME.borderSubtle },
+            ]}
+          >
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: tag.isActive ? THEME.gold : THEME.textSecondary },
+              ]}
+            />
+            <Text
+              style={[
+                styles.statusText,
+                { color: isGold ? THEME.gold : (tag.isActive ? THEME.gold : THEME.textSecondary) },
+              ]}
+            >
+              {statusLabel}
+            </Text>
           </View>
-          <View style={styles.tagInfo}>
-            <Text style={styles.tagName}>{tag.name}</Text>
-            <View style={[styles.statusBadge, { backgroundColor: tag.isActive ? '#dcfce7' : '#f2f2f7' }]}>
-              <View style={[styles.statusDot, { backgroundColor: tag.isActive ? '#34C759' : '#8e8e93' }]} />
-              <Text style={[styles.statusText, { color: tag.isActive ? '#15803d' : '#64748b' }]}>
-                {tag.status === 'deleted' ? 'Deleted' : (tag.isActive ? 'Active' : 'Paused')}
-              </Text>
-            </View>
-          </View>
+        </View>
+
+        <View style={[styles.qrIconWrap, isGold ? styles.qrIconWrapGold : styles.qrIconWrapDark]}>
+          <Ionicons name="qr-code-outline" size={44} color={isGold ? THEME.inkOnGold : THEME.gold} />
         </View>
       </View>
 
       {!tag.isActive && !!tag.adminReason && (
-        <View style={{ backgroundColor: '#fef2f2', padding: 12, borderRadius: 12, marginTop: 12, borderColor: '#fecaca', borderWidth: 1 }}>
-          <Text style={{ color: '#991b1b', fontWeight: 'bold', fontSize: 14, marginBottom: 4 }}>Notice from Admin:</Text>
-          <Text style={{ color: '#7f1d1d', fontSize: 14, lineHeight: 20 }}>{tag.adminReason}</Text>
+        <View style={styles.adminReasonBox}>
+          <Text style={styles.adminReasonTitle}>Notice from Admin</Text>
+          <Text style={styles.adminReasonText}>{tag.adminReason}</Text>
         </View>
+      )}
+
+      <View style={styles.cardFooterRow}>
+        <Text style={[styles.manageHint, { color: isGold ? THEME.inkMutedOnGold : THEME.textSecondary }]}>
+          Tap to view QR & share
+        </Text>
+        <View style={[styles.morePill, isGold ? styles.morePillGold : styles.morePillDark]}>
+          <Ionicons name="ellipsis-horizontal" size={16} color={isGold ? THEME.inkOnGold : THEME.gold} />
+        </View>
+      </View>
+    </>
+  );
+
+  return (
+    <ApplePressable activeScale={0.97} onPress={() => onSelect(tag)} style={styles.cardWrap}>
+      {isGold ? (
+        <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0.05, y: 0 }} end={{ x: 1, y: 1 }} style={styles.tagCardGold}>
+          {cardInner}
+        </LinearGradient>
+      ) : (
+        <View style={styles.tagCardDark}>{cardInner}</View>
       )}
     </ApplePressable>
   );
@@ -60,6 +103,7 @@ export default function TagsScreen() {
   const [selectedTag, setSelectedTag] = useState<any>(null);
 
   const router = useRouter();
+  const params = useLocalSearchParams<{ action?: string }>();
   const maxAllowed = user?.subscription?.maxQrCodes ?? (user?.isPremium ? 999 : 1);
   const isLimitReached = tags.length >= maxAllowed;
 
@@ -69,11 +113,11 @@ export default function TagsScreen() {
     setRefreshing(false);
   }, [user]);
 
-  const renderTagItem = useCallback(({ item }: { item: any }) => (
-    <TagCardItem tag={item} onSelect={setSelectedTag} />
+  const renderTagItem = useCallback(({ item, index }: { item: any; index: number }) => (
+    <TagCardItem tag={item} index={index} onSelect={setSelectedTag} />
   ), []);
 
-  const handleOpenCreate = () => {
+  const handleOpenCreate = useCallback(() => {
     if (isLimitReached) {
       Alert.alert(
         'QR Tag Limit Reached',
@@ -86,7 +130,14 @@ export default function TagsScreen() {
       return;
     }
     setShowCreate(true);
-  };
+  }, [isLimitReached, maxAllowed, tags.length, router]);
+
+  useEffect(() => {
+    if (params?.action === 'create') {
+      router.setParams({ action: undefined as any });
+      handleOpenCreate();
+    }
+  }, [params?.action, handleOpenCreate, router]);
 
   const handleCreate = async () => {
     if (!newTagName.trim()) return Alert.alert('Required', 'Enter a tag name');
@@ -153,291 +204,426 @@ export default function TagsScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
+      <LinearGradient
+        colors={['rgba(246, 211, 101, 0.12)', 'rgba(11, 11, 14, 0)']}
+        style={styles.ambientGlow}
+        pointerEvents="none"
+      />
       <LiquidScreen>
         <View style={styles.header}>
-        <View>
-          <Text style={styles.title}>My QR Tags</Text>
-          {isLimitReached && (
-            <Text style={styles.limitSubtitle}>Plan limit reached ({tags.length}/{maxAllowed})</Text>
-          )}
-        </View>
-        <ApplePressable 
-          style={[styles.addBtn, isLimitReached && styles.addBtnDisabled]} 
-          activeScale={isLimitReached ? 1 : 0.9} 
-          onPress={handleOpenCreate}
-        >
-          <Ionicons 
-            name={isLimitReached ? "lock-closed-outline" : "add"} 
-            size={isLimitReached ? 20 : 24} 
-            color={isLimitReached ? "#64748b" : "#007AFF"} 
-          />
-        </ApplePressable>
-      </View>
-
-      {tags.length === 0 ? (
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
-          contentContainerStyle={{ padding: 20, paddingTop: 8, paddingBottom: 130 }}
-        >
-          <View style={styles.emptyBox}>
-            <Text style={styles.emptyEmoji}>🏷️</Text>
-            <Text style={styles.emptyTitle}>No QR Tags Yet</Text>
-            <Text style={styles.emptySubtitle}>Create your first QR tag and place it on anything you want to protect.</Text>
-            <ApplePressable style={styles.createBtn} onPress={handleOpenCreate}>
-              <Text style={styles.createBtnText}>+ Create QR Tag</Text>
-            </ApplePressable>
-          </View>
-        </ScrollView>
-      ) : (
-        <FlatList
-          data={tags}
-          keyExtractor={(item) => item.id}
-          renderItem={renderTagItem}
-          contentContainerStyle={{ padding: 20, paddingTop: 8, paddingBottom: 130 }}
-          showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
-          initialNumToRender={5}
-          maxToRenderPerBatch={5}
-          windowSize={5}
-          removeClippedSubviews={Platform.OS === 'android'}
-        />
-      )}
-
-      <Modal visible={!!selectedTag} transparent animationType="fade" onRequestClose={() => setSelectedTag(null)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={{ width: 44, height: 5, backgroundColor: '#cbd5e1', borderRadius: 3, marginBottom: 20 }} />
-            
-            <Text style={styles.modalTitle}>{selectedTag?.name}</Text>
-            
-            <View style={styles.qrContainer}>
-              {selectedTag && (
-                <QRCode value={`${SCANNER_BASE}/${selectedTag.id}`} size={220} />
-              )}
-            </View>
-
-            {selectedTag && !selectedTag.isActive && !!selectedTag.adminReason && (
-              <View style={{ backgroundColor: '#fef2f2', padding: 12, borderRadius: 12, width: '100%', marginBottom: 20, borderColor: '#fecaca', borderWidth: 1 }}>
-                <Text style={{ color: '#991b1b', fontWeight: 'bold', fontSize: 14, marginBottom: 4 }}>Notice from Admin:</Text>
-                <Text style={{ color: '#7f1d1d', fontSize: 14, lineHeight: 20 }}>{selectedTag.adminReason}</Text>
-              </View>
+          <View>
+            <Text style={styles.title}>My QR Tags</Text>
+            {isLimitReached && (
+              <Text style={styles.limitSubtitle}>Plan limit reached ({tags.length}/{maxAllowed})</Text>
             )}
+          </View>
+          <View style={styles.countPill}>
+            <Text style={styles.countPillText}>{tags.length} {tags.length === 1 ? 'Tag' : 'Tags'}</Text>
+          </View>
+        </View>
 
-            <Text style={styles.qrHint}>Show or print this QR code. When scanned, people can message or call you safely.</Text>
+        {tags.length === 0 ? (
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={THEME.gold} />}
+            contentContainerStyle={{ padding: 22, paddingTop: 12, paddingBottom: 140 }}
+          >
+            <View style={styles.emptyBox}>
+              <View style={styles.emptyIconCircle}>
+                <Ionicons name="qr-code-outline" size={34} color={THEME.gold} />
+              </View>
+              <Text style={styles.emptyTitle}>No QR Tags Yet</Text>
+              <Text style={styles.emptySubtitle}>Create your first QR tag and place it on anything you want to protect.</Text>
+            </View>
+          </ScrollView>
+        ) : (
+          <FlatList
+            data={tags}
+            keyExtractor={(item) => item.id}
+            renderItem={renderTagItem}
+            contentContainerStyle={{ padding: 22, paddingTop: 8, paddingBottom: 175 }}
+            showsVerticalScrollIndicator={false}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={THEME.gold} />}
+            initialNumToRender={5}
+            maxToRenderPerBatch={5}
+            windowSize={5}
+            removeClippedSubviews={Platform.OS === 'android'}
+          />
+        )}
 
-            <View style={{ flexDirection: 'row', gap: 12, width: '100%', marginBottom: 16 }}>
-              {selectedTag?.status !== 'deleted' && (
-                <ApplePressable 
-                  style={[styles.actionModalBtn, { flex: 1, backgroundColor: '#f1f5f9' }]} 
-                  onPress={async () => {
-                    await handleToggle(selectedTag);
-                    setSelectedTag(null);
-                  }}
-                >
-                  <Ionicons name={selectedTag?.isActive ? 'pause-outline' : 'play-outline'} size={22} color="#0f172a" />
-                  <Text style={{ color: '#0f172a', fontWeight: '700', marginLeft: 8, fontSize: 16 }}>
-                    {selectedTag?.isActive ? 'Pause' : 'Resume'}
-                  </Text>
-                </ApplePressable>
+        {/* Primary Bottom Create CTA */}
+        <View style={styles.bottomCtaDock}>
+          <ApplePressable onPress={handleOpenCreate} activeScale={0.97} style={styles.bottomCtaWrap}>
+            <LinearGradient
+              colors={isLimitReached ? ['#26262E', '#1D1D24'] : GOLD_GRADIENT}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.bottomCtaBtn}
+            >
+              {isLimitReached && <Ionicons name="lock-closed-outline" size={16} color={THEME.gold} style={{ marginRight: 8 }} />}
+              <Text style={[styles.bottomCtaText, isLimitReached && { color: THEME.gold }]}>
+                {isLimitReached ? 'Upgrade to Create More Tags' : 'Create New Tag'}
+              </Text>
+            </LinearGradient>
+          </ApplePressable>
+        </View>
+
+        {/* QR Detail & Actions Modal */}
+        <Modal visible={!!selectedTag} transparent animationType="fade" onRequestClose={() => setSelectedTag(null)}>
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalCard}>
+              <View style={styles.modalGrabber} />
+
+              <Text style={styles.modalTitle}>{selectedTag?.name}</Text>
+
+              <View style={styles.qrContainer}>
+                {selectedTag && (
+                  <QRCode value={`${SCANNER_BASE}/${selectedTag.id}`} size={210} color="#0B0B0E" backgroundColor="#FFFFFF" />
+                )}
+              </View>
+
+              {selectedTag && !selectedTag.isActive && !!selectedTag.adminReason && (
+                <View style={styles.adminReasonModalBox}>
+                  <Text style={styles.adminReasonModalTitle}>Notice from Admin</Text>
+                  <Text style={styles.adminReasonModalText}>{selectedTag.adminReason}</Text>
+                </View>
               )}
-              
-              <ApplePressable 
-                style={[styles.actionModalBtn, { flex: 1, backgroundColor: '#fef2f2' }]} 
+
+              <Text style={styles.qrHint}>Show or print this QR code. When scanned, people can message or call you safely.</Text>
+
+              <ApplePressable
+                style={styles.shareFullWrap}
                 onPress={() => {
-                  handleDelete(selectedTag);
-                  setSelectedTag(null);
+                  if (selectedTag) handleShare(selectedTag);
                 }}
               >
-                <Ionicons name="trash-outline" size={22} color="#ef4444" />
-                <Text style={{ color: '#ef4444', fontWeight: '700', marginLeft: 8, fontSize: 16 }}>Delete</Text>
+                <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.shareFullBtn}>
+                  <Ionicons name="share-outline" size={20} color={THEME.inkOnGold} />
+                  <Text style={styles.shareFullBtnText}>Share QR Link</Text>
+                </LinearGradient>
+              </ApplePressable>
+
+              <View style={styles.modalSecondaryRow}>
+                {selectedTag?.status !== 'deleted' && (
+                  <ApplePressable
+                    style={[styles.actionModalBtn, styles.pauseModalBtn]}
+                    onPress={async () => {
+                      await handleToggle(selectedTag);
+                      setSelectedTag(null);
+                    }}
+                  >
+                    <Ionicons name={selectedTag?.isActive ? 'pause-outline' : 'play-outline'} size={20} color={THEME.gold} />
+                    <Text style={styles.pauseModalBtnText}>
+                      {selectedTag?.isActive ? 'Pause' : 'Resume'}
+                    </Text>
+                  </ApplePressable>
+                )}
+
+                <ApplePressable
+                  style={[styles.actionModalBtn, styles.deleteModalBtn]}
+                  onPress={() => {
+                    const tagToDelete = selectedTag;
+                    setSelectedTag(null);
+                    if (tagToDelete) handleDelete(tagToDelete);
+                  }}
+                >
+                  <Ionicons name="trash-outline" size={20} color={THEME.danger} />
+                  <Text style={styles.deleteModalBtnText}>Delete</Text>
+                </ApplePressable>
+              </View>
+
+              <ApplePressable style={styles.closeBtn} activeScale={0.97} onPress={() => setSelectedTag(null)}>
+                <Text style={styles.closeBtnText}>Close</Text>
               </ApplePressable>
             </View>
-
-            <ApplePressable style={styles.closeBtn} activeScale={0.97} onPress={() => setSelectedTag(null)}>
-              <Text style={styles.closeBtnText}>Close</Text>
-            </ApplePressable>
           </View>
-        </View>
-      </Modal>
+        </Modal>
 
-      <Modal visible={showCreate} transparent animationType="fade" onRequestClose={() => setShowCreate(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Create New Tag</Text>
-            <TextInput
-              style={styles.modalInput}
-              placeholder="e.g. My Car, Home, Bike"
-              placeholderTextColor="#8e8e93"
-              value={newTagName}
-              onChangeText={setNewTagName}
-              autoFocus
-            />
-            <ApplePressable style={styles.shareFullBtn} onPress={handleCreate} disabled={creating}>
-              {creating ? <ActivityIndicator color="white" /> : <Text style={styles.shareFullBtnText}>Create Tag</Text>}
-            </ApplePressable>
-            <ApplePressable style={styles.closeBtn} activeScale={0.97} onPress={() => setShowCreate(false)}>
-              <Text style={styles.closeBtnText}>Cancel</Text>
-            </ApplePressable>
+        {/* Create Tag Modal */}
+        <Modal visible={showCreate} transparent animationType="fade" onRequestClose={() => setShowCreate(false)}>
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalCard}>
+              <View style={styles.modalGrabber} />
+              <Text style={styles.modalTitle}>Create New Tag</Text>
+              <Text style={styles.modalSubtitle}>Name your item so you recognize who is scanning it.</Text>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="e.g. My Car, Home, Bike"
+                placeholderTextColor={THEME.textSecondary}
+                value={newTagName}
+                onChangeText={setNewTagName}
+                autoFocus
+              />
+              <ApplePressable style={styles.shareFullWrap} onPress={handleCreate} disabled={creating}>
+                <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.shareFullBtn}>
+                  {creating ? <ActivityIndicator color={THEME.inkOnGold} /> : <Text style={styles.shareFullBtnText}>Create Tag</Text>}
+                </LinearGradient>
+              </ApplePressable>
+              <ApplePressable style={styles.closeBtn} activeScale={0.97} onPress={() => setShowCreate(false)}>
+                <Text style={styles.closeBtnText}>Cancel</Text>
+              </ApplePressable>
+            </View>
           </View>
-        </View>
-      </Modal>
+        </Modal>
       </LiquidScreen>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f2f2f7' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 16 },
-  title: { fontSize: 32, fontWeight: '800', color: '#0f172a', letterSpacing: -1 },
-  limitSubtitle: { fontSize: 13, fontWeight: '600', color: '#64748b', marginTop: 2 },
-  addBtn: {
-    backgroundColor: '#e5e5ea',
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    justifyContent: 'center',
+  container: { flex: 1, backgroundColor: THEME.bg },
+  ambientGlow: { position: 'absolute', top: 0, left: 0, right: 0, height: 280 },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
     alignItems: 'center',
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    paddingHorizontal: 22,
+    paddingTop: 14,
+    paddingBottom: 16,
   },
-  addBtnDisabled: {
-    backgroundColor: '#f1f5f9',
+  title: {
+    fontFamily: THEME.serifFont,
+    fontSize: 30,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+    letterSpacing: -0.4,
+  },
+  limitSubtitle: { fontSize: 12.5, fontWeight: '600', color: THEME.goldDark, marginTop: 4 },
+  countPill: {
+    backgroundColor: THEME.surface,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: THEME.goldBorder,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 100,
   },
-  
-  emptyBox: { alignItems: 'center', paddingTop: 60, paddingBottom: 40 },
-  emptyEmoji: { fontSize: 56, marginBottom: 16 },
-  emptyTitle: { fontSize: 20, fontWeight: '700', color: '#0f172a', marginBottom: 8 },
-  emptySubtitle: { fontSize: 15, color: '#64748b', textAlign: 'center', lineHeight: 20, marginBottom: 24, paddingHorizontal: 20 },
-  createBtn: {
-    backgroundColor: '#007AFF',
-    borderRadius: 18,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    paddingHorizontal: 28,
-    paddingVertical: 14,
-    shadowColor: '#007AFF',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.25,
-    shadowRadius: 14,
-  },
-  createBtnText: { color: 'white', fontWeight: '700', fontSize: 16 },
-  
-  tagCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 24,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    padding: 18,
-    marginBottom: 16,
+  countPillText: { color: THEME.gold, fontSize: 12.5, fontWeight: '700' },
+
+  emptyBox: { alignItems: 'center', paddingTop: 64, paddingBottom: 40 },
+  emptyIconCircle: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: THEME.surface,
+    borderWidth: 1,
+    borderColor: THEME.goldBorderStrong,
+    alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.04,
-    shadowRadius: 18,
-    elevation: 3,
-    borderWidth: 1,
-    borderColor: 'rgba(15, 23, 42, 0.04)',
+    marginBottom: 18,
   },
-  tagLeft: { flexDirection: 'row', alignItems: 'center', flex: 1 },
-  qrPreview: {
-    marginRight: 14,
-    padding: 6,
-    backgroundColor: '#ffffff',
-    borderRadius: 16,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 6,
-    elevation: 2,
-    borderWidth: 1,
-    borderColor: 'rgba(15, 23, 42, 0.04)',
+  emptyTitle: { fontFamily: THEME.serifFont, fontSize: 22, fontWeight: '700', color: THEME.textPrimary, marginBottom: 8 },
+  emptySubtitle: { fontSize: 14.5, color: THEME.textSecondary, textAlign: 'center', lineHeight: 21, paddingHorizontal: 20 },
+
+  cardWrap: { marginBottom: 16 },
+  tagCardGold: {
+    borderRadius: 24,
+    padding: 22,
+    ...GOLD_GLOW_SHADOW,
   },
-  tagInfo: { flex: 1 },
-  tagName: { fontSize: 18, fontWeight: '700', color: '#0f172a', letterSpacing: -0.4 },
+  tagCardDark: {
+    backgroundColor: THEME.surface,
+    borderRadius: 24,
+    padding: 22,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+    ...CARD_SHADOW,
+  },
+  cardTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  tagName: {
+    fontFamily: THEME.serifFont,
+    fontSize: 26,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
   statusBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 20,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 100,
     alignSelf: 'flex-start',
-    marginTop: 8,
+    marginTop: 10,
   },
   statusDot: { width: 6, height: 6, borderRadius: 3 },
-  statusText: { fontSize: 12, fontWeight: '600' },
-  
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.5)', justifyContent: 'flex-end' },
-  modalCard: {
-    backgroundColor: '#ffffff',
-    borderTopLeftRadius: 36,
-    borderTopRightRadius: 36,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    padding: 28,
-    alignItems: 'center',
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: -10 },
-    shadowOpacity: 0.08,
-    shadowRadius: 24,
-  },
-  modalTitle: { fontSize: 24, fontWeight: '800', color: '#0f172a', marginBottom: 6, letterSpacing: -0.5 },
-  qrContainer: {
-    padding: 20,
-    backgroundColor: '#ffffff',
-    borderRadius: 28,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.06,
-    shadowRadius: 20,
-    elevation: 4,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: 'rgba(15, 23, 42, 0.05)',
-  },
-  qrHint: { fontSize: 15, color: '#64748b', textAlign: 'center', marginBottom: 20, lineHeight: 22 },
-  shareFullBtn: {
-    backgroundColor: '#007AFF',
+  statusText: { fontSize: 12, fontWeight: '700' },
+
+  qrIconWrap: {
+    width: 68,
+    height: 68,
     borderRadius: 18,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qrIconWrapGold: {
+    backgroundColor: 'rgba(11, 11, 14, 0.08)',
+  },
+  qrIconWrapDark: {
+    backgroundColor: THEME.surfaceElevated,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+  },
+
+  cardFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 18,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(128, 128, 128, 0.14)',
+  },
+  manageHint: { fontSize: 12.5, fontWeight: '600' },
+  morePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 100,
+  },
+  morePillGold: {
+    backgroundColor: 'rgba(11, 11, 14, 0.12)',
+  },
+  morePillDark: {
+    backgroundColor: THEME.goldTint,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+  },
+
+  adminReasonBox: {
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    padding: 12,
+    borderRadius: 12,
+    marginTop: 14,
+    borderColor: 'rgba(239, 68, 68, 0.35)',
+    borderWidth: 1,
+  },
+  adminReasonTitle: { color: '#FCA5A5', fontWeight: '700', fontSize: 13, marginBottom: 3 },
+  adminReasonText: { color: '#FECACA', fontSize: 13, lineHeight: 19 },
+
+  bottomCtaDock: {
+    position: 'absolute',
+    left: 22,
+    right: 22,
+    bottom: 92,
+  },
+  bottomCtaWrap: {
+    borderRadius: 16,
+    overflow: 'hidden',
+    ...GOLD_GLOW_SHADOW,
+  },
+  bottomCtaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     paddingVertical: 16,
-    paddingHorizontal: 32,
+    borderRadius: 16,
+  },
+  bottomCtaText: {
+    color: THEME.inkOnGold,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.78)', justifyContent: 'flex-end' },
+  modalCard: {
+    backgroundColor: THEME.surface,
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: THEME.goldBorder,
+    padding: 26,
+    paddingBottom: 34,
+    alignItems: 'center',
+  },
+  modalGrabber: {
+    width: 44,
+    height: 4,
+    backgroundColor: 'rgba(246, 211, 101, 0.3)',
+    borderRadius: 2,
+    marginBottom: 20,
+  },
+  modalTitle: {
+    fontFamily: THEME.serifFont,
+    fontSize: 25,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+    marginBottom: 8,
+  },
+  modalSubtitle: {
+    fontSize: 13.5,
+    color: THEME.textSecondary,
+    textAlign: 'center',
+    marginBottom: 18,
+  },
+  qrContainer: {
+    padding: 18,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    marginVertical: 14,
+    borderWidth: 2,
+    borderColor: THEME.goldDark,
+  },
+  adminReasonModalBox: {
+    backgroundColor: 'rgba(239, 68, 68, 0.14)',
+    padding: 12,
+    borderRadius: 12,
+    width: '100%',
+    marginBottom: 16,
+    borderColor: 'rgba(239, 68, 68, 0.35)',
+    borderWidth: 1,
+  },
+  adminReasonModalTitle: { color: '#FCA5A5', fontWeight: '700', fontSize: 13.5, marginBottom: 4 },
+  adminReasonModalText: { color: '#FECACA', fontSize: 13.5, lineHeight: 19 },
+  qrHint: { fontSize: 13.5, color: THEME.textSecondary, textAlign: 'center', marginBottom: 20, lineHeight: 20 },
+  shareFullWrap: { width: '100%', borderRadius: 14, overflow: 'hidden', marginBottom: 12 },
+  shareFullBtn: {
+    borderRadius: 14,
+    paddingVertical: 15,
+    paddingHorizontal: 24,
     flexDirection: 'row',
     gap: 8,
     alignItems: 'center',
-    width: '100%',
     justifyContent: 'center',
-    marginBottom: 12,
-    shadowColor: '#007AFF',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.25,
-    shadowRadius: 14,
   },
-  shareFullBtnText: { color: 'white', fontWeight: '700', fontSize: 16 },
+  shareFullBtnText: { color: THEME.inkOnGold, fontWeight: '700', fontSize: 15.5 },
+  modalSecondaryRow: { flexDirection: 'row', gap: 12, width: '100%', marginBottom: 12 },
   actionModalBtn: {
-    borderRadius: 16,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    paddingVertical: 16,
+    flex: 1,
+    borderRadius: 14,
+    paddingVertical: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
   },
-  closeBtn: { paddingVertical: 14, width: '100%', alignItems: 'center' },
-  closeBtnText: { color: '#007AFF', fontSize: 16, fontWeight: '600' },
+  pauseModalBtn: {
+    backgroundColor: THEME.surfaceElevated,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+  },
+  pauseModalBtnText: { color: THEME.gold, fontWeight: '700', fontSize: 15 },
+  deleteModalBtn: {
+    backgroundColor: THEME.dangerTint,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.3)',
+  },
+  deleteModalBtnText: { color: THEME.danger, fontWeight: '700', fontSize: 15 },
+  closeBtn: { paddingVertical: 12, width: '100%', alignItems: 'center' },
+  closeBtnText: { color: THEME.textSecondary, fontSize: 15, fontWeight: '600' },
   modalInput: {
     width: '100%',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 16,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    padding: 16,
-    fontSize: 16,
-    color: '#0f172a',
-    backgroundColor: '#f8fafc',
-    marginBottom: 20,
+    borderColor: THEME.goldBorder,
+    borderRadius: 14,
+    padding: 15,
+    fontSize: 15.5,
+    color: THEME.textPrimary,
+    backgroundColor: THEME.surfaceElevated,
+    marginBottom: 18,
   },
 });
-

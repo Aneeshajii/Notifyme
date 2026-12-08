@@ -1,10 +1,12 @@
 import React, { useState, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, Alert, ActivityIndicator, Platform, BackHandler, Modal, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TextInput, Alert, ActivityIndicator, BackHandler, Modal, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
 import api from '../../services/api';
 import { ApplePressable } from '../../components/AppleMotion';
+import { THEME, GOLD_GRADIENT, CARD_SHADOW } from '../../constants/theme';
 
 const ISSUE_OPTIONS = [
   'General Inquiry',
@@ -71,64 +73,65 @@ export default function ContactScreen() {
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
         <ApplePressable onPress={handleBack} style={styles.backBtn} activeScale={0.92}>
-          <Ionicons name="arrow-back" size={24} color="#0f172a" />
+          <Ionicons name="arrow-back" size={24} color={THEME.gold} />
         </ApplePressable>
         <Text style={styles.headerTitle}>Contact Us</Text>
       </View>
-      
+
       <ScrollView contentContainerStyle={styles.content}>
-        
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Create Support Ticket</Text>
-          
-          <Text style={styles.label}>What do you need help with?</Text>
+
+          <Text style={styles.label}>WHAT DO YOU NEED HELP WITH?</Text>
           <ApplePressable style={styles.selectBox} onPress={handleSelectIssue} activeScale={0.98}>
             <Text style={styles.selectText}>{issueType}</Text>
-            <Ionicons name="chevron-down" size={20} color="#94a3b8" />
+            <Ionicons name="chevron-down" size={20} color={THEME.gold} />
           </ApplePressable>
 
-          <Text style={styles.label}>Please describe your problem</Text>
+          <Text style={styles.label}>PLEASE DESCRIBE YOUR PROBLEM</Text>
           <TextInput
             style={styles.textArea}
             multiline
             numberOfLines={6}
             placeholder="Tell us more about the issue you are facing..."
+            placeholderTextColor={THEME.textMuted}
             value={description}
             onChangeText={setDescription}
             textAlignVertical="top"
           />
 
-          <ApplePressable 
-            style={[styles.btnPrimary, isSubmitting && { opacity: 0.7 }]} 
+          <ApplePressable
+            style={[{ borderRadius: 14, overflow: 'hidden' }, isSubmitting && { opacity: 0.7 }]}
             onPress={handleSubmit}
             disabled={isSubmitting}
             activeScale={0.97}
           >
-            {isSubmitting ? (
-              <ActivityIndicator color="#fff" />
-            ) : (
-              <Text style={styles.btnPrimaryText}>Submit Ticket</Text>
-            )}
+            <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.btnPrimary}>
+              {isSubmitting ? (
+                <ActivityIndicator color={THEME.inkOnGold} />
+              ) : (
+                <Text style={styles.btnPrimaryText}>Submit Ticket</Text>
+              )}
+            </LinearGradient>
           </ApplePressable>
         </View>
-
       </ScrollView>
 
       <Modal visible={showIssuePicker} transparent animationType="fade" onRequestClose={() => setShowIssuePicker(false)}>
-        <TouchableOpacity activeOpacity={1} onPress={() => setShowIssuePicker(false)} style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.55)', justifyContent: 'center', padding: 24 }}>
-          <View style={{ backgroundColor: '#ffffff', borderRadius: 20, padding: 20 }}>
-            <Text style={{ fontSize: 18, fontWeight: '700', color: '#0f172a', marginBottom: 12 }}>Select Issue Type</Text>
+        <TouchableOpacity activeOpacity={1} onPress={() => setShowIssuePicker(false)} style={{ flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.78)', justifyContent: 'center', padding: 24 }}>
+          <View style={{ backgroundColor: THEME.surface, borderWidth: 1, borderColor: THEME.goldBorder, borderRadius: 24, padding: 20 }}>
+            <Text style={{ fontFamily: THEME.serifFont, fontSize: 20, fontWeight: '700', color: THEME.textPrimary, marginBottom: 14 }}>Select Issue Type</Text>
             {ISSUE_OPTIONS.map((opt) => (
               <TouchableOpacity
                 key={opt}
                 onPress={() => { setIssueType(opt); setShowIssuePicker(false); }}
-                style={{ paddingVertical: 14, paddingHorizontal: 12, borderRadius: 12, backgroundColor: issueType === opt ? '#eef2ff' : 'transparent', marginBottom: 4 }}
+                style={{ paddingVertical: 14, paddingHorizontal: 14, borderRadius: 12, backgroundColor: issueType === opt ? THEME.goldTintStrong : 'transparent', marginBottom: 4 }}
               >
-                <Text style={{ fontSize: 15, fontWeight: issueType === opt ? '700' : '500', color: issueType === opt ? '#4f46e5' : '#0f172a' }}>{opt}</Text>
+                <Text style={{ fontSize: 15, fontWeight: issueType === opt ? '700' : '500', color: issueType === opt ? THEME.gold : THEME.textPrimary }}>{opt}</Text>
               </TouchableOpacity>
             ))}
-            <TouchableOpacity onPress={() => setShowIssuePicker(false)} style={{ marginTop: 8, paddingVertical: 12, alignItems: 'center', backgroundColor: '#f1f5f9', borderRadius: 12 }}>
-              <Text style={{ fontSize: 15, fontWeight: '600', color: '#64748b' }}>Cancel</Text>
+            <TouchableOpacity onPress={() => setShowIssuePicker(false)} style={{ marginTop: 10, paddingVertical: 12, alignItems: 'center', backgroundColor: THEME.surfaceElevated, borderRadius: 12 }}>
+              <Text style={{ fontSize: 15, fontWeight: '600', color: THEME.textSecondary }}>Cancel</Text>
             </TouchableOpacity>
           </View>
         </TouchableOpacity>
@@ -138,62 +141,50 @@ export default function ContactScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 24, paddingVertical: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
-  backBtn: { marginRight: 16 },
-  headerTitle: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
-  content: { padding: 24, paddingBottom: 130 },
-  
-  card: { 
-    backgroundColor: '#fff', 
-    padding: 24, 
-    borderRadius: 20, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    shadowColor: '#0f172a', 
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.04, 
-    shadowRadius: 14, 
-    elevation: 2,
+  container: { flex: 1, backgroundColor: THEME.bg },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: THEME.goldBorder },
+  backBtn: { marginRight: 14 },
+  headerTitle: { fontFamily: THEME.serifFont, fontSize: 24, fontWeight: '700', color: THEME.textPrimary },
+  content: { padding: 22, paddingBottom: 130 },
+
+  card: {
+    backgroundColor: THEME.surface,
+    padding: 24,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: '#e2e8f0'
+    borderColor: THEME.goldBorder,
+    ...CARD_SHADOW,
   },
-  cardTitle: { fontSize: 20, fontWeight: '700', color: '#0f172a', marginBottom: 24, letterSpacing: -0.3 },
-  
-  label: { fontSize: 14, fontWeight: '700', color: '#475569', marginBottom: 8 },
-  
-  selectBox: { 
-    flexDirection: 'row', 
-    justifyContent: 'space-between', 
-    alignItems: 'center', 
-    padding: 16, 
-    borderRadius: 14, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    borderWidth: 1, 
-    borderColor: '#cbd5e1', 
+  cardTitle: { fontFamily: THEME.serifFont, fontSize: 22, fontWeight: '700', color: THEME.textPrimary, marginBottom: 22 },
+  label: { fontSize: 11, fontWeight: '700', color: THEME.goldDark, letterSpacing: 1.4, marginBottom: 8 },
+  selectBox: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 16,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
     marginBottom: 20,
-    backgroundColor: '#ffffff'
+    backgroundColor: THEME.surfaceElevated,
   },
-  selectText: { fontSize: 16, color: '#0f172a' },
-
-  textArea: { 
-    padding: 16, 
-    borderRadius: 14, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    borderWidth: 1, 
-    borderColor: '#cbd5e1', 
-    fontSize: 16, 
-    minHeight: 120, 
+  selectText: { fontSize: 15.5, color: THEME.textPrimary },
+  textArea: {
+    padding: 16,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+    fontSize: 15.5,
+    color: THEME.textPrimary,
+    minHeight: 130,
     marginBottom: 24,
-    backgroundColor: '#ffffff'
+    backgroundColor: THEME.surfaceElevated,
   },
-
-  btnPrimary: { 
-    width: '100%', 
-    paddingVertical: 16, 
-    backgroundColor: '#4f46e5', 
-    borderRadius: 14, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    alignItems: 'center' 
+  btnPrimary: {
+    width: '100%',
+    paddingVertical: 16,
+    borderRadius: 14,
+    alignItems: 'center',
   },
-  btnPrimaryText: { color: '#fff', fontWeight: '700', fontSize: 16 }
+  btnPrimaryText: { color: THEME.inkOnGold, fontWeight: '700', fontSize: 16 },
 });

@@ -5,6 +5,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import api from '../../services/api';
 import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
+import { THEME } from '../../constants/theme';
 
 export default function PrivacyScreen() {
   const router = useRouter();
@@ -120,16 +121,16 @@ export default function PrivacyScreen() {
       <View style={styles.toggleTextContainer}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
           <Text style={styles.toggleTitle}>{title}</Text>
-          {isSaving && <ActivityIndicator size="small" color="#10b981" />}
+          {isSaving && <ActivityIndicator size="small" color={THEME.gold} />}
         </View>
         <Text style={styles.toggleDesc}>{description}</Text>
       </View>
-      <Switch 
-        value={checked} 
-        onValueChange={onChange} 
+      <Switch
+        value={checked}
+        onValueChange={onChange}
         disabled={isSaving}
-        trackColor={{ false: '#cbd5e1', true: '#10b981' }} 
-        thumbColor={checked ? '#fff' : '#f8fafc'}
+        trackColor={{ false: '#2A2A34', true: THEME.goldDark }}
+        thumbColor={checked ? THEME.gold : '#9CA3AF'}
       />
     </View>
   );
@@ -139,18 +140,18 @@ export default function PrivacyScreen() {
       <LiquidScreen>
         <View style={styles.header}>
         <ApplePressable onPress={handleBack} style={styles.backBtn} activeScale={0.92}>
-          <Ionicons name="arrow-back" size={24} color="#0f172a" />
+          <Ionicons name="arrow-back" size={24} color={THEME.gold} />
         </ApplePressable>
         <View style={{ flex: 1 }}>
           <Text style={styles.headerTitle}>Privacy Center</Text>
         </View>
         {saveSuccess ? (
           <View style={styles.savedBadge}>
-            <Ionicons name="checkmark-circle" size={14} color="#10b981" />
+            <Ionicons name="checkmark-circle" size={14} color={THEME.gold} />
             <Text style={styles.savedBadgeText}>Saved</Text>
           </View>
         ) : loadingSettings ? (
-          <ActivityIndicator size="small" color="#0f172a" />
+          <ActivityIndicator size="small" color={THEME.gold} />
         ) : null}
       </View>
       <ScrollView contentContainerStyle={styles.content}>
@@ -209,7 +210,7 @@ export default function PrivacyScreen() {
               onPress={() => router.push(`/(app)/legal?page=${item.key}&from=privacy` as any)}
             >
               <Text style={styles.legalBtnText}>{item.name}</Text>
-              <Ionicons name="arrow-forward" size={16} color="#94a3b8" />
+              <Ionicons name="arrow-forward" size={16} color={THEME.gold} />
             </TouchableOpacity>
           ))}
         </View>
@@ -217,9 +218,9 @@ export default function PrivacyScreen() {
         <Text style={[styles.sectionHeader, { marginTop: 24 }]}>Blocked Users</Text>
         <View style={styles.legalBox}>
           {loadingBlocked ? (
-            <ActivityIndicator size="small" color="#0f172a" style={{ padding: 16 }} />
+            <ActivityIndicator size="small" color={THEME.gold} style={{ padding: 16 }} />
           ) : blockedUsers.length === 0 ? (
-            <Text style={{ textAlign: 'center', color: '#64748b', padding: 16 }}>No blocked users found.</Text>
+            <Text style={{ textAlign: 'center', color: THEME.textSecondary, padding: 16 }}>No blocked users found.</Text>
           ) : (
             blockedUsers.map((bu, index) => (
               <View key={bu.id} style={[styles.legalBtn, index === blockedUsers.length - 1 && { borderBottomWidth: 0 }]}>
@@ -227,15 +228,15 @@ export default function PrivacyScreen() {
                   <Text style={styles.legalBtnText}>
                     {bu.scannerId === 'anonymous' ? 'Anonymous Scanner' : `Scanner: ${bu.scannerId}`}
                   </Text>
-                  <Text style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>
+                  <Text style={{ fontSize: 12, color: THEME.textSecondary, marginTop: 4 }}>
                     Blocked on: {new Date(bu.createdAt).toLocaleDateString()}
                   </Text>
                 </View>
-                <TouchableOpacity 
-                  style={{ backgroundColor: '#f1f5f9', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 }}
+                <TouchableOpacity
+                  style={{ backgroundColor: THEME.goldTint, borderWidth: 1, borderColor: THEME.goldBorder, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 }}
                   onPress={() => handleUnblock(bu.scannerId)}
                 >
-                  <Text style={{ fontSize: 14, fontWeight: '600', color: '#0f172a' }}>Unblock</Text>
+                  <Text style={{ fontSize: 14, fontWeight: '600', color: THEME.gold }}>Unblock</Text>
                 </TouchableOpacity>
               </View>
             ))
@@ -249,19 +250,19 @@ export default function PrivacyScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 14, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  container: { flex: 1, backgroundColor: THEME.bg },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: THEME.goldBorder },
   backBtn: { padding: 8, marginRight: 12, marginLeft: -8 },
-  headerTitle: { fontSize: 20, fontWeight: '800', color: '#0f172a' },
-  savedBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#dcfce7', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
-  savedBadgeText: { fontSize: 12, fontWeight: '700', color: '#15803d' },
-  content: { padding: 24, paddingBottom: 130 },
-  sectionHeader: { fontSize: 20, fontWeight: '700', color: '#0f172a', marginBottom: 16 },
-  toggleContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', padding: 16, borderRadius: 16, marginBottom: 12, borderWidth: 1, borderColor: '#e2e8f0' },
+  headerTitle: { fontFamily: THEME.serifFont, fontSize: 22, fontWeight: '700', color: THEME.textPrimary },
+  savedBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: THEME.goldTint, borderWidth: 1, borderColor: THEME.goldBorder, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12 },
+  savedBadgeText: { fontSize: 12, fontWeight: '700', color: THEME.gold },
+  content: { padding: 22, paddingBottom: 130 },
+  sectionHeader: { fontFamily: THEME.serifFont, fontSize: 20, fontWeight: '700', color: THEME.textPrimary, marginBottom: 14 },
+  toggleContainer: { flexDirection: 'row', alignItems: 'center', backgroundColor: THEME.surface, padding: 16, borderRadius: 18, marginBottom: 12, borderWidth: 1, borderColor: THEME.goldBorder },
   toggleTextContainer: { flex: 1, paddingRight: 16 },
-  toggleTitle: { fontSize: 16, fontWeight: '600', color: '#0f172a' },
-  toggleDesc: { fontSize: 14, color: '#64748b' },
-  legalBox: { backgroundColor: '#fff', padding: 16, borderRadius: 16, borderWidth: 1, borderColor: '#e2e8f0' },
-  legalBtn: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
-  legalBtnText: { fontSize: 16, fontWeight: '600', color: '#334155' }
+  toggleTitle: { fontSize: 16, fontWeight: '600', color: THEME.textPrimary },
+  toggleDesc: { fontSize: 13.5, color: THEME.textSecondary, lineHeight: 19 },
+  legalBox: { backgroundColor: THEME.surface, padding: 16, borderRadius: 18, borderWidth: 1, borderColor: THEME.goldBorder },
+  legalBtn: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: THEME.borderSubtle },
+  legalBtnText: { fontSize: 15.5, fontWeight: '600', color: THEME.textPrimary }
 });

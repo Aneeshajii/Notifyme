@@ -3,17 +3,18 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, BackHandler } fro
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams, useFocusEffect } from 'expo-router';
+import { THEME } from '../../constants/theme';
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f2f2f7' },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 8, paddingVertical: 12, backgroundColor: '#fff', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: '#c6c6c8' },
+  container: { flex: 1, backgroundColor: THEME.bg },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: THEME.goldBorder },
   backBtn: { flexDirection: 'row', alignItems: 'center', padding: 4, width: 80 },
-  backBtnText: { fontSize: 17, color: '#007AFF', marginLeft: -4 },
-  headerTitle: { fontSize: 17, fontWeight: '600', color: '#000', textAlign: 'center', flex: 1 },
-  content: { padding: 16, paddingBottom: 130 },
-  card: { backgroundColor: '#fff', borderRadius: 16, padding: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2 },
-  subheading: { fontSize: 18, fontWeight: '700', color: '#0f172a', marginTop: 24, marginBottom: 12 },
-  paragraph: { fontSize: 15, color: '#334155', lineHeight: 24, marginBottom: 16 },
+  backBtnText: { fontSize: 16, fontWeight: '600', color: THEME.gold, marginLeft: -2 },
+  headerTitle: { fontFamily: THEME.serifFont, fontSize: 19, fontWeight: '700', color: THEME.textPrimary, textAlign: 'center', flex: 1 },
+  content: { padding: 20, paddingBottom: 130 },
+  card: { backgroundColor: THEME.surface, borderRadius: 20, padding: 22, borderWidth: 1, borderColor: THEME.goldBorder },
+  subheading: { fontFamily: THEME.serifFont, fontSize: 18, fontWeight: '700', color: THEME.gold, marginTop: 22, marginBottom: 10 },
+  paragraph: { fontSize: 14.5, color: THEME.textSecondary, lineHeight: 23, marginBottom: 14 },
 });
 
 const LEGAL_CONTENT: Record<string, { title: string, renderContent: () => React.ReactNode }> = {
@@ -23,15 +24,15 @@ const LEGAL_CONTENT: Record<string, { title: string, renderContent: () => React.
       <>
         <Text style={styles.paragraph}>Last Updated: September 2026</Text>
         <Text style={styles.paragraph}>At GetNotifye, your privacy is our top priority. This Privacy Policy outlines how we collect, use, and protect your personal information in compliance with the App Store (iOS) and Google Play Store regulations.</Text>
-        
+
         <Text style={styles.subheading}>1. Information We Collect</Text>
         <Text style={styles.paragraph}>- Account Information: Name, email address, and profile picture provided during registration.</Text>
         <Text style={styles.paragraph}>- Usage Data: Device identifiers, IP addresses, and app interaction data to ensure security and improve performance.</Text>
         <Text style={styles.paragraph}>- Communication Data: Messages sent between QR scanners and tag owners. We do not read your private messages unless explicitly reported for abuse.</Text>
-        
+
         <Text style={styles.subheading}>2. How We Use Your Data</Text>
         <Text style={styles.paragraph}>Your data is strictly used to facilitate the core functionality of GetNotifye-connecting people who scan your QR codes with you securely and anonymously. We do NOT sell your data to third-party brokers.</Text>
-        
+
         <Text style={styles.subheading}>3. Your Rights & Data Deletion</Text>
         <Text style={styles.paragraph}>Under GDPR and CCPA, you have the right to request access to or deletion of your data. You can delete your account and all associated tags/messages permanently from the app settings at any time.</Text>
       </>
@@ -42,13 +43,13 @@ const LEGAL_CONTENT: Record<string, { title: string, renderContent: () => React.
     renderContent: () => (
       <>
         <Text style={styles.paragraph}>Welcome to GetNotifye. By using our application, you agree to the following terms and conditions.</Text>
-        
+
         <Text style={styles.subheading}>1. User Conduct & Abuse Policy</Text>
         <Text style={styles.paragraph}>GetNotifye strictly prohibits the transmission of abusive, harassing, or illegal content. Users found violating these terms will be immediately and permanently banned from the platform.</Text>
-        
+
         <Text style={styles.subheading}>2. QR Code Usage</Text>
         <Text style={styles.paragraph}>You are solely responsible for where you place your physical QR tags. GetNotifye is not liable for physical damages or incidents arising from the physical placement of tags.</Text>
-        
+
         <Text style={styles.subheading}>3. Service Limitations</Text>
         <Text style={styles.paragraph}>While we strive for 99.9% uptime, GetNotifye is provided "as-is" without warranty. We do not guarantee delivery of notifications in areas without cellular/internet service.</Text>
       </>
@@ -90,7 +91,7 @@ const LEGAL_CONTENT: Record<string, { title: string, renderContent: () => React.
 export default function LegalScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ page: string; from?: string }>();
-  
+
   const contentKey = params.page || 'privacy-policy';
   const data = LEGAL_CONTENT[contentKey] || LEGAL_CONTENT['privacy-policy'];
 
@@ -117,7 +118,7 @@ export default function LegalScreen() {
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
         <TouchableOpacity onPress={handleBack} style={styles.backBtn}>
-          <Ionicons name="chevron-back" size={28} color="#007AFF" />
+          <Ionicons name="chevron-back" size={26} color={THEME.gold} />
           <Text style={styles.backBtnText}>Back</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle}>{data.title}</Text>
@@ -125,7 +126,7 @@ export default function LegalScreen() {
       </View>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
-            {data.renderContent()}
+          {data.renderContent()}
         </View>
       </ScrollView>
     </SafeAreaView>

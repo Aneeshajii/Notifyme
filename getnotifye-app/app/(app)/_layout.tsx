@@ -11,8 +11,9 @@ import { WebRTCAudioEngine, WebRTCAudioEngineRef } from '../../components/WebRTC
 import { CallScreenModal } from '../../components/CallScreenModal';
 import { CallReliabilityModal } from '../../components/CallReliabilityModal';
 import { MobileDeliveryAddressModal } from '../../components/MobileDeliveryAddressModal';
-import { AIAssistantModal, FloatingAITrigger } from '../../components/AIAssistantModal';
+import { AIAssistantModal } from '../../components/AIAssistantModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { THEME, GOLD_GRADIENT, GOLD_GLOW_SHADOW } from '../../constants/theme';
 import {
   startNativeIncomingRingtone,
   stopNativeIncomingRingtone,
@@ -553,22 +554,22 @@ export default function AppLayout() {
 
     <>
     {user && user.emailVerified === false && (
-      <View style={{ backgroundColor: '#fef3c7', padding: 12, paddingTop: 50, borderBottomWidth: 1, borderBottomColor: '#f59e0b', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+      <View style={{ backgroundColor: '#1B160A', padding: 12, paddingTop: Math.max(insets.top + 8, 44), borderBottomWidth: 1, borderBottomColor: THEME.goldBorderStrong, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, paddingRight: 10 }}>
-          <Ionicons name="warning" size={20} color="#d97706" />
-          <Text style={{ color: '#92400e', marginLeft: 8, fontSize: 13, fontWeight: '500', flexShrink: 1 }}>
+          <Ionicons name="warning" size={18} color={THEME.gold} />
+          <Text style={{ color: THEME.textPrimary, marginLeft: 8, fontSize: 13, fontWeight: '500', flexShrink: 1 }}>
             Please verify your email to unlock all features.
           </Text>
         </View>
-        <TouchableOpacity 
-          style={{ backgroundColor: '#d97706', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 4 }}
+        <TouchableOpacity
+          style={{ backgroundColor: THEME.goldDark, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 }}
           onPress={() => {
             api.post('/auth/resend-verification', {})
               .then(() => alert('Verification email sent! Check your inbox.'))
               .catch(err => alert(err?.response?.data?.message || 'Failed to resend.'));
           }}
         >
-          <Text style={{ color: 'white', fontWeight: '600', fontSize: 12 }}>Resend</Text>
+          <Text style={{ color: THEME.inkOnGold, fontWeight: '700', fontSize: 12 }}>Resend</Text>
         </TouchableOpacity>
       </View>
     )}
@@ -585,8 +586,8 @@ export default function AppLayout() {
             paddingTop: 8,
           }
         ],
-        tabBarActiveTintColor: '#000',
-        tabBarInactiveTintColor: '#94a3b8',
+        tabBarActiveTintColor: THEME.gold,
+        tabBarInactiveTintColor: '#71717A',
         tabBarLabelStyle: styles.tabLabel,
         lazy: true,
         freezeOnBlur: true,
@@ -625,12 +626,12 @@ export default function AppLayout() {
           tabBarIcon: () => (
             <View style={styles.floatingButtonContainer}>
               <LinearGradient
-                colors={['#4facfe', '#8E2DE2', '#4A00E0']}
+                colors={GOLD_GRADIENT}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.floatingButton}
               >
-                <Ionicons name="scan-outline" size={28} color="white" />
+                <Ionicons name="scan-outline" size={26} color={THEME.inkOnGold} />
               </LinearGradient>
               <View style={styles.glowEffect} />
             </View>
@@ -665,22 +666,22 @@ export default function AppLayout() {
       const announcement = announcements[0];
       return (
         <Modal key={announcement.id} visible={true} animationType="fade" transparent={true}>
-          <View style={{ flex: 1, backgroundColor: 'rgba(15, 23, 42, 0.75)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
-            <View style={{ backgroundColor: 'white', width: '100%', borderRadius: 28, ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}), padding: 24, maxHeight: '80%', shadowColor: '#0f172a', shadowOffset: { width: 0, height: 16 }, shadowOpacity: 0.15, shadowRadius: 32 }}>
+          <View style={{ flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.8)', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+            <View style={{ backgroundColor: THEME.surface, borderWidth: 1, borderColor: THEME.goldBorder, width: '100%', borderRadius: 28, ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}), padding: 24, maxHeight: '80%', shadowColor: '#000', shadowOffset: { width: 0, height: 16 }, shadowOpacity: 0.45, shadowRadius: 32 }}>
               {!!announcement.imageUrl && (
                 <Image source={{ uri: announcement.imageUrl.startsWith('/') ? api.defaults.baseURL?.replace('/api', '') + announcement.imageUrl : announcement.imageUrl }} style={{ width: '100%', height: 200, borderRadius: 18, marginBottom: 16 }} resizeMode="cover" />
               )}
               <ScrollView>
-                <Text style={{ fontSize: 24, fontWeight: '800', marginBottom: 12, color: '#0f172a', letterSpacing: -0.5 }}>{announcement.title}</Text>
-                <Text style={{ fontSize: 16, color: '#475569', lineHeight: 24, marginBottom: 24 }}>{announcement.description}</Text>
+                <Text style={{ fontFamily: THEME.serifFont, fontSize: 24, fontWeight: '700', marginBottom: 12, color: THEME.textPrimary, letterSpacing: -0.3 }}>{announcement.title}</Text>
+                <Text style={{ fontSize: 15, color: THEME.textSecondary, lineHeight: 23, marginBottom: 24 }}>{announcement.description}</Text>
               </ScrollView>
               {!!announcement.actionUrl && /^https?:\/\//i.test(announcement.actionUrl) && !!announcement.actionButtonText && (
-                <ApplePressable onPress={() => Linking.openURL(announcement.actionUrl).catch(() => {})} style={{ backgroundColor: '#4f46e5', padding: 16, borderRadius: 16, alignItems: 'center', marginBottom: 12 }}>
-                  <Text style={{ color: 'white', fontWeight: 'bold', fontSize: 16 }}>{announcement.actionButtonText}</Text>
+                <ApplePressable onPress={() => Linking.openURL(announcement.actionUrl).catch(() => {})} style={{ backgroundColor: THEME.gold, padding: 16, borderRadius: 14, alignItems: 'center', marginBottom: 12 }}>
+                  <Text style={{ color: THEME.inkOnGold, fontWeight: '700', fontSize: 16 }}>{announcement.actionButtonText}</Text>
                 </ApplePressable>
               )}
-              <ApplePressable onPress={() => handleDismiss(announcement.id)} style={{ padding: 16, alignItems: 'center', backgroundColor: '#f1f5f9', borderRadius: 16 }}>
-                <Text style={{ color: '#64748b', fontWeight: 'bold', fontSize: 16 }}>I Understand</Text>
+              <ApplePressable onPress={() => handleDismiss(announcement.id)} style={{ padding: 16, alignItems: 'center', backgroundColor: THEME.surfaceElevated, borderWidth: 1, borderColor: THEME.borderSubtle, borderRadius: 14 }}>
+                <Text style={{ color: THEME.textSecondary, fontWeight: '700', fontSize: 15 }}>I Understand</Text>
               </ApplePressable>
             </View>
           </View>
@@ -732,11 +733,6 @@ export default function AppLayout() {
       }}
     />
 
-    {/* Floating AI Assistant Trigger (hidden during active call) */}
-    {callState === 'idle' && !incomingCall && !callAccepted && (
-      <FloatingAITrigger onPress={() => setIsAIOpen(true)} bottomOffset={tabBarHeight + 14} />
-    )}
-
     {/* GetNotifye AI Assistant Modal */}
     <AIAssistantModal visible={isAIOpen} onClose={() => setIsAIOpen(false)} />
     </>
@@ -745,60 +741,55 @@ export default function AppLayout() {
 
 const styles = StyleSheet.create({
   tabBar: {
-    backgroundColor: 'rgba(255, 255, 255, 0.94)',
-    borderTopWidth: 0.5,
-    borderTopColor: 'rgba(15, 23, 42, 0.08)',
-    position: 'absolute', // To allow floating button to break bounds
+    backgroundColor: THEME.tabBarBg,
+    borderTopWidth: 1,
+    borderTopColor: THEME.goldBorder,
+    position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    shadowColor: '#0f172a',
+    shadowColor: '#000000',
     shadowOffset: { width: 0, height: -8 },
-    shadowOpacity: 0.04,
+    shadowOpacity: 0.45,
     shadowRadius: 20,
     elevation: 20,
   },
   tabLabel: { fontSize: 11, fontWeight: '600', marginTop: 2 },
   badge: {
     position: 'absolute', top: -6, right: -10,
-    backgroundColor: '#007AFF', borderRadius: 10,
+    backgroundColor: THEME.goldDark, borderRadius: 10,
     minWidth: 18, height: 18,
     justifyContent: 'center', alignItems: 'center',
     paddingHorizontal: 4,
-    borderWidth: 1.5, borderColor: '#fff'
+    borderWidth: 1.5, borderColor: THEME.tabBarBg
   },
-  badgeText: { color: 'white', fontSize: 10, fontWeight: '700' },
-  
+  badgeText: { color: THEME.inkOnGold, fontSize: 10, fontWeight: '800' },
+
   floatingButtonContainer: {
-    top: -20, // Float above the tab bar
+    top: -18,
     justifyContent: 'center',
     alignItems: 'center',
   },
   floatingButton: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 2,
-    shadowColor: '#6366f1',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.35,
-    shadowRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.25)',
+    ...GOLD_GLOW_SHADOW,
   },
   glowEffect: {
     position: 'absolute',
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#8E2DE2',
-    opacity: 0.3,
-    transform: [{ scale: 1.3 }],
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: THEME.goldDark,
+    opacity: 0.24,
+    transform: [{ scale: 1.24 }],
     zIndex: 1,
-    shadowColor: '#8E2DE2',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.6,
-    shadowRadius: 18,
   },
   callModalOverlay: {
     flex: 1,

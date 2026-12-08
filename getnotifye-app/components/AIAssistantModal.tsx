@@ -19,6 +19,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import api from '../services/api';
 import { ApplePressable, ApplePhysics } from './AppleMotion';
+import { THEME, GOLD_GRADIENT } from '../constants/theme';
 
 interface Message {
   id: string;
@@ -205,18 +206,18 @@ const AIAssistantModalComponent: React.FC<AIAssistantModalProps> = ({ visible, o
           <View style={styles.headerRow}>
             <View style={styles.headerLeft}>
               <LinearGradient
-                colors={['#6366f1', '#8b5cf6', '#d946ef']}
+                colors={GOLD_GRADIENT}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.avatarGradient}
               >
-                <Ionicons name="sparkles" size={18} color="white" />
+                <Ionicons name="sparkles" size={18} color={THEME.inkOnGold} />
               </LinearGradient>
               <View>
                 <Text style={styles.headerTitle}>GetNotifye AI</Text>
                 <View style={styles.statusPill}>
                   <View style={styles.statusDot} />
-                  <Text style={styles.statusText}>Gemini 2.5 Flash</Text>
+                  <Text style={styles.statusText}>Concierge Assistant</Text>
                 </View>
               </View>
             </View>
@@ -241,7 +242,7 @@ const AIAssistantModalComponent: React.FC<AIAssistantModalProps> = ({ visible, o
                   style={styles.promptChip}
                   activeOpacity={0.7}
                 >
-                  <Ionicons name="bulb-outline" size={13} color="#a5b4fc" style={{ marginRight: 6 }} />
+                  <Ionicons name="bulb-outline" size={13} color={THEME.gold} style={{ marginRight: 6 }} />
                   <Text style={styles.promptChipText}>{prompt}</Text>
                 </TouchableOpacity>
               ))}
@@ -261,7 +262,7 @@ const AIAssistantModalComponent: React.FC<AIAssistantModalProps> = ({ visible, o
                 <View key={msg.id} style={[styles.messageRow, isUser ? styles.messageRowUser : styles.messageRowAI]}>
                   {!isUser && (
                     <View style={styles.aiMessageAvatar}>
-                      <Ionicons name="sparkles" size={12} color="#a5b4fc" />
+                      <Ionicons name="sparkles" size={12} color={THEME.gold} />
                     </View>
                   )}
                   <View style={[styles.messageBubble, isUser ? styles.userBubble : styles.aiBubble]}>
@@ -280,7 +281,7 @@ const AIAssistantModalComponent: React.FC<AIAssistantModalProps> = ({ visible, o
                             activeOpacity={0.8}
                           >
                             <Text style={styles.quickActionText}>{qa.label}</Text>
-                            <Ionicons name="arrow-forward" size={12} color="#6366f1" style={{ marginLeft: 4 }} />
+                            <Ionicons name="arrow-forward" size={12} color={THEME.inkOnGold} style={{ marginLeft: 4 }} />
                           </TouchableOpacity>
                         ))}
                       </View>
@@ -293,10 +294,10 @@ const AIAssistantModalComponent: React.FC<AIAssistantModalProps> = ({ visible, o
             {isTyping && (
               <View style={[styles.messageRow, styles.messageRowAI]}>
                 <View style={styles.aiMessageAvatar}>
-                  <Ionicons name="sparkles" size={12} color="#a5b4fc" />
+                  <Ionicons name="sparkles" size={12} color={THEME.gold} />
                 </View>
                 <View style={[styles.messageBubble, styles.aiBubble, styles.typingBubble]}>
-                  <ActivityIndicator size="small" color="#818cf8" />
+                  <ActivityIndicator size="small" color={THEME.gold} />
                   <Text style={styles.typingText}>Thinking...</Text>
                 </View>
               </View>
@@ -329,12 +330,12 @@ const AIAssistantModalComponent: React.FC<AIAssistantModalProps> = ({ visible, o
                 activeScale={0.88}
               >
                 <LinearGradient
-                  colors={inputText.trim() ? ['#6366f1', '#4f46e5'] : ['#334155', '#1e293b']}
+                  colors={inputText.trim() ? GOLD_GRADIENT : ['#27272E', '#1C1C22']}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                   style={styles.sendButtonGradient}
                 >
-                  <Ionicons name="arrow-up" size={18} color="white" />
+                  <Ionicons name="arrow-up" size={18} color={inputText.trim() ? THEME.inkOnGold : '#9CA3AF'} />
                 </LinearGradient>
               </ApplePressable>
             </View>
@@ -383,7 +384,7 @@ export const FloatingAITrigger: React.FC<{ onPress: () => void; bottomOffset?: n
 const styles = StyleSheet.create({
   backdrop: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(11, 15, 25, 0.72)',
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
   },
   sheetContainer: {
     position: 'absolute',
@@ -391,14 +392,16 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: '84%',
-    backgroundColor: '#0b0f19',
+    backgroundColor: THEME.bg,
     borderTopLeftRadius: 32,
     borderTopRightRadius: 32,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: THEME.goldBorder,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -12 },
-    shadowOpacity: 0.35,
+    shadowOpacity: 0.45,
     shadowRadius: 28,
     elevation: 20,
     overflow: 'hidden',
@@ -415,7 +418,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    backgroundColor: 'rgba(246, 211, 101, 0.3)',
   },
   headerRow: {
     flexDirection: 'row',
@@ -424,7 +427,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.06)',
+    borderBottomColor: THEME.borderSubtle,
   },
   headerLeft: {
     flexDirection: 'row',
@@ -439,10 +442,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   headerTitle: {
-    color: '#ffffff',
-    fontSize: 17,
+    fontFamily: THEME.serifFont,
+    color: THEME.textPrimary,
+    fontSize: 18,
     fontWeight: '700',
-    letterSpacing: -0.3,
+    letterSpacing: -0.2,
   },
   statusPill: {
     flexDirection: 'row',
@@ -454,10 +458,10 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: '#10b981',
+    backgroundColor: THEME.gold,
   },
   statusText: {
-    color: '#94a3b8',
+    color: THEME.textSecondary,
     fontSize: 12,
     fontWeight: '500',
   },
@@ -470,17 +474,19 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: THEME.surface,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
     alignItems: 'center',
     justifyContent: 'center',
   },
   closeBtn: {
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    backgroundColor: THEME.surfaceElevated,
   },
   promptsContainer: {
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.04)',
+    borderBottomColor: THEME.borderSubtle,
   },
   promptsContent: {
     paddingHorizontal: 20,
@@ -489,15 +495,15 @@ const styles = StyleSheet.create({
   promptChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(99, 102, 241, 0.1)',
+    backgroundColor: THEME.goldTint,
     borderWidth: 1,
-    borderColor: 'rgba(99, 102, 241, 0.25)',
+    borderColor: THEME.goldBorder,
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 100,
   },
   promptChipText: {
-    color: '#c7d2fe',
+    color: THEME.gold,
     fontSize: 12,
     fontWeight: '500',
   },
@@ -525,7 +531,9 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: 'rgba(99, 102, 241, 0.15)',
+    backgroundColor: THEME.goldTint,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 6,
@@ -538,25 +546,25 @@ const styles = StyleSheet.create({
     ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
   },
   userBubble: {
-    backgroundColor: '#4f46e5',
+    backgroundColor: THEME.goldDark,
     borderBottomRightRadius: 6,
   },
   aiBubble: {
-    backgroundColor: 'rgba(30, 41, 59, 0.85)',
+    backgroundColor: THEME.surface,
     borderTopLeftRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: THEME.goldBorder,
   },
   messageText: {
     fontSize: 14.5,
     lineHeight: 22,
   },
   userMessageText: {
-    color: '#ffffff',
-    fontWeight: '500',
+    color: THEME.inkOnGold,
+    fontWeight: '600',
   },
   aiMessageText: {
-    color: '#f1f5f9',
+    color: THEME.textPrimary,
   },
   typingBubble: {
     flexDirection: 'row',
@@ -565,7 +573,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
   },
   typingText: {
-    color: '#818cf8',
+    color: THEME.gold,
     fontSize: 13,
     fontWeight: '500',
   },
@@ -576,20 +584,20 @@ const styles = StyleSheet.create({
     marginTop: 10,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.06)',
+    borderTopColor: THEME.borderSubtle,
   },
   quickActionButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#ffffff',
+    backgroundColor: THEME.gold,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 100,
   },
   quickActionText: {
-    color: '#4f46e5',
+    color: THEME.inkOnGold,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   inputContainer: {
     flexDirection: 'row',
@@ -597,21 +605,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 10,
     paddingBottom: 14,
-    backgroundColor: '#0b0f19',
+    backgroundColor: THEME.bg,
     borderTopWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.06)',
+    borderTopColor: THEME.goldBorder,
     gap: 10,
   },
   textInput: {
     flex: 1,
-    backgroundColor: 'rgba(30, 41, 59, 0.75)',
+    backgroundColor: THEME.surface,
     borderRadius: 24,
     paddingHorizontal: 18,
     paddingVertical: 11,
-    color: '#ffffff',
+    color: THEME.textPrimary,
     fontSize: 14,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: THEME.goldBorder,
   },
   sendButton: {
     width: 42,
@@ -637,7 +645,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 999,
-    shadowColor: '#8b5cf6',
+    shadowColor: THEME.goldDark,
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.45,
     shadowRadius: 12,
@@ -667,6 +675,6 @@ const styles = StyleSheet.create({
     height: 58,
     borderRadius: 29,
     borderWidth: 1.5,
-    borderColor: 'rgba(217, 70, 239, 0.35)',
+    borderColor: THEME.goldBorderStrong,
   },
 });

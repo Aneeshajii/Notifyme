@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, Alert, ActivityIndicator, Platform, BackHandler } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Alert, ActivityIndicator, BackHandler } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter, useFocusEffect } from 'expo-router';
 import api from '../../services/api';
 import { ApplePressable } from '../../components/AppleMotion';
+import { THEME, GOLD_GRADIENT, CARD_SHADOW } from '../../constants/theme';
 
 export default function SupportScreen() {
   const router = useRouter();
@@ -56,18 +58,17 @@ export default function SupportScreen() {
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
         <ApplePressable onPress={handleBack} style={styles.backBtn} activeScale={0.92}>
-          <Ionicons name="arrow-back" size={24} color="#0f172a" />
+          <Ionicons name="arrow-back" size={24} color={THEME.gold} />
         </ApplePressable>
         <Text style={styles.headerTitle}>Support Center</Text>
       </View>
-      
-      <ScrollView contentContainerStyle={styles.content}>
-        
+
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text style={styles.subtitle}>Get help and manage your support tickets.</Text>
 
         <View style={styles.card}>
-          <View style={[styles.iconBox, { backgroundColor: '#e0e7ff' }]}>
-            <Ionicons name="book" size={24} color="#4f46e5" />
+          <View style={styles.iconBoxGold}>
+            <Ionicons name="book-outline" size={24} color={THEME.gold} />
           </View>
           <Text style={styles.cardTitle}>Knowledge Base</Text>
           <Text style={styles.cardDesc}>Browse quick guides and learn how to use GetNotifye.</Text>
@@ -77,19 +78,21 @@ export default function SupportScreen() {
         </View>
 
         <View style={styles.card}>
-          <View style={[styles.iconBox, { backgroundColor: '#ecfdf5' }]}>
-            <Ionicons name="chatbubbles" size={24} color="#10b981" />
+          <View style={styles.iconBoxGold}>
+            <Ionicons name="chatbubbles-outline" size={24} color={THEME.gold} />
           </View>
           <Text style={styles.cardTitle}>Contact Customer Care</Text>
           <Text style={styles.cardDesc}>Submit a ticket directly to our support team.</Text>
-          <ApplePressable style={styles.btnPrimary} onPress={() => router.push('/(app)/contact?from=support')} activeScale={0.97}>
-            <Text style={styles.btnPrimaryText}>Create Ticket</Text>
+          <ApplePressable style={{ width: '100%', borderRadius: 14, overflow: 'hidden' }} onPress={() => router.push('/(app)/contact?from=support')} activeScale={0.97}>
+            <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.btnPrimary}>
+              <Text style={styles.btnPrimaryText}>Create Ticket</Text>
+            </LinearGradient>
           </ApplePressable>
         </View>
 
         <View style={styles.card}>
-          <View style={[styles.iconBox, { backgroundColor: '#fef2f2' }]}>
-            <Ionicons name="alert-circle" size={24} color="#ef4444" />
+          <View style={styles.iconBoxDanger}>
+            <Ionicons name="alert-circle-outline" size={24} color={THEME.danger} />
           </View>
           <Text style={styles.cardTitle}>Report Abuse</Text>
           <Text style={styles.cardDesc}>Report suspicious activity, scam, or abusive messages.</Text>
@@ -101,7 +104,7 @@ export default function SupportScreen() {
         <View style={styles.recentBox}>
           <Text style={styles.recentTitle}>Your Recent Support Tickets</Text>
           {loading ? (
-            <ActivityIndicator color="#4f46e5" style={{ padding: 20 }} />
+            <ActivityIndicator color={THEME.gold} style={{ padding: 20 }} />
           ) : tickets.length === 0 ? (
             <Text style={styles.emptyText}>You haven't submitted any support tickets yet.</Text>
           ) : (
@@ -112,108 +115,105 @@ export default function SupportScreen() {
                   <Text style={styles.ticketDate}>{new Date(t.createdAt).toLocaleDateString()}</Text>
                 </View>
                 <View style={[styles.statusBadge, t.status === 'RESOLVED' ? styles.statusResolved : styles.statusOpen]}>
-                  <Text style={styles.statusText}>{t.status || 'OPEN'}</Text>
+                  <Text style={[styles.statusText, t.status === 'RESOLVED' && { color: THEME.success }]}>{t.status || 'OPEN'}</Text>
                 </View>
               </View>
             ))
           )}
         </View>
-
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 24, paddingVertical: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
-  backBtn: { marginRight: 16 },
-  headerTitle: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
-  content: { padding: 24, paddingBottom: 130 },
-  
-  subtitle: { fontSize: 16, color: '#64748b', marginBottom: 24 },
+  container: { flex: 1, backgroundColor: THEME.bg },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: THEME.goldBorder },
+  backBtn: { marginRight: 14 },
+  headerTitle: { fontFamily: THEME.serifFont, fontSize: 24, fontWeight: '700', color: THEME.textPrimary },
+  content: { padding: 22, paddingBottom: 130 },
+  subtitle: { fontSize: 15, color: THEME.textSecondary, marginBottom: 22 },
 
-  card: { 
-    backgroundColor: '#fff', 
-    padding: 24, 
-    borderRadius: 20, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    marginBottom: 16, 
-    alignItems: 'center', 
-    shadowColor: '#0f172a', 
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.04, 
-    shadowRadius: 14, 
-    elevation: 2,
+  card: {
+    backgroundColor: THEME.surface,
+    padding: 22,
+    borderRadius: 22,
+    marginBottom: 16,
+    alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#e2e8f0'
+    borderColor: THEME.goldBorder,
+    ...CARD_SHADOW,
   },
-  iconBox: { 
-    width: 48, 
-    height: 48, 
-    borderRadius: 24, 
-    alignItems: 'center', 
-    justifyContent: 'center', 
-    marginBottom: 16 
-  },
-  cardTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a', marginBottom: 8, letterSpacing: -0.3 },
-  cardDesc: { fontSize: 14, color: '#64748b', textAlign: 'center', marginBottom: 16, lineHeight: 20 },
-  
-  btnOutline: { 
-    width: '100%', 
-    paddingVertical: 14, 
-    backgroundColor: '#f8fafc', 
-    borderRadius: 14, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    borderWidth: 1, 
-    borderColor: '#e2e8f0', 
-    alignItems: 'center' 
-  },
-  btnOutlineText: { color: '#0f172a', fontWeight: '700', fontSize: 14 },
-
-  btnPrimary: { 
-    width: '100%', 
-    paddingVertical: 14, 
-    backgroundColor: '#10b981', 
-    borderRadius: 14, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    alignItems: 'center' 
-  },
-  btnPrimaryText: { color: '#fff', fontWeight: '700', fontSize: 14 },
-
-  btnDanger: { 
-    width: '100%', 
-    paddingVertical: 14, 
-    backgroundColor: '#fef2f2', 
-    borderRadius: 14, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    borderWidth: 1, 
-    borderColor: '#fecaca', 
-    alignItems: 'center' 
-  },
-  btnDangerText: { color: '#ef4444', fontWeight: '700', fontSize: 14 },
-
-  recentBox: { 
-    backgroundColor: '#fff', 
-    padding: 24, 
-    borderRadius: 20, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    marginTop: 16,
+  iconBoxGold: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: THEME.goldTint,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.03,
-    shadowRadius: 10,
-    elevation: 1
+    borderColor: THEME.goldBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
   },
-  recentTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a', marginBottom: 16 },
-  emptyText: { color: '#94a3b8', textAlign: 'center', padding: 24 },
-  ticketItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
-  ticketSubject: { fontSize: 15, fontWeight: '600', color: '#0f172a' },
-  ticketDate: { fontSize: 12, color: '#94a3b8', marginTop: 2 },
-  statusBadge: { paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  statusOpen: { backgroundColor: '#e0e7ff' },
-  statusResolved: { backgroundColor: '#ecfdf5' },
-  statusText: { fontSize: 11, fontWeight: '700', color: '#4f46e5' },
+  iconBoxDanger: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: THEME.dangerTint,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 14,
+  },
+  cardTitle: { fontFamily: THEME.serifFont, fontSize: 19, fontWeight: '700', color: THEME.textPrimary, marginBottom: 6 },
+  cardDesc: { fontSize: 14, color: THEME.textSecondary, textAlign: 'center', marginBottom: 16, lineHeight: 20 },
+
+  btnOutline: {
+    width: '100%',
+    paddingVertical: 14,
+    backgroundColor: THEME.surfaceElevated,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+    alignItems: 'center',
+  },
+  btnOutlineText: { color: THEME.gold, fontWeight: '700', fontSize: 14 },
+
+  btnPrimary: {
+    width: '100%',
+    paddingVertical: 14,
+    borderRadius: 14,
+    alignItems: 'center',
+  },
+  btnPrimaryText: { color: THEME.inkOnGold, fontWeight: '700', fontSize: 14 },
+
+  btnDanger: {
+    width: '100%',
+    paddingVertical: 14,
+    backgroundColor: THEME.dangerTint,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.35)',
+    alignItems: 'center',
+  },
+  btnDangerText: { color: THEME.danger, fontWeight: '700', fontSize: 14 },
+
+  recentBox: {
+    backgroundColor: THEME.surface,
+    padding: 22,
+    borderRadius: 22,
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+  },
+  recentTitle: { fontFamily: THEME.serifFont, fontSize: 19, fontWeight: '700', color: THEME.textPrimary, marginBottom: 14 },
+  emptyText: { color: THEME.textMuted, textAlign: 'center', padding: 20 },
+  ticketItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: THEME.borderSubtle },
+  ticketSubject: { fontSize: 15, fontWeight: '600', color: THEME.textPrimary },
+  ticketDate: { fontSize: 12, color: THEME.textSecondary, marginTop: 2 },
+  statusBadge: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: 8 },
+  statusOpen: { backgroundColor: THEME.goldTint },
+  statusResolved: { backgroundColor: THEME.successTint },
+  statusText: { fontSize: 11, fontWeight: '700', color: THEME.gold },
 });

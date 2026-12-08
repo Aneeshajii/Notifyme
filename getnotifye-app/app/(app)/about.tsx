@@ -1,9 +1,10 @@
 import React, { useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, BackHandler, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, BackHandler } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { ApplePressable } from '../../components/AppleMotion';
+import { THEME, CARD_SHADOW } from '../../constants/theme';
 
 export default function AboutScreen() {
   const router = useRouter();
@@ -29,19 +30,15 @@ export default function AboutScreen() {
     <SafeAreaView style={styles.container} edges={['top']}>
       <View style={styles.header}>
         <ApplePressable onPress={handleBack} style={styles.backBtn} activeScale={0.92}>
-          <Ionicons name="arrow-back" size={24} color="#0f172a" />
+          <Ionicons name="arrow-back" size={24} color={THEME.gold} />
         </ApplePressable>
         <Text style={styles.headerTitle}>About Us</Text>
       </View>
-      
-      <ScrollView contentContainerStyle={styles.content}>
-        
+
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.heroBox}>
-          <View style={styles.iconWrapper}>
-            <Image source={require('../../assets/logo.png')} style={{ width: 140, height: 42 }} resizeMode="contain" />
-          </View>
-          <Text style={styles.heroTitle}>About GetNotifye</Text>
-          <Text style={styles.heroSubtitle}>Simple. Private. Secure.</Text>
+          <Text style={styles.brandWordmark}>GetNotifye</Text>
+          <Text style={styles.heroSubtitle}>SIMPLE • PRIVATE • SECURE</Text>
           <Text style={styles.heroDesc}>
             GetNotifye is a privacy-first communication platform that allows people to connect securely through smart QR codes without exposing their personal contact information.
           </Text>
@@ -49,7 +46,7 @@ export default function AboutScreen() {
 
         <View style={styles.card}>
           <View style={styles.cardHeader}>
-            <Ionicons name="book" size={24} color="#4f46e5" />
+            <Ionicons name="book-outline" size={22} color={THEME.gold} />
             <Text style={styles.cardTitle}>Our Story</Text>
           </View>
           <Text style={styles.cardText}>
@@ -60,7 +57,7 @@ export default function AboutScreen() {
 
         <View style={styles.card}>
           <View style={styles.cardHeader}>
-            <Ionicons name="compass" size={24} color="#10b981" />
+            <Ionicons name="compass-outline" size={22} color={THEME.gold} />
             <Text style={styles.cardTitle}>Our Mission</Text>
           </View>
           <Text style={styles.cardText}>
@@ -70,34 +67,48 @@ export default function AboutScreen() {
 
         <View style={styles.card}>
           <View style={styles.cardHeader}>
-            <Ionicons name="eye" size={24} color="#f59e0b" />
+            <Ionicons name="eye-outline" size={22} color={THEME.gold} />
             <Text style={styles.cardTitle}>Our Vision</Text>
           </View>
           <Text style={styles.cardText}>
             Our vision is to become one of the world's most trusted privacy-first QR communication platforms by delivering secure, simple, and reliable experiences for everyone.
           </Text>
         </View>
-
       </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc' },
-  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 24, paddingVertical: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
-  backBtn: { marginRight: 16 },
-  headerTitle: { fontSize: 24, fontWeight: '800', color: '#0f172a' },
-  content: { padding: 24, paddingBottom: 130 },
-  
-  heroBox: { alignItems: 'center', backgroundColor: '#fff', padding: 32, borderRadius: 24, marginBottom: 24 },
-  iconWrapper: { backgroundColor: '#000000', paddingHorizontal: 22, paddingVertical: 12, borderRadius: 20, marginBottom: 24, alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.25, shadowRadius: 10, elevation: 6 },
-  heroTitle: { fontSize: 28, fontWeight: '800', color: '#0f172a', marginBottom: 12, textAlign: 'center' },
-  heroSubtitle: { fontSize: 18, color: '#4f46e5', fontWeight: '700', marginBottom: 16 },
-  heroDesc: { fontSize: 15, color: '#64748b', textAlign: 'center', lineHeight: 22 },
+  container: { flex: 1, backgroundColor: THEME.bg },
+  header: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 22, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: THEME.goldBorder },
+  backBtn: { marginRight: 14 },
+  headerTitle: { fontFamily: THEME.serifFont, fontSize: 24, fontWeight: '700', color: THEME.textPrimary },
+  content: { padding: 22, paddingBottom: 130 },
 
-  card: { backgroundColor: '#fff', padding: 24, borderRadius: 20, marginBottom: 16, shadowColor: '#000', shadowOpacity: 0.03, shadowRadius: 12, elevation: 2 },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
-  cardTitle: { fontSize: 20, fontWeight: '700', color: '#0f172a', marginLeft: 12 },
-  cardText: { fontSize: 15, color: '#64748b', lineHeight: 24 }
+  heroBox: {
+    alignItems: 'center',
+    backgroundColor: THEME.surface,
+    padding: 28,
+    borderRadius: 24,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: THEME.goldBorderStrong,
+    ...CARD_SHADOW,
+  },
+  brandWordmark: { fontFamily: THEME.serifFont, fontSize: 32, fontWeight: '700', color: THEME.textPrimary, marginBottom: 8 },
+  heroSubtitle: { fontSize: 11.5, color: THEME.goldDark, fontWeight: '700', letterSpacing: 2.4, marginBottom: 14 },
+  heroDesc: { fontSize: 14.5, color: THEME.textSecondary, textAlign: 'center', lineHeight: 22 },
+
+  card: {
+    backgroundColor: THEME.surface,
+    padding: 22,
+    borderRadius: 22,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+  },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 12 },
+  cardTitle: { fontFamily: THEME.serifFont, fontSize: 20, fontWeight: '700', color: THEME.textPrimary, marginLeft: 10 },
+  cardText: { fontSize: 14.5, color: THEME.textSecondary, lineHeight: 22 },
 });

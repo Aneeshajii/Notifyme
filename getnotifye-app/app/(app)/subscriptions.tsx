@@ -10,6 +10,8 @@ import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 import { RazorpayModal, RazorpayOrderInfo } from '../../components/RazorpayModal';
 import { MyStickerOrderCard } from '../../components/MyStickerOrderCard';
 import { setupGooglePlayBilling, purchaseViaGooglePlay, cleanupGooglePlayBilling } from '../../services/iap';
+import { LinearGradient } from 'expo-linear-gradient';
+import { THEME, GOLD_GRADIENT, CARD_SHADOW } from '../../constants/theme';
 
 const PlanCardItem = memo(({
   plan,
@@ -76,7 +78,7 @@ const PlanCardItem = memo(({
           />
           {!!plan.hasPhysicalSticker && (
             <View style={styles.stickerTag}>
-              <Ionicons name="cube-outline" size={13} color="#4f46e5" />
+              <Ionicons name="cube-outline" size={13} color={THEME.gold} />
               <Text style={styles.stickerTagText}>Physical QR Sticker Included</Text>
             </View>
           )}
@@ -85,21 +87,21 @@ const PlanCardItem = memo(({
 
       {!!plan.hasPhysicalSticker && !imageUrl && (
         <View style={[styles.stickerTag, { alignSelf: 'flex-start', marginBottom: 12 }]}>
-          <Ionicons name="cube-outline" size={13} color="#4f46e5" />
+          <Ionicons name="cube-outline" size={13} color={THEME.gold} />
           <Text style={styles.stickerTagText}>Physical QR Sticker Included</Text>
         </View>
       )}
 
       {!!plan.deliveryInfo && (
         <View style={styles.deliveryBadge}>
-          <Ionicons name="car-outline" size={15} color="#059669" />
+          <Ionicons name="car-outline" size={15} color={THEME.success} />
           <Text style={styles.deliveryBadgeText}>{plan.deliveryInfo}</Text>
         </View>
       )}
 
-      <ApplePressable 
+      <ApplePressable
         style={[
-          styles.upgradeBtn, 
+          styles.upgradeBtn,
           isCurrent && styles.upgradeBtnCurrent,
           (isProcessing || isBasicLocked) && styles.upgradeBtnDisabled
         ]}
@@ -129,7 +131,7 @@ const PlanCardItem = memo(({
         {benefits.map((b, i) => (
           <View key={i} style={styles.benefitRow}>
             <View style={styles.checkCircle}>
-              <Ionicons name="checkmark" size={14} color="#10b981" />
+              <Ionicons name="checkmark" size={14} color={THEME.gold} />
             </View>
             <Text style={styles.benefitText}>{b}</Text>
           </View>
@@ -318,21 +320,26 @@ export default function SubscriptionsScreen() {
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#0f172a" />
+        <ActivityIndicator size="large" color={THEME.gold} />
       </View>
     );
   }
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
+      <LinearGradient
+        colors={['rgba(246, 211, 101, 0.10)', 'rgba(11, 11, 14, 0)']}
+        style={styles.ambientGlow}
+        pointerEvents="none"
+      />
       <LiquidScreen>
         <View style={styles.header}>
         <ApplePressable onPress={handleBack} style={styles.backButton} activeScale={0.92}>
-          <Ionicons name="arrow-back" size={24} color="#0f172a" />
+          <Ionicons name="arrow-back" size={24} color={THEME.gold} />
         </ApplePressable>
         <Text style={styles.headerTitle}>Subscription</Text>
         <ApplePressable onPress={refreshUserData} disabled={isProcessing} activeScale={0.94} style={styles.headerRefreshBtn}>
-          <Ionicons name="refresh-outline" size={20} color="#0f172a" />
+          <Ionicons name="refresh-outline" size={20} color={THEME.gold} />
         </ApplePressable>
       </View>
 
@@ -340,9 +347,9 @@ export default function SubscriptionsScreen() {
         <View style={styles.headerContent}>
           <Text style={styles.title}>Choose your plan</Text>
           <Text style={styles.subtitle}>Simple, transparent pricing for vehicle & asset protection. Upgrade your tags and protect your privacy today.</Text>
-          
+
           <View style={styles.infoBox}>
-            <Ionicons name="shield-checkmark" size={20} color="#4f46e5" style={styles.infoIcon} />
+            <Ionicons name="shield-checkmark" size={20} color={THEME.gold} style={styles.infoIcon} />
             <View style={styles.infoTextContainer}>
               <Text style={styles.infoTextBold}>Physical QR Sticker Kits & Protection</Text>
               <Text style={styles.infoText}>Official weather-proof reflective QR vehicle stickers shipped directly to your door with full vehicle owner calling & safety features included.</Text>
@@ -351,7 +358,7 @@ export default function SubscriptionsScreen() {
 
           {Platform.OS === 'android' && (
             <View style={styles.googlePlayNotice}>
-              <Ionicons name="shield-checkmark" size={16} color="#059669" />
+              <Ionicons name="shield-checkmark" size={16} color={THEME.success} />
               <Text style={styles.googlePlayNoticeText}>Secured by Google Play In-App Billing</Text>
             </View>
           )}
@@ -469,91 +476,81 @@ export default function SubscriptionsScreen() {
 }
 
 const styles = StyleSheet.create({
-  safeArea: { flex: 1, backgroundColor: '#f8fafc' },
-  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f8fafc' },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 16, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#f1f5f9' },
+  safeArea: { flex: 1, backgroundColor: THEME.bg },
+  ambientGlow: { position: 'absolute', top: 0, left: 0, right: 0, height: 260 },
+  loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: THEME.bg },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: THEME.goldBorder },
   backButton: { padding: 8, marginLeft: -8 },
-  headerTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a' },
+  headerTitle: { fontFamily: THEME.serifFont, fontSize: 20, fontWeight: '700', color: THEME.textPrimary },
   headerRefreshBtn: { padding: 6, marginRight: -4 },
-  restoreText: { fontSize: 15, fontWeight: '600', color: '#4f46e5', padding: 4 },
+  restoreText: { fontSize: 15, fontWeight: '600', color: THEME.gold, padding: 4 },
   scrollContent: { padding: 20 },
-  headerContent: { alignItems: 'center', marginBottom: 32 },
-  title: { fontSize: 28, fontWeight: '800', color: '#0f172a', marginBottom: 8 },
-  subtitle: { fontSize: 15, color: '#64748b', textAlign: 'center', lineHeight: 22, marginBottom: 20 },
-  infoBox: { flexDirection: 'row', backgroundColor: '#f1f5f9', padding: 16, borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0', width: '100%' },
+  headerContent: { alignItems: 'center', marginBottom: 28 },
+  title: { fontFamily: THEME.serifFont, fontSize: 28, fontWeight: '700', color: THEME.textPrimary, marginBottom: 8 },
+  subtitle: { fontSize: 14.5, color: THEME.textSecondary, textAlign: 'center', lineHeight: 21, marginBottom: 20 },
+  infoBox: { flexDirection: 'row', backgroundColor: THEME.surface, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: THEME.goldBorder, width: '100%' },
   infoIcon: { marginTop: 2, marginRight: 12 },
   infoTextContainer: { flex: 1 },
-  infoTextBold: { fontSize: 14, fontWeight: '700', color: '#0f172a', marginBottom: 4 },
-  infoText: { fontSize: 13, color: '#475569', lineHeight: 20 },
-  currentPlanCard: { 
-    backgroundColor: '#fff', 
-    padding: 20, 
-    borderRadius: 20, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    borderWidth: 1, 
-    borderColor: '#e2e8f0', 
-    marginBottom: 32, 
-    shadowColor: '#0f172a', 
-    shadowOffset: { width: 0, height: 6 }, 
-    shadowOpacity: 0.04, 
-    shadowRadius: 12, 
-    elevation: 2 
+  infoTextBold: { fontSize: 14, fontWeight: '700', color: THEME.textPrimary, marginBottom: 4 },
+  infoText: { fontSize: 13, color: THEME.textSecondary, lineHeight: 20 },
+  currentPlanCard: {
+    backgroundColor: THEME.surface,
+    padding: 20,
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: THEME.goldBorderStrong,
+    marginBottom: 28,
+    ...CARD_SHADOW,
   },
-  currentPlanTitle: { fontSize: 18, fontWeight: '700', color: '#0f172a', marginBottom: 16 },
-  currentPlanRow: { flexDirection: 'row', marginBottom: 16 },
+  currentPlanTitle: { fontFamily: THEME.serifFont, fontSize: 19, fontWeight: '700', color: THEME.textPrimary, marginBottom: 16 },
+  currentPlanRow: { flexDirection: 'row', marginBottom: 14 },
   currentPlanCol: { flex: 1 },
-  currentPlanLabel: { fontSize: 11, fontWeight: '700', color: '#64748b', marginBottom: 4, letterSpacing: 0.5 },
-  currentPlanValue: { fontSize: 15, fontWeight: '700', color: '#0f172a' },
+  currentPlanLabel: { fontSize: 11, fontWeight: '700', color: THEME.goldDark, marginBottom: 4, letterSpacing: 1 },
+  currentPlanValue: { fontSize: 15, fontWeight: '700', color: THEME.textPrimary },
   statusRow: { flexDirection: 'row', alignItems: 'center' },
   statusText: { fontSize: 15, fontWeight: '700', marginLeft: 6 },
-  plansContainer: { gap: 24 },
-  planCard: { 
-    backgroundColor: '#fff', 
-    padding: 24, 
-    borderRadius: 24, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    borderWidth: 1, 
-    borderColor: '#e2e8f0', 
-    shadowColor: '#0f172a', 
-    shadowOffset: { width: 0, height: 8 }, 
-    shadowOpacity: 0.04, 
-    shadowRadius: 16, 
-    elevation: 2 
+  plansContainer: { gap: 22 },
+  planCard: {
+    backgroundColor: THEME.surface,
+    padding: 24,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+    ...CARD_SHADOW,
   },
-  planCardCurrent: { borderColor: '#0f172a', borderWidth: 2 },
-  currentBadge: { position: 'absolute', top: -12, alignSelf: 'center', backgroundColor: '#0f172a', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12 },
-  currentBadgeText: { color: '#fff', fontSize: 10, fontWeight: '700', letterSpacing: 1 },
-  planName: { fontSize: 18, fontWeight: '600', color: '#64748b', marginBottom: 12, marginTop: 8 },
+  planCardCurrent: { borderColor: THEME.gold, borderWidth: 1.5 },
+  currentBadge: { position: 'absolute', top: -12, alignSelf: 'center', backgroundColor: THEME.gold, paddingHorizontal: 14, paddingVertical: 4, borderRadius: 12 },
+  currentBadgeText: { color: THEME.inkOnGold, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  planName: { fontFamily: THEME.serifFont, fontSize: 20, fontWeight: '700', color: THEME.gold, marginBottom: 10, marginTop: 8 },
   priceContainer: { flexDirection: 'row', alignItems: 'baseline', marginBottom: 8 },
-  price: { fontSize: 40, fontWeight: '800', color: '#0f172a', letterSpacing: -1 },
-  period: { fontSize: 15, fontWeight: '500', color: '#64748b', marginLeft: 4 },
-  planDesc: { fontSize: 14, color: '#475569', lineHeight: 20, marginBottom: 24 },
-  planDescBold: { fontWeight: '700', color: '#0f172a' },
-  upgradeBtn: { 
-    backgroundColor: '#0f172a', 
-    paddingVertical: 14, 
-    borderRadius: 14, 
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    alignItems: 'center', 
-    marginBottom: 24 
+  price: { fontSize: 38, fontWeight: '800', color: THEME.textPrimary, letterSpacing: -0.8 },
+  period: { fontSize: 15, fontWeight: '500', color: THEME.textSecondary, marginLeft: 4 },
+  planDesc: { fontSize: 14, color: THEME.textSecondary, lineHeight: 20, marginBottom: 22 },
+  planDescBold: { fontWeight: '700', color: THEME.textPrimary },
+  upgradeBtn: {
+    backgroundColor: THEME.gold,
+    paddingVertical: 15,
+    borderRadius: 14,
+    alignItems: 'center',
+    marginBottom: 22,
   },
-  upgradeBtnCurrent: { backgroundColor: '#f1f5f9' },
-  upgradeBtnDisabled: { opacity: 0.7 },
-  upgradeBtnText: { color: '#fff', fontSize: 15, fontWeight: '600' },
-  upgradeBtnTextCurrent: { color: '#64748b' },
-  benefitsTitle: { fontSize: 11, fontWeight: '700', color: '#0f172a', letterSpacing: 1, marginBottom: 16 },
+  upgradeBtnCurrent: { backgroundColor: THEME.surfaceElevated, borderWidth: 1, borderColor: THEME.borderSubtle },
+  upgradeBtnDisabled: { opacity: 0.55 },
+  upgradeBtnText: { color: THEME.inkOnGold, fontSize: 15, fontWeight: '700' },
+  upgradeBtnTextCurrent: { color: THEME.textSecondary },
+  benefitsTitle: { fontSize: 11, fontWeight: '700', color: THEME.goldDark, letterSpacing: 1.2, marginBottom: 14 },
   benefitsList: { gap: 12 },
   benefitRow: { flexDirection: 'row', alignItems: 'flex-start' },
-  checkCircle: { backgroundColor: '#ecfdf5', borderRadius: 12, width: 20, height: 20, alignItems: 'center', justifyContent: 'center', marginRight: 10, marginTop: 1 },
-  benefitText: { fontSize: 14, color: '#475569', lineHeight: 20, flex: 1 },
+  checkCircle: { backgroundColor: THEME.goldTint, borderWidth: 1, borderColor: THEME.goldBorder, borderRadius: 12, width: 20, height: 20, alignItems: 'center', justifyContent: 'center', marginRight: 10, marginTop: 1 },
+  benefitText: { fontSize: 14, color: THEME.textPrimary, lineHeight: 20, flex: 1 },
   googlePlayNotice: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    backgroundColor: '#ecfdf5',
+    backgroundColor: THEME.successTint,
     borderWidth: 1,
-    borderColor: '#a7f3d0',
+    borderColor: 'rgba(34, 197, 94, 0.3)',
     paddingVertical: 8,
     paddingHorizontal: 14,
     borderRadius: 12,
@@ -562,18 +559,18 @@ const styles = StyleSheet.create({
   googlePlayNoticeText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#065f46',
+    color: THEME.success,
   },
-  storeLegalNotice: { marginTop: 24, padding: 16, backgroundColor: '#f1f5f9', borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0' },
-  storeLegalText: { fontSize: 12, color: '#64748b', lineHeight: 18, marginBottom: 12 },
+  storeLegalNotice: { marginTop: 24, padding: 16, backgroundColor: THEME.surface, borderRadius: 16, borderWidth: 1, borderColor: THEME.goldBorder },
+  storeLegalText: { fontSize: 12, color: THEME.textSecondary, lineHeight: 18, marginBottom: 12 },
   legalLinksRow: { flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8 },
-  legalLinkText: { fontSize: 13, fontWeight: '600', color: '#4f46e5' },
-  legalDivider: { fontSize: 13, color: '#94a3b8' },
-  stickerPreviewContainer: { backgroundColor: '#f8fafc', borderRadius: 14, borderWidth: 1, borderColor: '#e2e8f0', padding: 12, alignItems: 'center', marginBottom: 16 },
+  legalLinkText: { fontSize: 13, fontWeight: '600', color: THEME.gold },
+  legalDivider: { fontSize: 13, color: THEME.textMuted },
+  stickerPreviewContainer: { backgroundColor: THEME.surfaceElevated, borderRadius: 14, borderWidth: 1, borderColor: THEME.goldBorder, padding: 12, alignItems: 'center', marginBottom: 16 },
   stickerImage: { width: '100%', height: 140, borderRadius: 10 },
-  stickerTag: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#e0e7ff', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, marginTop: 8 },
-  stickerTagText: { fontSize: 11, fontWeight: '700', color: '#4338ca' },
-  deliveryBadge: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#ecfdf5', borderWidth: 1, borderColor: '#a7f3d0', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, marginBottom: 16 },
-  deliveryBadgeText: { fontSize: 12, fontWeight: '600', color: '#065f46', flex: 1 }
+  stickerTag: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: THEME.goldTint, borderWidth: 1, borderColor: THEME.goldBorder, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 20, marginTop: 8 },
+  stickerTagText: { fontSize: 11, fontWeight: '700', color: THEME.gold },
+  deliveryBadge: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: THEME.successTint, borderWidth: 1, borderColor: 'rgba(34, 197, 94, 0.3)', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, marginBottom: 16 },
+  deliveryBadgeText: { fontSize: 12, fontWeight: '600', color: THEME.success, flex: 1 },
 });
 

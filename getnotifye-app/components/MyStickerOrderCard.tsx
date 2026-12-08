@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import api from '../services/api';
+import { THEME } from '../constants/theme';
 
 export const MyStickerOrderCard: React.FC = memo(() => {
   const [order, setOrder] = useState<any>(null);
@@ -125,7 +126,7 @@ export const MyStickerOrderCard: React.FC = memo(() => {
       <View style={styles.headerRow}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <View style={styles.iconBox}>
-            <Ionicons name="car-outline" size={20} color="#4f46e5" />
+            <Ionicons name="car-outline" size={20} color={THEME.gold} />
           </View>
           <View>
             <Text style={styles.title}>My QR Sticker Order</Text>
@@ -134,17 +135,17 @@ export const MyStickerOrderCard: React.FC = memo(() => {
         </View>
 
         <TouchableOpacity onPress={fetchOrder} style={styles.refreshBtn}>
-          <Ionicons name="refresh-outline" size={15} color="#64748b" />
+          <Ionicons name="refresh-outline" size={15} color={THEME.gold} />
         </TouchableOpacity>
       </View>
 
       {loading ? (
         <View style={{ paddingVertical: 18, alignItems: 'center' }}>
-          <ActivityIndicator size="small" color="#4f46e5" />
+          <ActivityIndicator size="small" color={THEME.gold} />
         </View>
       ) : !order ? (
         <View style={styles.emptyNotice}>
-          <Ionicons name="information-circle-outline" size={18} color="#ea580c" />
+          <Ionicons name="information-circle-outline" size={18} color={THEME.gold} />
           <Text style={styles.emptyNoticeText}>
             Your physical QR sticker order will be prepared as soon as your delivery address is verified.
           </Text>
@@ -161,7 +162,7 @@ export const MyStickerOrderCard: React.FC = memo(() => {
             {/* Track My QR Sticker Button */}
             {order.trackingUrl ? (
               <TouchableOpacity style={styles.trackBtn} onPress={handleTrackSticker}>
-                <Ionicons name="paper-plane-outline" size={14} color="#ffffff" />
+                <Ionicons name="paper-plane-outline" size={14} color={THEME.inkOnGold} />
                 <Text style={styles.trackBtnText}>Track My QR Sticker</Text>
               </TouchableOpacity>
             ) : null}
@@ -201,7 +202,7 @@ export const MyStickerOrderCard: React.FC = memo(() => {
 
           {/* Address */}
           <View style={styles.addressBox}>
-            <Ionicons name="location-outline" size={16} color="#4f46e5" style={{ marginTop: 1 }} />
+            <Ionicons name="location-outline" size={16} color={THEME.gold} style={{ marginTop: 1 }} />
             <View style={{ flex: 1 }}>
               <Text style={styles.label}>DELIVERY ADDRESS</Text>
               <Text style={styles.addressText}>{order.deliveryAddress}</Text>
@@ -215,17 +216,12 @@ export const MyStickerOrderCard: React.FC = memo(() => {
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: '#ffffff',
-    borderRadius: 18,
+    backgroundColor: THEME.surface,
+    borderRadius: 22,
     padding: 18,
-    marginBottom: 20,
+    marginBottom: 22,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
-    elevation: 2,
+    borderColor: THEME.goldBorder,
   },
   headerRow: {
     flexDirection: 'row',
@@ -237,41 +233,44 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 10,
-    backgroundColor: '#eef2ff',
+    backgroundColor: THEME.goldTint,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
     justifyContent: 'center',
     alignItems: 'center',
   },
   title: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#0f172a',
+    fontFamily: THEME.serifFont,
+    fontSize: 17,
+    fontWeight: '700',
+    color: THEME.textPrimary,
   },
   orderNum: {
     fontSize: 12,
-    color: '#64748b',
+    color: THEME.textSecondary,
     marginTop: 1,
   },
   refreshBtn: {
     padding: 6,
-    borderRadius: 6,
-    backgroundColor: '#f8fafc',
+    borderRadius: 8,
+    backgroundColor: THEME.surfaceElevated,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: THEME.goldBorder,
   },
   emptyNotice: {
     flexDirection: 'row',
     gap: 8,
-    backgroundColor: '#fff7ed',
+    backgroundColor: THEME.goldTint,
     borderWidth: 1,
-    borderColor: '#fed7aa',
-    borderRadius: 10,
+    borderColor: THEME.goldBorder,
+    borderRadius: 12,
     padding: 12,
   },
   emptyNoticeText: {
     flex: 1,
-    fontSize: 12,
-    color: '#9a3412',
-    lineHeight: 16,
+    fontSize: 12.5,
+    color: THEME.textPrimary,
+    lineHeight: 17,
   },
   content: {
     gap: 12,
@@ -280,16 +279,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
+    backgroundColor: THEME.surfaceElevated,
     padding: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#f1f5f9',
+    borderColor: THEME.borderSubtle,
   },
   label: {
     fontSize: 10,
     fontWeight: '700',
-    color: '#64748b',
+    color: THEME.goldDark,
     textTransform: 'uppercase',
     marginBottom: 4,
   },
@@ -310,13 +309,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#4f46e5',
+    backgroundColor: THEME.gold,
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 8,
   },
   trackBtnText: {
-    color: '#ffffff',
+    color: THEME.inkOnGold,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -328,35 +327,35 @@ const styles = StyleSheet.create({
   detailItem: {
     flex: 1,
     minWidth: '45%',
-    backgroundColor: '#f8fafc',
+    backgroundColor: THEME.surfaceElevated,
     padding: 10,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#f1f5f9',
+    borderColor: THEME.borderSubtle,
   },
   value: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
-    color: '#0f172a',
+    color: THEME.textPrimary,
   },
   valueHighlight: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '700',
-    color: '#6d28d9',
+    color: THEME.gold,
   },
   addressBox: {
     flexDirection: 'row',
     gap: 8,
-    backgroundColor: '#f8fafc',
+    backgroundColor: THEME.surfaceElevated,
     padding: 12,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#f1f5f9',
+    borderColor: THEME.borderSubtle,
   },
   addressText: {
-    fontSize: 12,
-    color: '#334155',
-    lineHeight: 16,
+    fontSize: 12.5,
+    color: THEME.textSecondary,
+    lineHeight: 17,
   },
 });
 
