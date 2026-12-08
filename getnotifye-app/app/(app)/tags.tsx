@@ -9,7 +9,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import QRCode from 'react-native-qrcode-svg';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
-import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
+import { ApplePressable, LiquidScreen, LiquidBottomSheet } from '../../components/AppleMotion';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { THEME, GOLD_GRADIENT, CARD_SHADOW, GOLD_GLOW_SHADOW } from '../../constants/theme';
 
@@ -269,102 +269,98 @@ export default function TagsScreen() {
         </View>
 
         {/* QR Detail & Actions Modal */}
-        <Modal visible={!!selectedTag} transparent animationType="fade" onRequestClose={() => setSelectedTag(null)}>
-          <View style={styles.modalOverlay}>
-            <View style={styles.modalCard}>
-              <View style={styles.modalGrabber} />
+        <LiquidBottomSheet visible={!!selectedTag} onClose={() => setSelectedTag(null)}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalGrabber} />
 
-              <Text style={styles.modalTitle}>{selectedTag?.name}</Text>
+            <Text style={styles.modalTitle}>{selectedTag?.name}</Text>
 
-              <View style={styles.qrContainer}>
-                {selectedTag && (
-                  <QRCode value={`${SCANNER_BASE}/${selectedTag.id}`} size={210} color="#0B0B0E" backgroundColor="#FFFFFF" />
-                )}
-              </View>
-
-              {selectedTag && !selectedTag.isActive && !!selectedTag.adminReason && (
-                <View style={styles.adminReasonModalBox}>
-                  <Text style={styles.adminReasonModalTitle}>Notice from Admin</Text>
-                  <Text style={styles.adminReasonModalText}>{selectedTag.adminReason}</Text>
-                </View>
+            <View style={styles.qrContainer}>
+              {selectedTag && (
+                <QRCode value={`${SCANNER_BASE}/${selectedTag.id}`} size={210} color="#0B0B0E" backgroundColor="#FFFFFF" />
               )}
+            </View>
 
-              <Text style={styles.qrHint}>Show or print this QR code. When scanned, people can message or call you safely.</Text>
+            {selectedTag && !selectedTag.isActive && !!selectedTag.adminReason && (
+              <View style={styles.adminReasonModalBox}>
+                <Text style={styles.adminReasonModalTitle}>Notice from Admin</Text>
+                <Text style={styles.adminReasonModalText}>{selectedTag.adminReason}</Text>
+              </View>
+            )}
 
-              <ApplePressable
-                style={styles.shareFullWrap}
-                onPress={() => {
-                  if (selectedTag) handleShare(selectedTag);
-                }}
-              >
-                <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.shareFullBtn}>
-                  <Ionicons name="share-outline" size={20} color={THEME.inkOnGold} />
-                  <Text style={styles.shareFullBtnText}>Share QR Link</Text>
-                </LinearGradient>
-              </ApplePressable>
+            <Text style={styles.qrHint}>Show or print this QR code. When scanned, people can message or call you safely.</Text>
 
-              <View style={styles.modalSecondaryRow}>
-                {selectedTag?.status !== 'deleted' && (
-                  <ApplePressable
-                    style={[styles.actionModalBtn, styles.pauseModalBtn]}
-                    onPress={async () => {
-                      await handleToggle(selectedTag);
-                      setSelectedTag(null);
-                    }}
-                  >
-                    <Ionicons name={selectedTag?.isActive ? 'pause-outline' : 'play-outline'} size={20} color={THEME.gold} />
-                    <Text style={styles.pauseModalBtnText}>
-                      {selectedTag?.isActive ? 'Pause' : 'Resume'}
-                    </Text>
-                  </ApplePressable>
-                )}
+            <ApplePressable
+              style={styles.shareFullWrap}
+              onPress={() => {
+                if (selectedTag) handleShare(selectedTag);
+              }}
+            >
+              <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.shareFullBtn}>
+                <Ionicons name="share-outline" size={20} color={THEME.inkOnGold} />
+                <Text style={styles.shareFullBtnText}>Share QR Link</Text>
+              </LinearGradient>
+            </ApplePressable>
 
+            <View style={styles.modalSecondaryRow}>
+              {selectedTag?.status !== 'deleted' && (
                 <ApplePressable
-                  style={[styles.actionModalBtn, styles.deleteModalBtn]}
-                  onPress={() => {
-                    const tagToDelete = selectedTag;
+                  style={[styles.actionModalBtn, styles.pauseModalBtn]}
+                  onPress={async () => {
+                    await handleToggle(selectedTag);
                     setSelectedTag(null);
-                    if (tagToDelete) handleDelete(tagToDelete);
                   }}
                 >
-                  <Ionicons name="trash-outline" size={20} color={THEME.danger} />
-                  <Text style={styles.deleteModalBtnText}>Delete</Text>
+                  <Ionicons name={selectedTag?.isActive ? 'pause-outline' : 'play-outline'} size={20} color={THEME.gold} />
+                  <Text style={styles.pauseModalBtnText}>
+                    {selectedTag?.isActive ? 'Pause' : 'Resume'}
+                  </Text>
                 </ApplePressable>
-              </View>
+              )}
 
-              <ApplePressable style={styles.closeBtn} activeScale={0.97} onPress={() => setSelectedTag(null)}>
-                <Text style={styles.closeBtnText}>Close</Text>
+              <ApplePressable
+                style={[styles.actionModalBtn, styles.deleteModalBtn]}
+                onPress={() => {
+                  const tagToDelete = selectedTag;
+                  setSelectedTag(null);
+                  if (tagToDelete) handleDelete(tagToDelete);
+                }}
+              >
+                <Ionicons name="trash-outline" size={20} color={THEME.danger} />
+                <Text style={styles.deleteModalBtnText}>Delete</Text>
               </ApplePressable>
             </View>
+
+            <ApplePressable style={styles.closeBtn} activeScale={0.97} onPress={() => setSelectedTag(null)}>
+              <Text style={styles.closeBtnText}>Close</Text>
+            </ApplePressable>
           </View>
-        </Modal>
+        </LiquidBottomSheet>
 
         {/* Create Tag Modal */}
-        <Modal visible={showCreate} transparent animationType="fade" onRequestClose={() => setShowCreate(false)}>
-          <View style={styles.modalOverlay}>
-            <View style={styles.modalCard}>
-              <View style={styles.modalGrabber} />
-              <Text style={styles.modalTitle}>Create New Tag</Text>
-              <Text style={styles.modalSubtitle}>Name your item so you recognize who is scanning it.</Text>
-              <TextInput
-                style={styles.modalInput}
-                placeholder="e.g. My Car, Home, Bike"
-                placeholderTextColor={THEME.textSecondary}
-                value={newTagName}
-                onChangeText={setNewTagName}
-                autoFocus
-              />
-              <ApplePressable style={styles.shareFullWrap} onPress={handleCreate} disabled={creating}>
-                <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.shareFullBtn}>
-                  {creating ? <ActivityIndicator color={THEME.inkOnGold} /> : <Text style={styles.shareFullBtnText}>Create Tag</Text>}
-                </LinearGradient>
-              </ApplePressable>
-              <ApplePressable style={styles.closeBtn} activeScale={0.97} onPress={() => setShowCreate(false)}>
-                <Text style={styles.closeBtnText}>Cancel</Text>
-              </ApplePressable>
-            </View>
+        <LiquidBottomSheet visible={showCreate} onClose={() => setShowCreate(false)}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalGrabber} />
+            <Text style={styles.modalTitle}>Create New Tag</Text>
+            <Text style={styles.modalSubtitle}>Name your item so you recognize who is scanning it.</Text>
+            <TextInput
+              style={styles.modalInput}
+              placeholder="e.g. My Car, Home, Bike"
+              placeholderTextColor={THEME.textSecondary}
+              value={newTagName}
+              onChangeText={setNewTagName}
+              autoFocus
+            />
+            <ApplePressable style={styles.shareFullWrap} onPress={handleCreate} disabled={creating}>
+              <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.shareFullBtn}>
+                {creating ? <ActivityIndicator color={THEME.inkOnGold} /> : <Text style={styles.shareFullBtnText}>Create Tag</Text>}
+              </LinearGradient>
+            </ApplePressable>
+            <ApplePressable style={styles.closeBtn} activeScale={0.97} onPress={() => setShowCreate(false)}>
+              <Text style={styles.closeBtnText}>Cancel</Text>
+            </ApplePressable>
           </View>
-        </Modal>
+        </LiquidBottomSheet>
       </LiquidScreen>
     </SafeAreaView>
   );

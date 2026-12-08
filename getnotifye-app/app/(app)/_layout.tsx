@@ -6,7 +6,9 @@ import api from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { LinearGradient } from 'expo-linear-gradient';
-import { ApplePressable } from '../../components/AppleMotion';
+import { ApplePressable, ApplePhysics } from '../../components/AppleMotion';
+import { Animated } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { WebRTCAudioEngine, WebRTCAudioEngineRef } from '../../components/WebRTCAudioEngine';
 import { CallScreenModal } from '../../components/CallScreenModal';
 import { CallReliabilityModal } from '../../components/CallReliabilityModal';
@@ -31,6 +33,45 @@ const renderTagsTabIcon = ({ color, size }: { color: any; size: number }) => (
 const renderProfileTabIcon = ({ color, size }: { color: any; size: number }) => (
   <Ionicons name="person-outline" size={size} color={color} />
 );
+
+const AppleTabButton = (props: any) => {
+  const scale = useRef(new Animated.Value(1)).current;
+  const { onPress, onPressIn, onPressOut, style, children, ...rest } = props;
+  return (
+    <Pressable
+      {...rest}
+      style={[style, { flex: 1 }]}
+      onPress={(e) => {
+        if (Platform.OS !== 'web') {
+          try {
+            Haptics.selectionAsync().catch(() => {});
+          } catch {}
+        }
+        onPress?.(e);
+      }}
+      onPressIn={(e) => {
+        Animated.spring(scale, {
+          toValue: 0.9,
+          ...ApplePhysics.pressDown,
+          useNativeDriver: true,
+        }).start();
+        onPressIn?.(e);
+      }}
+      onPressOut={(e) => {
+        Animated.spring(scale, {
+          toValue: 1,
+          ...ApplePhysics.snappy,
+          useNativeDriver: true,
+        }).start();
+        onPressOut?.(e);
+      }}
+    >
+      <Animated.View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', transform: [{ scale }] }}>
+        {children}
+      </Animated.View>
+    </Pressable>
+  );
+};
 
 export default function AppLayout() {
   const insets = useSafeAreaInsets();
@@ -575,9 +616,10 @@ export default function AppLayout() {
     )}
     <Tabs
       backBehavior="history"
-      detachInactiveScreens={true}
+      detachInactiveScreens={false}
       screenOptions={{
         headerShown: false,
+        sceneStyle: { backgroundColor: THEME.bg },
         tabBarStyle: [
           styles.tabBar,
           {
@@ -589,9 +631,10 @@ export default function AppLayout() {
         tabBarActiveTintColor: THEME.gold,
         tabBarInactiveTintColor: '#71717A',
         tabBarLabelStyle: styles.tabLabel,
-        lazy: true,
-        freezeOnBlur: true,
-        animation: 'none',
+        tabBarButton: (props) => <AppleTabButton {...props} />,
+        lazy: false,
+        freezeOnBlur: false,
+        animation: 'shift',
       }}
     >
       <Tabs.Screen

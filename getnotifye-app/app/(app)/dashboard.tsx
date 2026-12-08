@@ -8,7 +8,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuth } from '../../context/AuthContext';
 import { useRouter } from 'expo-router';
-import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
+import { ApplePressable, LiquidScreen, LiquidEntrance } from '../../components/AppleMotion';
 import api from '../../services/api';
 import { THEME, GOLD_GRADIENT, CARD_SHADOW, GOLD_GLOW_SHADOW } from '../../constants/theme';
 
@@ -113,6 +113,7 @@ export default function DashboardScreen() {
   const router = useRouter();
   const [refreshing, setRefreshing] = useState(false);
   const [announcements, setAnnouncements] = useState<any[]>([]);
+  const [activeCardIndex, setActiveCardIndex] = useState(0);
 
   const recentMessage = useMemo(() => {
     if (!Array.isArray(messages) || messages.length === 0) return null;
@@ -200,133 +201,160 @@ export default function DashboardScreen() {
           )}
 
           {/* Hero Swipeable Gold Tag Deck */}
-          {tags.length > 0 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              decelerationRate="fast"
-              snapToInterval={cardWidth + 14}
-              contentContainerStyle={styles.deckContent}
-            >
-              {tags.map((tag: any) => (
-                <ApplePressable
-                  key={tag.id}
-                  onPress={() => router.push('/(app)/tags')}
-                  activeScale={0.97}
-                  style={{ width: cardWidth }}
+          <LiquidEntrance delay={40} distance={14}>
+            {tags.length > 0 ? (
+              <View style={{ marginBottom: 28 }}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  decelerationRate="fast"
+                  snapToInterval={cardWidth + 14}
+                  snapToAlignment="start"
+                  scrollEventThrottle={16}
+                  onMomentumScrollEnd={(e) => {
+                    const x = e.nativeEvent.contentOffset.x;
+                    const idx = Math.round(x / (cardWidth + 14));
+                    setActiveCardIndex(Math.max(0, Math.min(idx, tags.length - 1)));
+                  }}
+                  contentContainerStyle={styles.deckContent}
                 >
-                  <LinearGradient
-                    colors={GOLD_GRADIENT}
-                    start={{ x: 0.1, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={styles.heroGoldCard}
-                  >
-                    <View style={styles.heroCardTopRow}>
-                      <Text style={styles.heroCardLabel}>QR TAG</Text>
-                      <Ionicons name="qr-code-outline" size={24} color={THEME.inkMutedOnGold} />
-                    </View>
-                    <View style={styles.heroCardBottom}>
-                      <Text style={styles.heroCardTitle} numberOfLines={1}>{tag.name}</Text>
-                      <View style={styles.heroStatusPill}>
-                        <Text style={styles.heroStatusText}>
-                          {tag.isActive ? 'Active' : 'Paused'}
-                        </Text>
-                      </View>
-                    </View>
-                  </LinearGradient>
+                  {tags.map((tag: any) => (
+                    <ApplePressable
+                      key={tag.id}
+                      onPress={() => router.push('/(app)/tags')}
+                      activeScale={0.96}
+                      style={{ width: cardWidth }}
+                    >
+                      <LinearGradient
+                        colors={GOLD_GRADIENT}
+                        start={{ x: 0.1, y: 0 }}
+                        end={{ x: 1, y: 1 }}
+                        style={styles.heroGoldCard}
+                      >
+                        <View style={styles.heroCardTopRow}>
+                          <Text style={styles.heroCardLabel}>QR TAG</Text>
+                          <Ionicons name="qr-code-outline" size={24} color={THEME.inkMutedOnGold} />
+                        </View>
+                        <View style={styles.heroCardBottom}>
+                          <Text style={styles.heroCardTitle} numberOfLines={1}>{tag.name}</Text>
+                          <View style={styles.heroStatusPill}>
+                            <Text style={styles.heroStatusText}>
+                              {tag.isActive ? 'Active' : 'Paused'}
+                            </Text>
+                          </View>
+                        </View>
+                      </LinearGradient>
+                    </ApplePressable>
+                  ))}
+                </ScrollView>
+                {tags.length > 1 && (
+                  <View style={styles.paginationDotsRow}>
+                    {tags.map((t: any, idx: number) => (
+                      <View
+                        key={t.id || idx}
+                        style={[
+                          styles.paginationDot,
+                          idx === activeCardIndex && styles.paginationDotActive,
+                        ]}
+                      />
+                    ))}
+                  </View>
+                )}
+              </View>
+            ) : (
+              <View style={styles.emptyDeckWrap}>
+                <ApplePressable
+                  onPress={() => router.push('/(app)/tags')}
+                  activeScale={0.96}
+                  style={styles.emptyHeroCard}
+                >
+                  <Text style={styles.emptyHeroKicker}>GET STARTED</Text>
+                  <Text style={styles.emptyHeroTitle}>Create Your First QR Tag</Text>
+                  <Text style={styles.emptyHeroSubtitle}>Protect your vehicle or item while keeping your number private.</Text>
                 </ApplePressable>
-              ))}
-            </ScrollView>
-          ) : (
-            <View style={styles.emptyDeckWrap}>
-              <ApplePressable
-                onPress={() => router.push('/(app)/tags')}
-                activeScale={0.97}
-                style={styles.emptyHeroCard}
-              >
-                <Text style={styles.emptyHeroKicker}>GET STARTED</Text>
-                <Text style={styles.emptyHeroTitle}>Create Your First QR Tag</Text>
-                <Text style={styles.emptyHeroSubtitle}>Protect your vehicle or item while keeping your number private.</Text>
-              </ApplePressable>
-            </View>
-          )}
+              </View>
+            )}
+          </LiquidEntrance>
 
           {/* 3 Quick Actions (No duplicate Scan) */}
-          <View style={styles.quickActionsRow}>
-            <ApplePressable
-              style={styles.quickActionItem}
-              activeScale={0.93}
-              onPress={() => router.push({ pathname: '/(app)/tags', params: { action: 'create' } })}
-            >
-              <View style={styles.quickActionCircle}>
-                <Ionicons name="add" size={26} color={THEME.gold} />
-              </View>
-              <Text style={styles.quickActionLabel}>Add Tag</Text>
-            </ApplePressable>
-
-            <ApplePressable
-              style={styles.quickActionItem}
-              activeScale={0.93}
-              onPress={() => router.push('/(app)/tags')}
-            >
-              <View style={styles.quickActionCircle}>
-                <Ionicons name="qr-code-outline" size={24} color={THEME.gold} />
-              </View>
-              <Text style={styles.quickActionLabel}>QR Tags</Text>
-            </ApplePressable>
-
-            <ApplePressable
-              style={styles.quickActionItem}
-              activeScale={0.93}
-              onPress={() => router.push('/(app)/support')}
-            >
-              <View style={styles.quickActionCircle}>
-                <Ionicons name="help-circle-outline" size={26} color={THEME.gold} />
-              </View>
-              <Text style={styles.quickActionLabel}>Support</Text>
-            </ApplePressable>
-          </View>
-
-          {/* Subscription Row Card */}
-          <View style={styles.sectionPad}>
-            <ApplePressable
-              onPress={() => router.push('/(app)/subscriptions')}
-              activeScale={0.98}
-              style={styles.rowCard}
-            >
-              <View style={styles.rowCardLeft}>
-                <View style={styles.rowCardIconBox}>
-                  <Ionicons name="card-outline" size={22} color={THEME.gold} />
+          <LiquidEntrance delay={90} distance={16}>
+            <View style={styles.quickActionsRow}>
+              <ApplePressable
+                style={styles.quickActionItem}
+                activeScale={0.91}
+                onPress={() => router.push({ pathname: '/(app)/tags', params: { action: 'create' } })}
+              >
+                <View style={styles.quickActionCircle}>
+                  <Ionicons name="add" size={26} color={THEME.gold} />
                 </View>
-                <View>
-                  <Text style={styles.rowCardTitle}>Subscription</Text>
-                  <Text style={styles.rowCardSub}>
-                    {user?.subscription?.planName || (user?.isPremium ? 'Premium Active' : 'Manage plan & QR limits')}
-                  </Text>
-                </View>
-              </View>
-              <Ionicons name="chevron-forward" size={20} color={THEME.textSecondary} />
-            </ApplePressable>
+                <Text style={styles.quickActionLabel}>Add Tag</Text>
+              </ApplePressable>
 
-            {/* Recent Activity Compact Card */}
-            <ApplePressable
-              onPress={() => router.push('/(app)/inbox')}
-              activeScale={0.98}
-              style={styles.rowCard}
-            >
-              <View style={styles.rowCardLeft}>
-                <View style={styles.rowCardIconBox}>
-                  <Ionicons name={recentActivity.icon} size={20} color={THEME.gold} />
+              <ApplePressable
+                style={styles.quickActionItem}
+                activeScale={0.91}
+                onPress={() => router.push('/(app)/tags')}
+              >
+                <View style={styles.quickActionCircle}>
+                  <Ionicons name="qr-code-outline" size={24} color={THEME.gold} />
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.activityEyebrow}>RECENT ACTIVITY</Text>
-                  <Text style={styles.rowCardTitle} numberOfLines={1}>{recentActivity.title}</Text>
-                  <Text style={styles.rowCardSub} numberOfLines={1}>{recentActivity.subtitle}</Text>
+                <Text style={styles.quickActionLabel}>QR Tags</Text>
+              </ApplePressable>
+
+              <ApplePressable
+                style={styles.quickActionItem}
+                activeScale={0.91}
+                onPress={() => router.push('/(app)/support')}
+              >
+                <View style={styles.quickActionCircle}>
+                  <Ionicons name="help-circle-outline" size={26} color={THEME.gold} />
                 </View>
-              </View>
-              <Ionicons name="chevron-forward" size={20} color={THEME.textSecondary} />
-            </ApplePressable>
-          </View>
+                <Text style={styles.quickActionLabel}>Support</Text>
+              </ApplePressable>
+            </View>
+          </LiquidEntrance>
+
+          {/* Subscription & Recent Activity Cards */}
+          <LiquidEntrance delay={140} distance={18}>
+            <View style={styles.sectionPad}>
+              <ApplePressable
+                onPress={() => router.push('/(app)/subscriptions')}
+                activeScale={0.97}
+                style={styles.rowCard}
+              >
+                <View style={styles.rowCardLeft}>
+                  <View style={styles.rowCardIconBox}>
+                    <Ionicons name="card-outline" size={22} color={THEME.gold} />
+                  </View>
+                  <View>
+                    <Text style={styles.rowCardTitle}>Subscription</Text>
+                    <Text style={styles.rowCardSub}>
+                      {user?.subscription?.planName || (user?.isPremium ? 'Premium Active' : 'Manage plan & QR limits')}
+                    </Text>
+                  </View>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color={THEME.textSecondary} />
+              </ApplePressable>
+
+              <ApplePressable
+                onPress={() => router.push('/(app)/inbox')}
+                activeScale={0.97}
+                style={styles.rowCard}
+              >
+                <View style={styles.rowCardLeft}>
+                  <View style={styles.rowCardIconBox}>
+                    <Ionicons name={recentActivity.icon} size={20} color={THEME.gold} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.activityEyebrow}>RECENT ACTIVITY</Text>
+                    <Text style={styles.rowCardTitle} numberOfLines={1}>{recentActivity.title}</Text>
+                    <Text style={styles.rowCardSub} numberOfLines={1}>{recentActivity.subtitle}</Text>
+                  </View>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color={THEME.textSecondary} />
+              </ApplePressable>
+            </View>
+          </LiquidEntrance>
         </ScrollView>
       </LiquidScreen>
     </SafeAreaView>
@@ -373,7 +401,23 @@ const styles = StyleSheet.create({
   deckContent: {
     paddingHorizontal: 22,
     gap: 14,
-    marginBottom: 30,
+  },
+  paginationDotsRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 14,
+  },
+  paginationDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: 'rgba(246, 211, 101, 0.25)',
+  },
+  paginationDotActive: {
+    width: 18,
+    backgroundColor: THEME.gold,
   },
   heroGoldCard: {
     borderRadius: 24,

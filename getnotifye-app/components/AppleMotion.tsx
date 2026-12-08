@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useCallback, useState } from 'react';
 import {
   StyleSheet,
   ViewStyle,
@@ -8,49 +8,53 @@ import {
   View,
   ViewProps,
   Animated,
+  Modal,
+  Dimensions,
+  TouchableOpacity,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { useFocusEffect } from 'expo-router';
 
 /**
  * Apple Human Interface Guidelines (HIG) Harmonic Oscillator Spring Constants
- * Configured for native-driver physics execution at 120 FPS
+ * Tuned for silky native-driver UI thread responsiveness at 60–120 FPS.
  */
 export const ApplePhysics = {
-  // Snappy response for buttons, toggles, badges (~0.82 damping ratio)
+  // Fluid release bounce with soft settle
   snappy: {
-    damping: 24,
-    stiffness: 300,
-    mass: 1.0,
+    damping: 20,
+    stiffness: 340,
+    mass: 0.78,
     overshootClamping: false,
     restDisplacementThreshold: 0.001,
     restSpeedThreshold: 0.001,
   },
 
-  // Instant press-down response (crisp, high stiffness)
+  // Instant tactile micro-compression on touch-down
   pressDown: {
-    damping: 28,
-    stiffness: 450,
-    mass: 0.8,
+    damping: 24,
+    stiffness: 460,
+    mass: 0.65,
     overshootClamping: false,
     restDisplacementThreshold: 0.001,
     restSpeedThreshold: 0.001,
   },
 
-  // Critically damped for sheets, modals, page transitions (damping ratio 1.0, 0 overshoot)
+  // Critically damped iOS sheet & modal spring (smooth, zero abrupt bounce)
   criticallyDamped: {
-    damping: 34,
-    stiffness: 280,
-    mass: 1.0,
+    damping: 28,
+    stiffness: 290,
+    mass: 0.9,
     overshootClamping: true,
     restDisplacementThreshold: 0.001,
     restSpeedThreshold: 0.001,
   },
 
-  // Gentle, fluid motion for ambient elements
+  // Liquid screen entrance curve
   gentle: {
-    damping: 28,
-    stiffness: 180,
-    mass: 1.0,
+    damping: 24,
+    stiffness: 220,
+    mass: 0.85,
     overshootClamping: false,
     restDisplacementThreshold: 0.001,
     restSpeedThreshold: 0.001,
@@ -71,16 +75,16 @@ interface ApplePressableProps {
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 /**
- * Apple-style fluid pressable with direct manipulation, immediate micro-compression,
- * continuous squircle geometry, and interruptible native spring dynamics
+ * Apple-style fluid pressable with native spring compression, continuous curvature,
+ * and immediate haptic feedback.
  */
 const ApplePressableComponent: React.FC<ApplePressableProps> = ({
   onPress,
   onLongPress,
   children,
   style,
-  activeScale = 0.965,
-  activeOpacity = 0.92,
+  activeScale = 0.955,
+  activeOpacity = 0.9,
   disabled = false,
   haptic = true,
 }) => {
@@ -90,7 +94,6 @@ const ApplePressableComponent: React.FC<ApplePressableProps> = ({
   const handlePressIn = () => {
     if (disabled) return;
 
-    // Immediate micro-compression on pointer/touch down (native thread)
     Animated.parallel([
       Animated.spring(scaleAnim, {
         toValue: activeScale,
@@ -114,7 +117,6 @@ const ApplePressableComponent: React.FC<ApplePressableProps> = ({
   const handlePressOut = () => {
     if (disabled) return;
 
-    // Snappy Apple harmonic oscillator release (native thread)
     Animated.parallel([
       Animated.spring(scaleAnim, {
         toValue: 1,
@@ -158,9 +160,6 @@ interface AppleCardProps extends ViewProps {
   glass?: boolean;
 }
 
-/**
- * Apple-style continuous curvature squircle card with diffuse ambient lighting
- */
 const AppleCardComponent: React.FC<AppleCardProps> = ({
   children,
   style,
@@ -168,14 +167,7 @@ const AppleCardComponent: React.FC<AppleCardProps> = ({
   ...props
 }) => {
   return (
-    <View
-      style={[
-        styles.appleCard,
-        glass && styles.glassCard,
-        style,
-      ]}
-      {...props}
-    >
+    <View style={[styles.appleCard, glass && styles.glassCard, style]} {...props}>
       {children}
     </View>
   );
@@ -183,61 +175,47 @@ const AppleCardComponent: React.FC<AppleCardProps> = ({
 
 export const AppleCard: React.FC<AppleCardProps> = AppleCardComponent;
 
-const styles = StyleSheet.create({
-  squircleContainer: {
-    // Continuous curvature for iOS squircle geometry
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-  },
-  appleCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 24,
-    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
-    // Multi-layer ambient shadow (diffuse, low opacity, large blur)
-    shadowColor: '#0f172a',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.04,
-    shadowRadius: 20,
-    elevation: 3,
-    borderWidth: 1,
-    borderColor: 'rgba(15, 23, 42, 0.05)',
-  },
-  glassCard: {
-    backgroundColor: 'rgba(255, 255, 255, 0.85)',
-    borderColor: 'rgba(255, 255, 255, 0.65)',
-  },
-});
-
 /**
- * LiquidScreen: Ambient page container with watery, fluid-continuous entrance.
- * Micro-breath scale (0.992 -> 1) and gentle liquid flow (3.5dp -> 0) prevent
- * stiffness, hesitation, and frame flickering across screen transitions.
+ * LiquidScreen: Smooth iOS-grade entrance spring re-triggered cleanly on tab/screen focus
+ * so every tab switch glides effortlessly without flicker or blank flashes.
  */
 const LiquidScreenComponent: React.FC<{ children: React.ReactNode; style?: StyleProp<ViewStyle> }> = ({
   children,
   style,
 }) => {
-  const opacityAnim = useRef(new Animated.Value(1)).current;
-  const translateYAnim = useRef(new Animated.Value(3)).current;
-  const scaleAnim = useRef(new Animated.Value(0.995)).current;
+  const opacityAnim = useRef(new Animated.Value(0.92)).current;
+  const translateYAnim = useRef(new Animated.Value(12)).current;
+  const scaleAnim = useRef(new Animated.Value(0.988)).current;
 
-  useEffect(() => {
+  const runEntrance = useCallback(() => {
+    opacityAnim.setValue(0.88);
+    translateYAnim.setValue(12);
+    scaleAnim.setValue(0.988);
+
     Animated.parallel([
+      Animated.timing(opacityAnim, {
+        toValue: 1,
+        duration: 240,
+        useNativeDriver: true,
+      }),
       Animated.spring(translateYAnim, {
         toValue: 0,
-        damping: 32,
-        stiffness: 280,
-        mass: 0.8,
+        ...ApplePhysics.gentle,
         useNativeDriver: true,
       }),
       Animated.spring(scaleAnim, {
         toValue: 1,
-        damping: 30,
-        stiffness: 260,
-        mass: 0.8,
+        ...ApplePhysics.gentle,
         useNativeDriver: true,
       }),
     ]).start();
-  }, []);
+  }, [opacityAnim, scaleAnim, translateYAnim]);
+
+  useFocusEffect(
+    useCallback(() => {
+      runEntrance();
+    }, [runEntrance])
+  );
 
   return (
     <Animated.View
@@ -245,10 +223,7 @@ const LiquidScreenComponent: React.FC<{ children: React.ReactNode; style?: Style
         {
           flex: 1,
           opacity: opacityAnim,
-          transform: [
-            { translateY: translateYAnim },
-            { scale: scaleAnim }
-          ],
+          transform: [{ translateY: translateYAnim }, { scale: scaleAnim }],
         },
         style,
       ]}
@@ -259,5 +234,160 @@ const LiquidScreenComponent: React.FC<{ children: React.ReactNode; style?: Style
 };
 
 export const LiquidScreen: React.FC<{ children: React.ReactNode; style?: StyleProp<ViewStyle> }> = LiquidScreenComponent;
+
+/**
+ * LiquidEntrance: Staggered spring entrance for dashboard/tag/profile cards.
+ */
+export const LiquidEntrance: React.FC<{
+  children: React.ReactNode;
+  delay?: number;
+  distance?: number;
+  style?: StyleProp<ViewStyle>;
+}> = ({ children, delay = 0, distance = 16, style }) => {
+  const opacity = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(distance)).current;
+  const scale = useRef(new Animated.Value(0.975)).current;
+
+  useEffect(() => {
+    const anim = Animated.parallel([
+      Animated.timing(opacity, {
+        toValue: 1,
+        duration: 280,
+        delay,
+        useNativeDriver: true,
+      }),
+      Animated.spring(translateY, {
+        toValue: 0,
+        delay,
+        ...ApplePhysics.gentle,
+        useNativeDriver: true,
+      }),
+      Animated.spring(scale, {
+        toValue: 1,
+        delay,
+        ...ApplePhysics.gentle,
+        useNativeDriver: true,
+      }),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [delay, distance, opacity, scale, translateY]);
+
+  return (
+    <Animated.View
+      style={[
+        style,
+        {
+          opacity,
+          transform: [{ translateY }, { scale }],
+        },
+      ]}
+    >
+      {children}
+    </Animated.View>
+  );
+};
+
+/**
+ * LiquidBottomSheet: Butter-smooth iOS spring bottom sheet modal with translucent backdrop fade.
+ */
+export const LiquidBottomSheet: React.FC<{
+  visible: boolean;
+  onClose: () => void;
+  children: React.ReactNode;
+  sheetStyle?: StyleProp<ViewStyle>;
+}> = ({ visible, onClose, children, sheetStyle }) => {
+  const [renderModal, setRenderModal] = useState(visible);
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const sheetTranslateY = useRef(new Animated.Value(Dimensions.get('window').height * 0.7)).current;
+
+  useEffect(() => {
+    if (visible) {
+      setRenderModal(true);
+      backdropOpacity.setValue(0);
+      sheetTranslateY.setValue(Dimensions.get('window').height * 0.6);
+
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 1,
+          duration: 220,
+          useNativeDriver: true,
+        }),
+        Animated.spring(sheetTranslateY, {
+          toValue: 0,
+          ...ApplePhysics.criticallyDamped,
+          useNativeDriver: true,
+        }),
+      ]).start();
+    } else if (renderModal) {
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 0,
+          duration: 180,
+          useNativeDriver: true,
+        }),
+        Animated.timing(sheetTranslateY, {
+          toValue: Dimensions.get('window').height * 0.65,
+          duration: 200,
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        setRenderModal(false);
+      });
+    }
+  }, [visible]);
+
+  if (!renderModal) return null;
+
+  return (
+    <Modal visible={renderModal} transparent animationType="none" onRequestClose={onClose}>
+      <View style={styles.sheetRoot}>
+        <Animated.View style={[styles.sheetBackdrop, { opacity: backdropOpacity }]}>
+          <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
+        </Animated.View>
+        <Animated.View style={[styles.sheetContainer, sheetStyle, { transform: [{ translateY: sheetTranslateY }] }]}>
+          {children}
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+};
+
+const styles = StyleSheet.create({
+  squircleContainer: {
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+  },
+  appleCard: {
+    backgroundColor: '#141418',
+    borderRadius: 24,
+    ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.4,
+    shadowRadius: 20,
+    elevation: 5,
+    borderWidth: 1,
+    borderColor: 'rgba(246, 211, 101, 0.22)',
+  },
+  glassCard: {
+    backgroundColor: 'rgba(20, 20, 24, 0.9)',
+    borderColor: 'rgba(246, 211, 101, 0.28)',
+  },
+  sheetRoot: {
+    flex: 1,
+    justifyContent: 'flex-end',
+  },
+  sheetBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
+  },
+  sheetContainer: {
+    width: '100%',
+  },
+});
 
 export default ApplePressable;

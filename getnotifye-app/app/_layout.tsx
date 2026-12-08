@@ -470,8 +470,9 @@ function RootLayoutNav() {
     <Stack
       screenOptions={{
         headerShown: false,
-        animation: 'slide_from_right',
-        animationDuration: 280,
+        contentStyle: { backgroundColor: '#0B0B0E' },
+        animation: Platform.OS === 'ios' ? 'default' : 'ios_from_right',
+        animationDuration: 300,
         gestureEnabled: true,
         gestureDirection: 'horizontal',
         fullScreenGestureEnabled: true,

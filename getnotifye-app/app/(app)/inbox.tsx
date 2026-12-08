@@ -11,7 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
-import { ApplePressable } from '../../components/AppleMotion';
+import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
 import { setActiveConversationId } from '../../services/notifications';
 import { THEME, GOLD_GRADIENT } from '../../constants/theme';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -741,32 +741,34 @@ export default function InboxScreen() {
         style={styles.ambientGlow}
         pointerEvents="none"
       />
-      <View style={styles.screenHeader}>
-        <Text style={styles.screenTitle}>Messages</Text>
-      </View>
-      {conversations.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <View style={styles.emptyIconCircle}>
-            <Ionicons name="chatbubbles-outline" size={34} color={THEME.gold} />
-          </View>
-          <Text style={styles.emptyTitle}>No messages yet</Text>
-          <Text style={styles.emptySubtitle}>When someone scans your QR and messages you, it will appear here.</Text>
+      <LiquidScreen>
+        <View style={styles.screenHeader}>
+          <Text style={styles.screenTitle}>Messages</Text>
         </View>
-      ) : (
-        <FlatList
-          data={conversations}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={{ paddingBottom: 120, paddingTop: 4 }}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={THEME.gold} />}
-          initialNumToRender={10}
-          maxToRenderPerBatch={10}
-          windowSize={5}
-          removeClippedSubviews={Platform.OS === 'android'}
-          renderItem={({ item }) => (
-            <ConversationRowItem item={item} onOpen={openConversation} />
-          )}
-        />
-      )}
+        {conversations.length === 0 ? (
+          <View style={styles.emptyBox}>
+            <View style={styles.emptyIconCircle}>
+              <Ionicons name="chatbubbles-outline" size={34} color={THEME.gold} />
+            </View>
+            <Text style={styles.emptyTitle}>No messages yet</Text>
+            <Text style={styles.emptySubtitle}>When someone scans your QR and messages you, it will appear here.</Text>
+          </View>
+        ) : (
+          <FlatList
+            data={conversations}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={{ paddingBottom: 120, paddingTop: 4 }}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={THEME.gold} />}
+            initialNumToRender={10}
+            maxToRenderPerBatch={10}
+            windowSize={5}
+            removeClippedSubviews={Platform.OS === 'android'}
+            renderItem={({ item }) => (
+              <ConversationRowItem item={item} onOpen={openConversation} />
+            )}
+          />
+        )}
+      </LiquidScreen>
 
       {/* Full-screen Chat Modal: Prevents bottom Tab Bar from blocking input bar & keyboard */}
       <Modal

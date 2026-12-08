@@ -8,10 +8,11 @@ import {
   AppState,
   Platform,
   TouchableOpacity,
+  Dimensions,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { ApplePressable } from './AppleMotion';
+import { ApplePressable, LiquidBottomSheet } from './AppleMotion';
 import { THEME, GOLD_GRADIENT } from '../constants/theme';
 import {
   AndroidCallReliabilityStatus,
@@ -71,9 +72,8 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
   );
 
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <View style={styles.overlay}>
-        <View style={styles.sheet}>
+    <LiquidBottomSheet visible={visible} onClose={onClose}>
+      <View style={styles.sheet}>
           <View style={styles.headerRow}>
             <View style={styles.headerIcon}>
               <Ionicons name="call-outline" size={22} color={THEME.gold} />
@@ -194,8 +194,7 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
             )}
           </ApplePressable>
         </View>
-      </View>
-    </Modal>
+    </LiquidBottomSheet>
   );
 };
 
@@ -212,7 +211,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderColor: THEME.goldBorder,
     padding: 20,
-    maxHeight: '86%',
+    maxHeight: Dimensions.get('window').height * 0.85,
   },
   headerRow: {
     flexDirection: 'row',
