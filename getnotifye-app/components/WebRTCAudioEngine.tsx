@@ -106,6 +106,7 @@ const WEBRTC_HTML = `<!DOCTYPE html>
     window.localStream = null;
     window.audioTransceiver = null;
     window.isConnecting = false;
+    window.desiredMuted = false;
     window.statsTimer = null;
     var pendingCandidates = [];
 
@@ -114,7 +115,8 @@ const WEBRTC_HTML = `<!DOCTYPE html>
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
-        channelCount: 1
+        channelCount: 1,
+        sampleRate: 48000
       },
       video: false
     };
@@ -457,7 +459,7 @@ const WEBRTC_HTML = `<!DOCTYPE html>
         var micStream = results[1];
         var micTrack = (micStream && micStream.getAudioTracks()[0]) ? micStream.getAudioTracks()[0] : null;
         if (micTrack) {
-          micTrack.enabled = true;
+          micTrack.enabled = !window.desiredMuted;
         }
 
         // Bind local mic track directly onto existing sendrecv transceiver cleanly (avoids duplicate audio m-lines)
@@ -577,11 +579,12 @@ const WEBRTC_HTML = `<!DOCTYPE html>
 
     function handleSetMute(muted) {
       try {
-        console.log('[Engine] handleSetMute:', muted);
+        window.desiredMuted = Boolean(muted);
+        console.log('[Engine] handleSetMute:', window.desiredMuted);
         if (window.localStream) {
           var tracks = window.localStream.getAudioTracks();
           for (var i = 0; i < tracks.length; i++) {
-            tracks[i].enabled = !muted;
+            tracks[i].enabled = !window.desiredMuted;
           }
         }
         if (window.pc && typeof window.pc.getSenders === 'function') {
@@ -589,7 +592,7 @@ const WEBRTC_HTML = `<!DOCTYPE html>
           for (var j = 0; j < senders.length; j++) {
             var s = senders[j];
             if (s && s.track && s.track.kind === 'audio') {
-              s.track.enabled = !muted;
+              s.track.enabled = !window.desiredMuted;
             }
           }
         }
@@ -610,6 +613,7 @@ const WEBRTC_HTML = `<!DOCTYPE html>
 
     function handleEndCall() {
       window.isConnecting = false;
+      window.desiredMuted = false;
       pendingCandidates = [];
       prevInboundPacketsLost = 0;
       prevInboundPacketsReceived = 0;
@@ -864,7 +868,10 @@ export const WebRTCAudioEngine = memo(forwardRef<WebRTCAudioEngineRef, Props>(({
     },
 
     setMuted: (muted: boolean) => {
-      webViewRef.current?.injectJavaScript(`if (typeof handleSetMute === "function") { handleSetMute(${muted}); } true;`);
+      if (Platform.OS === 'android' && CallAudioRouter?.setMicrophoneMute) {
+        CallAudioRouter.setMicrophoneMute(Boolean(muted)).catch(() => {});
+      }
+      webViewRef.current?.injectJavaScript(`if (typeof handleSetMute === "function") { handleSetMute(${Boolean(muted)}); } true;`);
     },
 
     setSpeaker: async (speakerOn: boolean) => {

@@ -764,16 +764,19 @@ function createMockRedis() {
     const messagingServiceMatches = pluginSrc.match(/com\.google\.firebase\.MESSAGING_EVENT/g) || [];
     assert.strictEqual(messagingServiceMatches.length, 1, 'Must declare exactly one MESSAGING_EVENT service');
 
-    // Item 1: Single canonical incoming_calls_v3 channel created ONLY in native; duplicate 'calls' removed from JS
-    assert.strictEqual(pluginSrc.includes('const val CHANNEL_ID = "incoming_calls_v3"'), true);
+    // Item 1: Single canonical incoming_calls_v4 channel created ONLY in native; duplicate 'calls' removed from JS
+    assert.strictEqual(pluginSrc.includes('const val CHANNEL_ID = "incoming_calls_v4"'), true);
     assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('calls'"), false, 'Duplicate calls channel must be removed from JS');
     assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v2'"), false, 'JS must not create/modify call channel');
-    assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v3'"), false, 'incoming_calls_v3 must be created only in native');
+    assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v3'"), false, 'incoming_calls_v3 must not be created in JS');
+    assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v4'"), false, 'incoming_calls_v4 must be created only in native');
 
-    // Item 2: Single ringtone source of truth on Android + activeRingingCallId & expiresAt guards
+    // Item 2: Single ringtone source of truth on Android + alerting CallStyle notification (NEVER setSilent(true) which hides lock-screen FSI on Samsung OneUI/Android 12-15)
     assert.strictEqual(pluginSrc.includes('isRingingForCall(callId)'), true);
     assert.strictEqual(pluginSrc.includes('expiresAt > 0L && System.currentTimeMillis() > expiresAt'), true);
-    assert.strictEqual(pluginSrc.includes('.setSilent(true)'), true, 'Notification itself must be silent so MediaPlayer is single ringtone source');
+    assert.strictEqual(pluginSrc.includes('.setSilent(true)'), false, 'Must NOT call setSilent(true) on call notification or Android/Samsung suppresses FSI & lock-screen UI');
+    assert.strictEqual(pluginSrc.includes('NotificationCompat.CallStyle.forIncomingCall'), true, 'Must use Android CallStyle.forIncomingCall for native lock-screen call UI');
+    assert.strictEqual(pluginSrc.includes('fun setMicrophoneMute('), true, 'Must expose native Android hardware microphone mute');
     assert.strictEqual(appLayoutSrc.includes('startNativeIncomingRingtone(incomingCall.callId'), true, 'Android foreground calls must use single native ringtone');
 
     // Item 3: Headless decline uses decline-by-ref with ZERO Authorization header / JWT

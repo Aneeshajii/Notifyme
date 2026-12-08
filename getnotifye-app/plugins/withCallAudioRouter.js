@@ -75,8 +75,8 @@ import android.os.VibratorManager
 import org.json.JSONObject
 
 object IncomingCallRingtoneManager {
-  // Single canonical native channel for incoming calls (Android channels are immutable once created)
-  const val CHANNEL_ID = "incoming_calls_v3"
+  // Single canonical native channel for incoming calls (v4 enables alerting vibration so Samsung OneUI & Android 12-15 never hide it as silent)
+  const val CHANNEL_ID = "incoming_calls_v4"
   const val ACTIVE_CALL_CHANNEL_ID = "active_call_ongoing_v1"
   const val MESSAGES_CHANNEL_ID = "messages"
 
@@ -132,7 +132,7 @@ object IncomingCallRingtoneManager {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
-      // 1. Canonical incoming_calls_v3 channel (IMPORTANCE_HIGH, full-screen capable, silent because MediaPlayer is the single ringtone source)
+      // 1. Canonical incoming_calls_v4 channel (IMPORTANCE_HIGH, alerting vibration enabled so lock-screen & FSI always fire; sound=null because MediaPlayer is the single ringtone source)
       if (nm.getNotificationChannel(CHANNEL_ID) == null) {
         val channel = NotificationChannel(
           CHANNEL_ID,
@@ -140,7 +140,8 @@ object IncomingCallRingtoneManager {
           NotificationManager.IMPORTANCE_HIGH
         ).apply {
           description = "High-priority full-screen incoming call alerts when someone scans your QR tag"
-          enableVibration(false)
+          enableVibration(true)
+          vibrationPattern = longArrayOf(0L, 1000L, 800L, 1000L, 800L)
           lockscreenVisibility = Notification.VISIBILITY_PUBLIC
           setBypassDnd(true)
           setSound(null, null)
@@ -619,7 +620,9 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.Person
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import org.json.JSONObject
@@ -758,7 +761,7 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
         val dismissPi = PendingIntent.getBroadcast(applicationContext, 9914, dismissIntent, piFlags)
 
         val iconId = applicationContext.resources.getIdentifier("notification_icon", "drawable", packageName)
-        val smallIconRes: Int = if (iconId != 0) iconId else applicationInfo.icon
+        val smallIconRes: Int = if (iconId != 0) iconId else android.R.drawable.sym_call_incoming
 
         val remainingMs = if (expiresAt > 0L) {
           (expiresAt - System.currentTimeMillis()).coerceIn(5000L, 45000L)
@@ -769,6 +772,13 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         val canUseFsi = Build.VERSION.SDK_INT < 34 || (nm?.canUseFullScreenIntent() == true)
 
+        val callerPerson = Person.Builder()
+          .setName(tagName)
+          .setImportant(true)
+          .build()
+
+        // Never call setSilent(true): Android/Samsung OneUI suppresses heads-up & fullScreenIntent on silent notifications.
+        // incoming_calls_v4 already has channel sound=null so native MediaPlayer remains the single ringtone source.
         val builder = NotificationCompat.Builder(applicationContext, IncomingCallRingtoneManager.CHANNEL_ID)
           .setSmallIcon(smallIconRes)
           .setContentTitle("Incoming Vehicle Call")
@@ -778,19 +788,18 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
           .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
           .setOngoing(true)
           .setAutoCancel(true)
-          .setSilent(true) // Native MediaPlayer is the single ringtone source of truth
           .setTimeoutAfter(remainingMs)
           .setContentIntent(fullScreenPi)
           .setDeleteIntent(dismissPi)
-          .addAction(0, "Answer", answerPi)
-          .addAction(0, "Decline", declinePi)
+          .setStyle(NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePi, answerPi))
 
-        // Android 14+ graceful fallback: attach full-screen intent only if permitted, otherwise clean heads-up call notification
+        // Android 14+ graceful fallback: attach full-screen intent only if permitted, otherwise CallStyle heads-up card
         if (canUseFsi) {
           builder.setFullScreenIntent(fullScreenPi, true)
         }
 
         val notification = builder.build()
+        Log.i("IncomingCall", "Posting incoming call notification callId=$callId channel=\${IncomingCallRingtoneManager.CHANNEL_ID} canUseFsi=$canUseFsi")
         nm?.notify(IncomingCallRingtoneManager.NOTIFICATION_ID, notification)
 
         // 4. Notify running JS immediately if app process is active
@@ -849,7 +858,9 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
         CallAudioRouterModule.emitNativeCallEvent(endPayload.toString())
         return
       }
-    } catch (_: Throwable) {}
+    } catch (t: Throwable) {
+      Log.e("IncomingCall", "Error handling incoming call push", t)
+    }
 
     // Delegate all normal notifications (messages, announcements, etc.) to Expo
     super.onMessageReceived(remoteMessage)
@@ -1033,6 +1044,7 @@ class CallAudioRouterModule(
         ActiveCallForegroundService.start(appContext, "GetNotifye Voice Call")
         val am = getAudioManager()
         if (am != null) {
+          try { am.isMicrophoneMute = false } catch (_: Throwable) {}
           requestCallFocus(am)
           applyRoutingInternal(am, desiredSpeakerOn)
         }
@@ -1046,6 +1058,21 @@ class CallAudioRouterModule(
   }
 
   @ReactMethod
+  fun setMicrophoneMute(muted: Boolean, promise: Promise) {
+    mainHandler.post {
+      try {
+        val am = getAudioManager()
+        if (am != null) {
+          am.isMicrophoneMute = muted
+        }
+        promise.resolve(true)
+      } catch (_: Throwable) {
+        promise.resolve(false)
+      }
+    }
+  }
+
+  @ReactMethod
   fun setSpeaker(speakerOn: Boolean, promise: Promise) {
     desiredSpeakerOn = speakerOn
     mainHandler.post {
@@ -1053,6 +1080,9 @@ class CallAudioRouterModule(
         val am = getAudioManager()
         if (am != null) {
           applyRoutingInternal(am, desiredSpeakerOn)
+        }
+        if (inCallActive) {
+          scheduleReinforcement()
         }
         promise.resolve(true)
       } catch (t: Throwable) {
@@ -1223,18 +1253,22 @@ class CallAudioRouterModule(
 
   private fun scheduleReinforcement() {
     mainHandler.removeCallbacksAndMessages(reinforceToken)
-    mainHandler.postAtTime(
-      {
-        if (inCallActive) {
-          val am = getAudioManager()
-          if (am != null) {
-            applyRoutingInternal(am, desiredSpeakerOn)
+    val delays = longArrayOf(250L, 750L, 1500L)
+    val now = SystemClock.uptimeMillis()
+    for (d in delays) {
+      mainHandler.postAtTime(
+        {
+          if (inCallActive) {
+            val am = getAudioManager()
+            if (am != null) {
+              applyRoutingInternal(am, desiredSpeakerOn)
+            }
           }
-        }
-      },
-      reinforceToken,
-      SystemClock.uptimeMillis() + 400L
-    )
+        },
+        reinforceToken,
+        now + d
+      )
+    }
   }
 
   @Suppress("DEPRECATION")
@@ -1327,6 +1361,9 @@ class CallAudioRouterModule(
         Api31Helper.clearRoute(am)
       }
       try {
+        am.isMicrophoneMute = false
+      } catch (_: Throwable) {}
+      try {
         am.isSpeakerphoneOn = false
       } catch (_: Throwable) {}
       try {
@@ -1368,7 +1405,8 @@ class CallAudioRouterModule(
         val devices = am.availableCommunicationDevices
         if (speakerOn) {
           val speaker = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-          if (speaker != null) {
+          if (speaker != null && am.communicationDevice?.id != speaker.id) {
+            try { am.clearCommunicationDevice() } catch (_: Throwable) {}
             am.setCommunicationDevice(speaker)
           }
         } else {
@@ -1378,15 +1416,14 @@ class CallAudioRouterModule(
             it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
             it.type == AudioDeviceInfo.TYPE_BLE_HEADSET
           }
-          if (headset != null) {
-            am.setCommunicationDevice(headset)
-          } else {
-            val earpiece = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
-            if (earpiece != null) {
-              am.setCommunicationDevice(earpiece)
-            } else {
-              am.clearCommunicationDevice()
+          val target = headset ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE }
+          if (target != null) {
+            if (am.communicationDevice?.id != target.id) {
+              try { am.clearCommunicationDevice() } catch (_: Throwable) {}
+              am.setCommunicationDevice(target)
             }
+          } else {
+            am.clearCommunicationDevice()
           }
         }
       } catch (_: Throwable) {}

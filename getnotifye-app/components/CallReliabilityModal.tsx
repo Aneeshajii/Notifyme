@@ -14,6 +14,8 @@ import { ApplePressable } from './AppleMotion';
 import {
   AndroidCallReliabilityStatus,
   getAndroidCallReliabilityStatus,
+  getCurrentFcmToken,
+  registerForPushNotificationsAsync,
   requestNotificationPermissionOrOpenSettings,
   openFullScreenIntentSettingsDirect,
   checkAndPromptBatteryOptimization,
@@ -41,6 +43,9 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
     if (Platform.OS !== 'android') return;
     const s = await getAndroidCallReliabilityStatus();
     setStatus(s);
+    if (s.notificationsGranted && !getCurrentFcmToken()) {
+      registerForPushNotificationsAsync().catch(() => {});
+    }
   }, []);
 
   useEffect(() => {
