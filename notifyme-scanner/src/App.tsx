@@ -8,8 +8,8 @@ import { Html5QrcodeScanner } from 'html5-qrcode';
 import { SignatureCallOverlay } from './components/SignatureCallOverlay';
 import './index.css';
 
-const API_BASE = 'https://notifyme-api-px9n.onrender.com/api';
-const socket = io('https://notifyme-api-px9n.onrender.com', {
+const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
+const socket = io(import.meta.env.VITE_SOCKET_URL || 'https://notifyme-api-px9n.onrender.com', {
   transports: ['websocket', 'polling'],
   reconnection: true,
   reconnectionDelay: 500,
