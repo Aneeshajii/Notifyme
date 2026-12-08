@@ -771,8 +771,11 @@ function createMockRedis() {
     assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v3'"), false, 'incoming_calls_v3 must not be created in JS');
     assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v4'"), false, 'incoming_calls_v4 must be created only in native');
 
-    // Item 2: Single ringtone source of truth on Android + alerting CallStyle notification (NEVER setSilent(true) which hides lock-screen FSI on Samsung OneUI/Android 12-15)
-    assert.strictEqual(pluginSrc.includes('isRingingForCall(callId)'), true);
+    // Item 2: Single ringtone source of truth on Android + Option A shortService ringing FGS + separate notification-posted guard
+    assert.strictEqual(pluginSrc.includes('fun isRingingForCall(callId: String?)'), true);
+    assert.strictEqual(pluginSrc.includes('hasPostedNotificationForCall(callId)'), true);
+    assert.strictEqual(pluginSrc.includes('IncomingCallRingingService'), true);
+    assert.strictEqual(pluginSrc.includes("'android:foregroundServiceType': 'shortService'"), true);
     assert.strictEqual(pluginSrc.includes('expiresAt > 0L && System.currentTimeMillis() > expiresAt'), true);
     assert.strictEqual(pluginSrc.includes('.setSilent(true)'), false, 'Must NOT call setSilent(true) on call notification or Android/Samsung suppresses FSI & lock-screen UI');
     assert.strictEqual(pluginSrc.includes('NotificationCompat.CallStyle.forIncomingCall'), true, 'Must use Android CallStyle.forIncomingCall for native lock-screen call UI');
@@ -926,8 +929,8 @@ function createMockRedis() {
     assert.strictEqual(pluginSrc.includes('ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'), false, 'Must not invoke Play-restricted direct battery exemption prompt');
     assert.strictEqual(pluginSrc.includes('DISALLOWED_PERMISSIONS'), true, 'Manifest transform must actively strip disallowed permissions');
 
-    // versionCode bumped above Build 12
-    assert.ok(Number(appJson.expo.android.versionCode) >= 13, `android.versionCode must be >= 13 (got ${appJson.expo.android.versionCode})`);
+    // versionCode bumped to Build 15
+    assert.ok(Number(appJson.expo.android.versionCode) >= 15, `android.versionCode must be >= 15 (got ${appJson.expo.android.versionCode})`);
 
     // Docs exist with EAS env instructions & backward-compat 1.0.9 test item
     const docsRoot = path.resolve(__dirname, '..', '..', 'docs');
