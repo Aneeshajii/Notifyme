@@ -480,11 +480,23 @@ function App() {
   }, [callAccepted, isWebAudioConnected]);
 
   const toggleMute = () => {
-    const audioTrack = stream?.getAudioTracks()?.[0];
-    if (audioTrack) {
-      audioTrack.enabled = isMuted;
-      setIsMuted(!isMuted);
+    const nextMuted = !isMuted;
+    if (stream) {
+      stream.getAudioTracks().forEach((track) => {
+        track.enabled = !nextMuted;
+      });
     }
+    try {
+      const pc = (connectionRef.current as any)?._pc as RTCPeerConnection | undefined;
+      if (pc && typeof pc.getSenders === 'function') {
+        pc.getSenders().forEach((sender) => {
+          if (sender.track && sender.track.kind === 'audio') {
+            sender.track.enabled = !nextMuted;
+          }
+        });
+      }
+    } catch {}
+    setIsMuted(nextMuted);
   };
   const toggleCamera = () => {
     const videoTrack = stream?.getVideoTracks()?.[0];
@@ -493,7 +505,19 @@ function App() {
       setIsCameraOn(!isCameraOn);
     }
   };
-  const toggleSpeaker = () => setIsSpeaker(!isSpeaker);
+  const toggleSpeaker = () => {
+    setIsSpeaker((prev) => {
+      const next = !prev;
+      if (callerAudio.current) {
+        callerAudio.current.muted = false;
+        callerAudio.current.volume = next ? 1.0 : 0.45;
+        if (callerAudio.current.paused && callerAudio.current.srcObject) {
+          callerAudio.current.play().catch(() => {});
+        }
+      }
+      return next;
+    });
+  };
 
   const logCall = async (tagId: string, status: string, duration?: number, callerId?: string) => {
     try {

@@ -208,8 +208,8 @@ function ScannerProfile() {
   const [callTerminationState, setCallTerminationState] = useState<'none' | 'ended' | 'declined' | 'failed' | 'reconnecting'>('none');
   const [callDuration, setCallDuration] = useState<number>(0);
   const [isMuted, setIsMuted] = useState<boolean>(false);
-  const [isSpeakerOn, setIsSpeakerOn] = useState<boolean>(false);
-  const isSpeakerOnRef = useRef<boolean>(false);
+  const [isSpeakerOn, setIsSpeakerOn] = useState<boolean>(true);
+  const isSpeakerOnRef = useRef<boolean>(true);
   isSpeakerOnRef.current = isSpeakerOn;
   const [stream, setStream] = useState<MediaStream | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -321,13 +321,13 @@ function ScannerProfile() {
       try { remoteAudioSourceRef.current.disconnect(); } catch (e) {}
       remoteAudioSourceRef.current = null;
     }
-    setIsSpeakerOn(false);
-    isSpeakerOnRef.current = false;
+    setIsSpeakerOn(true);
+    isSpeakerOnRef.current = true;
     if (ownerAudio.current) {
       try {
         ownerAudio.current.pause();
         ownerAudio.current.srcObject = null;
-        ownerAudio.current.volume = 0.22;
+        ownerAudio.current.volume = 1.0;
       } catch (e) {}
     }
     if (connectionRef.current) {
@@ -379,7 +379,7 @@ function ScannerProfile() {
     } else {
       setCallDuration(0);
       setIsMuted(false);
-      setIsSpeakerOn(false);
+      setIsSpeakerOn(true);
     }
     return () => {
       if (timer) clearInterval(timer);
@@ -398,6 +398,16 @@ function ScannerProfile() {
         track.enabled = !next;
       });
     }
+    try {
+      const pc = (connectionRef.current as any)?._pc as RTCPeerConnection | undefined;
+      if (pc && typeof pc.getSenders === 'function') {
+        pc.getSenders().forEach(sender => {
+          if (sender.track && sender.track.kind === 'audio') {
+            sender.track.enabled = !next;
+          }
+        });
+      }
+    } catch {}
     setIsMuted(next);
   };
 
@@ -440,7 +450,11 @@ function ScannerProfile() {
       const next = !prev;
       isSpeakerOnRef.current = next;
       if (ownerAudio.current) {
-        ownerAudio.current.volume = next ? 1.0 : 0.22;
+        ownerAudio.current.muted = false;
+        ownerAudio.current.volume = next ? 1.0 : 0.45;
+        if (ownerAudio.current.paused && ownerAudio.current.srcObject) {
+          ownerAudio.current.play().catch(() => {});
+        }
       }
       applyAudioSink(next);
       return next;
@@ -914,7 +928,7 @@ function ScannerProfile() {
       const ensureOwnerAudioPlaying = () => {
         if (ownerAudio.current && ownerAudio.current.srcObject) {
           ownerAudio.current.muted = false;
-          ownerAudio.current.volume = isSpeakerOnRef.current ? 1.0 : 0.22;
+          ownerAudio.current.volume = isSpeakerOnRef.current ? 1.0 : 0.45;
           if (ownerAudio.current.paused) {
             ownerAudio.current.play().catch(() => {});
           }
@@ -1150,7 +1164,7 @@ function ScannerProfile() {
           remoteStreamAttachedRef.current = true;
           ownerAudio.current.srcObject = remoteStream;
           ownerAudio.current.muted = false;
-          ownerAudio.current.volume = isSpeakerOnRef.current ? 1.0 : 0.22;
+          ownerAudio.current.volume = isSpeakerOnRef.current ? 1.0 : 0.45;
           applyAudioSink(isSpeakerOnRef.current);
           const playPromise = ownerAudio.current.play();
           if (playPromise !== undefined) {
