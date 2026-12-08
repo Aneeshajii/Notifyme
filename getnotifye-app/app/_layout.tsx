@@ -9,7 +9,15 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import api from '../services/api';
 import * as SecureStore from 'expo-secure-store';
 import * as Notifications from 'expo-notifications';
+import * as SplashScreen from 'expo-splash-screen';
+import { LaunchVideoSplash, hasLaunchAnimationFinished } from '../components/LaunchVideoSplash';
 import { setupNotificationChannels, setupNotificationCategories, registerForPushNotificationsAsync, wakeDeviceScreen, stopNativeIncomingRingtone, consumePendingNativeCall, consumePendingNativeDecline } from '../services/notifications';
+
+// Keep native #000000 splash screen visible until first video frame renders (or fallback triggers)
+SplashScreen.preventAutoHideAsync().catch(() => {});
+try {
+  SplashScreen.setOptions({ duration: 250, fade: true });
+} catch {}
 
 LogBox.ignoreLogs([
   'PushNotificationIOS has been extracted',
@@ -395,55 +403,56 @@ function RootLayoutNav() {
   if (isBlocked) {
     if (showSupportForm) {
       return (
-        <View style={{ flex: 1, backgroundColor: '#0f172a', padding: 20, paddingTop: 60 }}>
+        <View style={{ flex: 1, backgroundColor: '#0B0B0E', padding: 20, paddingTop: 60 }}>
           <TouchableOpacity onPress={() => setShowSupportForm(false)} style={{ marginBottom: 24 }}>
-            <Text style={{ color: '#94a3b8', fontSize: 16, fontWeight: 'bold' }}>← Back</Text>
+            <Text style={{ color: '#F6D365', fontSize: 16, fontWeight: '600' }}>← Back</Text>
           </TouchableOpacity>
-          <Text style={{ fontSize: 24, fontWeight: 'bold', color: 'white', marginBottom: 20 }}>Contact Support</Text>
-          <Text style={{ color: '#94a3b8', marginBottom: 8, fontSize: 16 }}>Please describe why you think your account should be unblocked:</Text>
+          <Text style={{ fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }), fontSize: 26, fontWeight: '700', color: '#F8FAFC', marginBottom: 16 }}>Contact Support</Text>
+          <Text style={{ color: '#9CA3AF', marginBottom: 12, fontSize: 15 }}>Please describe why you think your account should be unblocked:</Text>
           <TextInput
-            style={{ backgroundColor: 'white', borderRadius: 8, padding: 16, minHeight: 150, fontSize: 16, marginBottom: 24 }}
+            style={{ backgroundColor: '#141418', color: '#F8FAFC', borderWidth: 1, borderColor: 'rgba(246, 211, 101, 0.22)', borderRadius: 14, padding: 16, minHeight: 150, fontSize: 15, marginBottom: 24 }}
             multiline
             textAlignVertical="top"
             placeholder="Type your message here..."
+            placeholderTextColor="#6B7280"
             value={supportDescription}
             onChangeText={setSupportDescription}
           />
-          <TouchableOpacity 
-            style={{ backgroundColor: '#3b82f6', padding: 16, borderRadius: 8, alignItems: 'center' }}
+          <TouchableOpacity
+            style={{ backgroundColor: '#F6D365', padding: 16, borderRadius: 14, alignItems: 'center' }}
             onPress={handleSupportSubmit}
             disabled={isSubmittingSupport}>
-            {isSubmittingSupport ? <ActivityIndicator color="white" /> : <Text style={{ color: 'white', fontWeight: 'bold', fontSize: 16 }}>Submit Ticket</Text>}
+            {isSubmittingSupport ? <ActivityIndicator color="#0B0B0E" /> : <Text style={{ color: '#0B0B0E', fontWeight: '700', fontSize: 16 }}>Submit Ticket</Text>}
           </TouchableOpacity>
         </View>
       );
     }
 
     return (
-      <View style={{ flex: 1, backgroundColor: '#0f172a', justifyContent: 'center', alignItems: 'center', padding: 20 }}>
-        <View style={{ backgroundColor: '#ef4444', padding: 20, borderRadius: 50, marginBottom: 20 }}>
-          <Text style={{ fontSize: 40 }}>🚫</Text>
+      <View style={{ flex: 1, backgroundColor: '#0B0B0E', justifyContent: 'center', alignItems: 'center', padding: 24 }}>
+        <View style={{ backgroundColor: 'rgba(239, 68, 68, 0.14)', borderWidth: 1, borderColor: 'rgba(239, 68, 68, 0.35)', padding: 22, borderRadius: 50, marginBottom: 20 }}>
+          <Text style={{ fontSize: 36 }}>🚫</Text>
         </View>
-        <Text style={{ fontSize: 24, fontWeight: 'bold', color: 'white', marginBottom: 10 }}>Account Suspended</Text>
-        <Text style={{ fontSize: 16, color: '#94a3b8', textAlign: 'center', marginBottom: 10 }}>
+        <Text style={{ fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }), fontSize: 24, fontWeight: '700', color: '#F8FAFC', marginBottom: 10 }}>Account Suspended</Text>
+        <Text style={{ fontSize: 15, color: '#9CA3AF', textAlign: 'center', marginBottom: 10, lineHeight: 22 }}>
           Your account has been blocked by the administration. You can no longer access the app.
         </Text>
-        <Text style={{ fontSize: 14, color: '#f87171', textAlign: 'center', marginBottom: 30, fontWeight: 'bold' }}>
+        <Text style={{ fontSize: 14, color: '#F87171', textAlign: 'center', marginBottom: 30, fontWeight: '600' }}>
           Let us know if you think we made a mistake.
         </Text>
-        <TouchableOpacity 
-          style={{ backgroundColor: '#3b82f6', paddingHorizontal: 24, paddingVertical: 12, borderRadius: 8, marginBottom: 16, width: '100%', alignItems: 'center' }}
+        <TouchableOpacity
+          style={{ backgroundColor: '#F6D365', paddingHorizontal: 24, paddingVertical: 14, borderRadius: 14, marginBottom: 12, width: '100%', alignItems: 'center' }}
           onPress={() => setShowSupportForm(true)}>
-          <Text style={{ color: 'white', fontWeight: 'bold', fontSize: 16 }}>Contact Support</Text>
+          <Text style={{ color: '#0B0B0E', fontWeight: '700', fontSize: 16 }}>Contact Support</Text>
         </TouchableOpacity>
-        <TouchableOpacity 
-          style={{ backgroundColor: '#334155', paddingHorizontal: 24, paddingVertical: 12, borderRadius: 8, width: '100%', alignItems: 'center' }}
+        <TouchableOpacity
+          style={{ backgroundColor: '#141418', borderWidth: 1, borderColor: 'rgba(246, 211, 101, 0.22)', paddingHorizontal: 24, paddingVertical: 14, borderRadius: 14, width: '100%', alignItems: 'center' }}
           onPress={async () => {
              await logout();
              setIsBlocked(false);
              router.replace('/(auth)/login');
           }}>
-          <Text style={{ color: 'white', fontWeight: 'bold', fontSize: 16 }}>Return to Login</Text>
+          <Text style={{ color: '#F8FAFC', fontWeight: '600', fontSize: 16 }}>Return to Login</Text>
         </TouchableOpacity>
       </View>
     );
@@ -451,8 +460,8 @@ function RootLayoutNav() {
 
   if (isLoading) {
     return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0f172a' }}>
-        <ActivityIndicator size="large" color="#6366f1" />
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#0B0B0E' }}>
+        <ActivityIndicator size="large" color="#F6D365" />
       </View>
     );
   }
@@ -498,13 +507,32 @@ export function ErrorBoundary({ error, retry }: { error: Error; retry: () => voi
   );
 }
 
+function RootLayoutContent() {
+  const { callState, incomingCall, callAccepted } = useAuth();
+  const [showLaunchSplash, setShowLaunchSplash] = useState(() => !hasLaunchAnimationFinished());
+  const hasUrgentIncomingCall =
+    callState !== 'idle' || Boolean(incomingCall) || callAccepted;
+
+  return (
+    <>
+      <StatusBar style="light" />
+      <RootLayoutNav />
+      {showLaunchSplash && (
+        <LaunchVideoSplash
+          forceSkip={hasUrgentIncomingCall}
+          onFinish={() => setShowLaunchSplash(false)}
+        />
+      )}
+    </>
+  );
+}
+
 export default function RootLayout() {
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
-      <SafeAreaProvider style={{ flex: 1 }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#000000' }}>
+      <SafeAreaProvider style={{ flex: 1, backgroundColor: '#000000' }}>
         <AuthProvider>
-          <StatusBar style="light" />
-          <RootLayoutNav />
+          <RootLayoutContent />
         </AuthProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
