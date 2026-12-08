@@ -635,6 +635,40 @@ function createMockRedis() {
     );
     assert.strictEqual(timeoutRes.ok, false);
     assert.strictEqual(timeoutRes.retryable, true);
+
+    // Behavioral firebase-admin v13 modular init check using ephemeral generated RSA key (no real secrets)
+    const crypto = require('crypto');
+    const { getApps, deleteApp } = require('firebase-admin/app');
+    const prevB64 = process.env.FIREBASE_SERVICE_ACCOUNT_BASE64;
+    const prevJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    try {
+      const { privateKey } = crypto.generateKeyPairSync('rsa', {
+        modulusLength: 2048,
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+      });
+      const dummySa = {
+        type: 'service_account',
+        project_id: 'unit-test-dummy',
+        private_key_id: 'dummy-kid',
+        private_key: privateKey,
+        client_email: 'dummy@unit-test-dummy.iam.gserviceaccount.com',
+      };
+      process.env.FIREBASE_SERVICE_ACCOUNT_BASE64 = Buffer.from(JSON.stringify(dummySa)).toString('base64');
+      delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+      delete require.cache[require.resolve('../utils/fcmService')];
+      const freshFcm = require('../utils/fcmService');
+      assert.strictEqual(freshFcm.isConfigured(), true, 'fcmService must initialize cleanly on firebase-admin v13');
+    } finally {
+      if (prevB64 === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT_BASE64;
+      else process.env.FIREBASE_SERVICE_ACCOUNT_BASE64 = prevB64;
+      if (prevJson === undefined) delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+      else process.env.FIREBASE_SERVICE_ACCOUNT_JSON = prevJson;
+      for (const a of getApps()) {
+        await deleteApp(a).catch(() => {});
+      }
+      delete require.cache[require.resolve('../utils/fcmService')];
+    }
   });
 
   await runTest('11. Phase 3: Android payload parsing logic (legacy Expo data.body + new flat FCM data-only, expiry & duplicate guards)', () => {

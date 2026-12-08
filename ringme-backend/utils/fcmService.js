@@ -1,4 +1,5 @@
-const admin = require('firebase-admin');
+const { getApps, getApp, initializeApp, cert } = require('firebase-admin/app');
+const { getMessaging: getAdminMessaging } = require('firebase-admin/messaging');
 
 const PERMANENT_FCM_ERROR_CODES = new Set([
   'messaging/registration-token-not-registered',
@@ -50,10 +51,11 @@ function getMessaging() {
   if (!serviceAccount) return null;
 
   try {
-    const app = admin.apps.length > 0
-      ? admin.app()
-      : admin.initializeApp({ credential: admin.credential.cert(serviceAccount) });
-    messagingInstance = app.messaging();
+    const existingApps = getApps();
+    const app = existingApps.length > 0
+      ? getApp()
+      : initializeApp({ credential: cert(serviceAccount) });
+    messagingInstance = getAdminMessaging(app);
     console.log(`[FCM] Firebase Admin SDK HTTP v1 initialized for project: ${serviceAccount.project_id}`);
     return messagingInstance;
   } catch (err) {
