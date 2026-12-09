@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useCallback, useMemo, memo } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, Linking, Image, Platform, BackHandler } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, Linking, Image, Platform, BackHandler, InteractionManager } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE, RAZORPAY_KEY_ID } from '../../constants/config';
 import api from '../../services/api';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter, useFocusEffect } from 'expo-router';
-import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
+import { ApplePressable } from '../../components/AppleMotion';
 import { RazorpayModal, RazorpayOrderInfo } from '../../components/RazorpayModal';
 import { MyStickerOrderCard } from '../../components/MyStickerOrderCard';
 import { setupGooglePlayBilling, purchaseViaGooglePlay, cleanupGooglePlayBilling } from '../../services/iap';
@@ -180,23 +180,28 @@ export default function SubscriptionsScreen() {
         if (isMounted) setLoading(false);
       }
     };
-    fetchPlans();
 
-    if (Platform.OS === 'android') {
-      setupGooglePlayBilling(
-        async () => {
-          if (isMounted) {
-            await refreshUserData();
+    const task = InteractionManager.runAfterInteractions(() => {
+      if (!isMounted) return;
+      fetchPlans();
+
+      if (Platform.OS === 'android') {
+        setupGooglePlayBilling(
+          async () => {
+            if (isMounted) {
+              await refreshUserData();
+            }
+          },
+          (err) => {
+            console.warn('[SubscriptionsScreen] Google Play Billing notice:', err);
           }
-        },
-        (err) => {
-          console.warn('[SubscriptionsScreen] Google Play Billing notice:', err);
-        }
-      );
-    }
+        );
+      }
+    });
 
     return () => {
       isMounted = false;
+      task.cancel();
       if (Platform.OS === 'android') {
         cleanupGooglePlayBilling();
       }
@@ -332,8 +337,7 @@ export default function SubscriptionsScreen() {
         style={styles.ambientGlow}
         pointerEvents="none"
       />
-      <LiquidScreen>
-        <View style={styles.header}>
+      <View style={styles.header}>
         <ApplePressable onPress={handleBack} style={styles.backButton} activeScale={0.92}>
           <Ionicons name="arrow-back" size={24} color={THEME.gold} />
         </ApplePressable>
@@ -470,7 +474,6 @@ export default function SubscriptionsScreen() {
         onSuccess={handlePaymentSuccess}
         onDismiss={handlePaymentDismiss}
       />
-      </LiquidScreen>
     </SafeAreaView>
   );
 }

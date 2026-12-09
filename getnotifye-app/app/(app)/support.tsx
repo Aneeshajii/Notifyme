@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, Alert, ActivityIndicator, BackHandler } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Alert, ActivityIndicator, BackHandler, InteractionManager } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -31,7 +31,10 @@ export default function SupportScreen() {
   }, []));
 
   useEffect(() => {
-    fetchMyTickets();
+    const task = InteractionManager.runAfterInteractions(() => {
+      fetchMyTickets();
+    });
+    return () => task.cancel();
   }, []);
 
   const fetchMyTickets = async () => {

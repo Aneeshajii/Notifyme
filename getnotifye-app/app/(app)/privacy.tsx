@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, Switch, TouchableOpacity, Alert, ActivityIndicator, BackHandler } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Switch, TouchableOpacity, Alert, ActivityIndicator, BackHandler, InteractionManager } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import api from '../../services/api';
-import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
+import { ApplePressable } from '../../components/AppleMotion';
 import { THEME } from '../../constants/theme';
 
 export default function PrivacyScreen() {
@@ -24,8 +24,11 @@ export default function PrivacyScreen() {
   });
 
   useEffect(() => {
-    fetchBlockedUsers();
-    fetchPrivacySettings();
+    const task = InteractionManager.runAfterInteractions(() => {
+      fetchBlockedUsers();
+      fetchPrivacySettings();
+    });
+    return () => task.cancel();
   }, []);
 
   const fetchPrivacySettings = async () => {
@@ -137,8 +140,7 @@ export default function PrivacyScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
-      <LiquidScreen>
-        <View style={styles.header}>
+      <View style={styles.header}>
         <ApplePressable onPress={handleBack} style={styles.backBtn} activeScale={0.92}>
           <Ionicons name="arrow-back" size={24} color={THEME.gold} />
         </ApplePressable>
@@ -244,7 +246,6 @@ export default function PrivacyScreen() {
         </View>
 
       </ScrollView>
-      </LiquidScreen>
     </SafeAreaView>
   );
 }

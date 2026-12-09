@@ -1,7 +1,7 @@
 import React, { useCallback, useState, useEffect, useMemo } from 'react';
 import {
   View, Text, ScrollView, StyleSheet,
-  RefreshControl, Image, Platform, Linking, DeviceEventEmitter, Dimensions
+  RefreshControl, Image, Platform, Linking, DeviceEventEmitter, Dimensions, InteractionManager
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -155,7 +155,10 @@ export default function DashboardScreen() {
   }, []);
 
   useEffect(() => {
-    fetchAnnouncements();
+    const task = InteractionManager.runAfterInteractions(() => {
+      fetchAnnouncements();
+    });
+    return () => task.cancel();
   }, [fetchAnnouncements]);
 
   useEffect(() => {

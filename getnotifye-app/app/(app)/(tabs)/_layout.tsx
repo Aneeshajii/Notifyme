@@ -79,7 +79,7 @@ export default function TabsLayout() {
   return (
     <Tabs
       backBehavior="history"
-      detachInactiveScreens={false}
+      detachInactiveScreens={true}
       screenOptions={{
         headerShown: false,
         sceneStyle: { backgroundColor: THEME.bg },
@@ -96,7 +96,7 @@ export default function TabsLayout() {
         tabBarLabelStyle: styles.tabLabel,
         tabBarButton: (props) => <AppleTabButton {...props} />,
         lazy: false,
-        freezeOnBlur: false,
+        freezeOnBlur: true,
         animation: 'fade',
         transitionSpec: {
           animation: 'timing',

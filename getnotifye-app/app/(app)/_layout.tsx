@@ -560,6 +560,7 @@ export default function AppLayout() {
         gestureEnabled: true,
         gestureDirection: 'horizontal',
         fullScreenGestureEnabled: Platform.OS === 'ios',
+        freezeOnBlur: true,
       }}
     >
       <Stack.Screen
