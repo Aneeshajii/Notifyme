@@ -3,7 +3,7 @@ import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
-import { Platform, NativeModules, Linking } from 'react-native';
+import { Platform, NativeModules, Linking, PermissionsAndroid } from 'react-native';
 import api from './api';
 
 export const CALL_CATEGORY_ID = 'call_actions';
@@ -115,6 +115,7 @@ export async function consumePendingNativeDecline(): Promise<any | null> {
 }
 
 export interface AndroidCallReliabilityStatus {
+  microphoneGranted: boolean;
   notificationsGranted: boolean;
   fullScreenIntentGranted: boolean;
   batteryOptimizationIgnored: boolean;
@@ -128,6 +129,7 @@ export interface AndroidCallReliabilityStatus {
 
 export async function getAndroidCallReliabilityStatus(): Promise<AndroidCallReliabilityStatus> {
   const defaultStatus: AndroidCallReliabilityStatus = {
+    microphoneGranted: true,
     notificationsGranted: true,
     fullScreenIntentGranted: true,
     batteryOptimizationIgnored: true,
@@ -139,6 +141,11 @@ export async function getAndroidCallReliabilityStatus(): Promise<AndroidCallReli
     needsOemAutostart: false,
   };
   if (Platform.OS !== 'android') return defaultStatus;
+
+  let microphoneGranted = false;
+  try {
+    microphoneGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+  } catch {}
 
   let notificationsGranted = false;
   try {
@@ -186,6 +193,7 @@ export async function getAndroidCallReliabilityStatus(): Promise<AndroidCallReli
   else if (/huawei|honor/.test(mLower)) oemName = 'Huawei / Honor';
 
   return {
+    microphoneGranted,
     notificationsGranted,
     fullScreenIntentGranted,
     batteryOptimizationIgnored,
@@ -198,14 +206,36 @@ export async function getAndroidCallReliabilityStatus(): Promise<AndroidCallReli
   };
 }
 
-export async function requestNotificationPermissionOrOpenSettings(): Promise<boolean> {
+export async function requestMicrophonePermissionInApp(): Promise<'granted' | 'denied' | 'never_ask_again'> {
+  if (Platform.OS !== 'android') return 'granted';
+  try {
+    const already = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+    if (already) return 'granted';
+    const result = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
+    if (result === PermissionsAndroid.RESULTS.GRANTED) return 'granted';
+    if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) return 'never_ask_again';
+    return 'denied';
+  } catch {
+    return 'denied';
+  }
+}
+
+export async function requestNotificationPermissionOrOpenSettings(
+  openSettingsIfAlreadyBlocked = false
+): Promise<boolean> {
   try {
     const cur = await Notifications.getPermissionsAsync();
     if (cur.status === 'granted') return true;
+    // Only offer Settings if OS permanently disabled the in-app popup prior to this tap;
+    // never redirect to Settings immediately after the user taps "Don't allow" on the popup.
+    if (cur.canAskAgain === false) {
+      if (openSettingsIfAlreadyBlocked) {
+        await Linking.openSettings().catch(() => {});
+      }
+      return false;
+    }
     const req = await Notifications.requestPermissionsAsync();
-    if (req.status === 'granted') return true;
-    await Linking.openSettings().catch(() => {});
-    return false;
+    return req.status === 'granted';
   } catch {
     return false;
   }

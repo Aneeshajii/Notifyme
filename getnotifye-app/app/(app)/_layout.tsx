@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Stack } from 'expo-router';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, AppState, DeviceEventEmitter, PermissionsAndroid } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, AppState, DeviceEventEmitter } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import api from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
@@ -466,24 +466,17 @@ export default function AppLayout() {
     ensureIceServersLoaded();
 
     if (Platform.OS === 'android') {
-      PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO).then(granted => {
-        if (!granted) {
-          PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO, {
-            title: 'Microphone Permission',
-            message: 'GetNotifye requires microphone access for two-way voice calling.',
-            buttonNeutral: 'Ask Later',
-            buttonNegative: 'Cancel',
-            buttonPositive: 'Allow',
-          }).catch(() => {});
-        }
-      }).catch(() => {});
-
-      // Phase 3: Trigger Android Call Reliability onboarding once if any critical setting is missing
+      // Phase 3: Walk user calmly one-by-one through missing call permissions (mic, alerts, lock-screen, battery)
       AsyncStorage.getItem('getnotifye_call_reliability_prompted_v1').then(async (seen) => {
         if (seen === '1') return;
         const status = await getAndroidCallReliabilityStatus();
         const needsFsi = status.apiLevel >= 34 && !status.fullScreenIntentGranted;
-        if (!status.notificationsGranted || needsFsi || !status.batteryOptimizationIgnored) {
+        if (
+          !status.microphoneGranted ||
+          !status.notificationsGranted ||
+          needsFsi ||
+          !status.batteryOptimizationIgnored
+        ) {
           setShowCallReliabilityModal(true);
         }
       }).catch(() => {});
