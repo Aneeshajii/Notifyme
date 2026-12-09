@@ -14,52 +14,62 @@ import { THEME, GOLD_GRADIENT, CARD_SHADOW, GOLD_GLOW_SHADOW } from '../../const
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
-const getRelativeTime = (dateStr?: string) => {
+const formatActivityTimestamp = (dateStr?: string) => {
   if (!dateStr) return '';
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
+  const date = new Date(dateStr);
+  if (Number.isNaN(date.getTime())) return '';
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const dayDiff = Math.round((startOfToday - startOfDate) / 86400000);
+
+  const timeStr = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (dayDiff === 0) return `Today, ${timeStr}`;
+  if (dayDiff === 1) return `Yesterday, ${timeStr}`;
+  return `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${timeStr}`;
 };
 
-const formatRecentActivity = (msg: any): { title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap } => {
+const formatRecentActivity = (
+  msg: any,
+  tagsById: Map<string, string>
+): { title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap } => {
   if (!msg) {
     return {
-      title: 'No recent scans yet',
-      subtitle: 'Your latest calls and scanner alerts will appear here.',
+      title: 'No recent activity yet',
+      subtitle: 'Latest calls & scanner messages will appear here',
       icon: 'pulse-outline',
     };
   }
-  const sender = msg.senderInfo || 'Anonymous Scanner';
+  const tagLabel = (msg.tagId && tagsById.get(msg.tagId)) || msg.tagName || msg.senderInfo || 'QR Tag';
+  const timeLabel = formatActivityTimestamp(msg.createdAt);
+
   if (msg.mediaType === 'call_event') {
     try {
       const parsed = JSON.parse(msg.content);
       const isMissed = parsed.type === 'missed' || parsed.type === 'rejected';
       return {
-        title: isMissed ? `Missed call • ${sender}` : `Voice call • ${sender}`,
-        subtitle: getRelativeTime(msg.createdAt),
-        icon: isMissed ? 'call-outline' : 'call',
+        title: isMissed ? `Missed call · ${tagLabel}` : `Voice call · ${tagLabel}`,
+        subtitle: timeLabel,
+        icon: 'call-outline',
       };
     } catch {
-      return { title: `Voice call • ${sender}`, subtitle: getRelativeTime(msg.createdAt), icon: 'call-outline' };
+      return { title: `Voice call · ${tagLabel}`, subtitle: timeLabel, icon: 'call-outline' };
     }
   }
   if (msg.mediaType === 'audio') {
-    return { title: `Voice note • ${sender}`, subtitle: getRelativeTime(msg.createdAt), icon: 'mic-outline' };
+    return { title: `Voice note · ${tagLabel}`, subtitle: timeLabel, icon: 'mic-outline' };
   }
   if (msg.mediaType === 'image') {
-    return { title: `Photo received • ${sender}`, subtitle: getRelativeTime(msg.createdAt), icon: 'image-outline' };
+    return { title: `Photo shared · ${tagLabel}`, subtitle: timeLabel, icon: 'image-outline' };
   }
   if (msg.latitude && msg.longitude) {
-    return { title: `Location shared • ${sender}`, subtitle: getRelativeTime(msg.createdAt), icon: 'location-outline' };
+    return { title: `Location shared · ${tagLabel}`, subtitle: timeLabel, icon: 'location-outline' };
   }
   return {
-    title: msg.content ? `${sender}: ${msg.content}` : `Message from ${sender}`,
-    subtitle: getRelativeTime(msg.createdAt),
-    icon: 'chatbubble-ellipses-outline',
+    title: `New message · ${tagLabel}`,
+    subtitle: timeLabel,
+    icon: 'chatbubble-outline',
   };
 };
 
@@ -115,15 +125,25 @@ export default function DashboardScreen() {
   const [announcements, setAnnouncements] = useState<any[]>([]);
   const [activeCardIndex, setActiveCardIndex] = useState(0);
 
-  const recentMessage = useMemo(() => {
-    if (!Array.isArray(messages) || messages.length === 0) return null;
+  const tagsById = useMemo(() => {
+    const map = new Map<string, string>();
+    if (Array.isArray(tags)) {
+      tags.forEach((t: any) => {
+        if (t?.id && t?.name) map.set(t.id, t.name);
+      });
+    }
+    return map;
+  }, [tags]);
+
+  const recentActivities = useMemo(() => {
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return [formatRecentActivity(null, tagsById)];
+    }
     const sorted = [...messages].sort(
       (a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime()
     );
-    return sorted[0];
-  }, [messages]);
-
-  const recentActivity = useMemo(() => formatRecentActivity(recentMessage), [recentMessage]);
+    return sorted.slice(0, 3).map((m: any) => formatRecentActivity(m, tagsById));
+  }, [messages, tagsById]);
 
   const fetchAnnouncements = useCallback(async () => {
     try {
@@ -186,7 +206,6 @@ export default function DashboardScreen() {
               activeScale={0.94}
               style={styles.askAiPill}
             >
-              <Ionicons name="sparkles-outline" size={14} color={THEME.gold} />
               <Text style={styles.askAiText}>Ask AI</Text>
             </ApplePressable>
           </View>
@@ -233,7 +252,6 @@ export default function DashboardScreen() {
                       >
                         <View style={styles.heroCardTopRow}>
                           <Text style={styles.heroCardLabel}>QR TAG</Text>
-                          <Ionicons name="qr-code-outline" size={24} color={THEME.inkMutedOnGold} />
                         </View>
                         <View style={styles.heroCardBottom}>
                           <Text style={styles.heroCardTitle} numberOfLines={1}>{tag.name}</Text>
@@ -276,83 +294,91 @@ export default function DashboardScreen() {
             )}
           </LiquidEntrance>
 
-          {/* 3 Quick Actions (No duplicate Scan) */}
+          {/* 2x2 Bento Quick Actions */}
           <LiquidEntrance delay={90} distance={16}>
-            <View style={styles.quickActionsRow}>
-              <ApplePressable
-                style={styles.quickActionItem}
-                activeScale={0.91}
-                onPress={() => router.push({ pathname: '/(app)/tags', params: { action: 'create' } })}
-              >
-                <View style={styles.quickActionCircle}>
-                  <Ionicons name="add" size={26} color={THEME.gold} />
-                </View>
-                <Text style={styles.quickActionLabel}>Add Tag</Text>
-              </ApplePressable>
+            <View style={styles.quickGrid}>
+              <View style={styles.quickGridRow}>
+                <ApplePressable
+                  style={styles.quickTile}
+                  activeScale={0.95}
+                  onPress={() => router.push({ pathname: '/(app)/tags', params: { action: 'create' } })}
+                >
+                  <Ionicons name="add" size={24} color={THEME.gold} />
+                  <Text style={styles.quickTileLabel}>Add Tag</Text>
+                </ApplePressable>
 
-              <ApplePressable
-                style={styles.quickActionItem}
-                activeScale={0.91}
-                onPress={() => router.push('/(app)/tags')}
-              >
-                <View style={styles.quickActionCircle}>
-                  <Ionicons name="qr-code-outline" size={24} color={THEME.gold} />
-                </View>
-                <Text style={styles.quickActionLabel}>QR Tags</Text>
-              </ApplePressable>
+                <ApplePressable
+                  style={styles.quickTile}
+                  activeScale={0.95}
+                  onPress={() => router.push('/(app)/inbox')}
+                >
+                  <Ionicons name="chatbubble-outline" size={21} color={THEME.gold} />
+                  <Text style={styles.quickTileLabel}>Messages</Text>
+                </ApplePressable>
+              </View>
 
-              <ApplePressable
-                style={styles.quickActionItem}
-                activeScale={0.91}
-                onPress={() => router.push('/(app)/support')}
-              >
-                <View style={styles.quickActionCircle}>
-                  <Ionicons name="help-circle-outline" size={26} color={THEME.gold} />
-                </View>
-                <Text style={styles.quickActionLabel}>Support</Text>
-              </ApplePressable>
+              <View style={styles.quickGridRow}>
+                <ApplePressable
+                  style={styles.quickTile}
+                  activeScale={0.95}
+                  onPress={() => router.push('/(app)/profile')}
+                >
+                  <Ionicons name="person-outline" size={21} color={THEME.gold} />
+                  <Text style={styles.quickTileLabel}>Profile</Text>
+                </ApplePressable>
+
+                <ApplePressable
+                  style={styles.quickTile}
+                  activeScale={0.95}
+                  onPress={() => router.push('/(app)/support')}
+                >
+                  <Ionicons name="help-circle-outline" size={22} color={THEME.gold} />
+                  <Text style={styles.quickTileLabel}>Support</Text>
+                </ApplePressable>
+              </View>
             </View>
           </LiquidEntrance>
 
-          {/* Subscription & Recent Activity Cards */}
+          {/* Subscription Row + Recent Feed */}
           <LiquidEntrance delay={140} distance={18}>
             <View style={styles.sectionPad}>
               <ApplePressable
                 onPress={() => router.push('/(app)/subscriptions')}
                 activeScale={0.97}
-                style={styles.rowCard}
+                style={styles.subscriptionCard}
               >
                 <View style={styles.rowCardLeft}>
-                  <View style={styles.rowCardIconBox}>
-                    <Ionicons name="card-outline" size={22} color={THEME.gold} />
-                  </View>
-                  <View>
-                    <Text style={styles.rowCardTitle}>Subscription</Text>
-                    <Text style={styles.rowCardSub}>
-                      {user?.subscription?.planName || (user?.isPremium ? 'Premium Active' : 'Manage plan & QR limits')}
-                    </Text>
-                  </View>
+                  <Ionicons name="card-outline" size={22} color={THEME.gold} />
+                  <Text style={styles.subscriptionCardTitle}>Subscription</Text>
                 </View>
-                <Ionicons name="chevron-forward" size={20} color={THEME.textSecondary} />
+                <Ionicons name="chevron-forward" size={19} color={THEME.textSecondary} />
               </ApplePressable>
 
-              <ApplePressable
-                onPress={() => router.push('/(app)/inbox')}
-                activeScale={0.97}
-                style={styles.rowCard}
-              >
-                <View style={styles.rowCardLeft}>
-                  <View style={styles.rowCardIconBox}>
-                    <Ionicons name={recentActivity.icon} size={20} color={THEME.gold} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.activityEyebrow}>RECENT ACTIVITY</Text>
-                    <Text style={styles.rowCardTitle} numberOfLines={1}>{recentActivity.title}</Text>
-                    <Text style={styles.rowCardSub} numberOfLines={1}>{recentActivity.subtitle}</Text>
-                  </View>
-                </View>
-                <Ionicons name="chevron-forward" size={20} color={THEME.textSecondary} />
-              </ApplePressable>
+              <View style={styles.recentHeaderRow}>
+                <Text style={styles.recentSectionTitle}>Recent</Text>
+                <ApplePressable onPress={() => router.push('/(app)/inbox')} activeScale={0.95}>
+                  <Text style={styles.viewAllLink}>View all</Text>
+                </ApplePressable>
+              </View>
+
+              <View style={styles.recentList}>
+                {recentActivities.map((item, idx) => (
+                  <ApplePressable
+                    key={`${item.title}-${idx}`}
+                    onPress={() => router.push('/(app)/inbox')}
+                    activeScale={0.97}
+                    style={styles.recentItemCard}
+                  >
+                    <View style={styles.recentIconCircle}>
+                      <Ionicons name={item.icon} size={18} color={THEME.gold} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.rowCardTitle} numberOfLines={1}>{item.title}</Text>
+                      <Text style={styles.rowCardSub} numberOfLines={1}>{item.subtitle}</Text>
+                    </View>
+                  </ApplePressable>
+                ))}
+              </View>
             </View>
           </LiquidEntrance>
         </ScrollView>
@@ -492,80 +518,115 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
 
-  quickActionsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
+  quickGrid: {
     paddingHorizontal: 22,
-    marginBottom: 28,
+    gap: 12,
+    marginTop: 22,
+    marginBottom: 14,
   },
-  quickActionItem: {
-    alignItems: 'center',
-    gap: 10,
+  quickGridRow: {
+    flexDirection: 'row',
+    gap: 12,
   },
-  quickActionCircle: {
-    width: 68,
-    height: 68,
-    borderRadius: 34,
+  quickTile: {
+    flex: 1,
     backgroundColor: THEME.surface,
+    borderRadius: 20,
+    paddingHorizontal: 18,
+    paddingVertical: 18,
     borderWidth: 1,
     borderColor: THEME.goldBorder,
-    justifyContent: 'center',
-    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
     ...CARD_SHADOW,
   },
-  quickActionLabel: {
+  quickTileLabel: {
     color: THEME.textPrimary,
-    fontSize: 13.5,
-    fontWeight: '600',
+    fontSize: 15.5,
+    fontWeight: '700',
   },
 
   sectionPad: {
     paddingHorizontal: 22,
     gap: 14,
   },
-  rowCard: {
+  subscriptionCard: {
     backgroundColor: THEME.surface,
     borderRadius: 20,
-    padding: 18,
+    paddingHorizontal: 18,
+    paddingVertical: 18,
     borderWidth: 1,
     borderColor: THEME.goldBorder,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    marginBottom: 8,
     ...CARD_SHADOW,
   },
-  rowCardLeft: {
+  subscriptionCardTitle: {
+    color: THEME.textPrimary,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  recentHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+    marginBottom: 2,
+  },
+  recentSectionTitle: {
+    fontFamily: THEME.serifFont,
+    fontSize: 22,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+  },
+  viewAllLink: {
+    color: THEME.gold,
+    fontSize: 13.5,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+  },
+  recentList: {
+    gap: 10,
+  },
+  recentItemCard: {
+    backgroundColor: THEME.surface,
+    borderRadius: 18,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-    flex: 1,
-    paddingRight: 10,
+    ...CARD_SHADOW,
   },
-  rowCardIconBox: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
+  recentIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: THEME.goldTint,
     borderWidth: 1,
     borderColor: THEME.goldBorder,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  activityEyebrow: {
-    color: THEME.goldDark,
-    fontSize: 10.5,
-    fontWeight: '700',
-    letterSpacing: 1.4,
-    marginBottom: 2,
+  rowCardLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+    paddingRight: 10,
   },
   rowCardTitle: {
     color: THEME.textPrimary,
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
   },
   rowCardSub: {
     color: THEME.textSecondary,
-    fontSize: 12.5,
+    fontSize: 13,
     marginTop: 2,
   },
 

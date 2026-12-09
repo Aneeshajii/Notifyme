@@ -22,75 +22,64 @@ interface TagCardItemProps {
   onSelect: (tag: any) => void;
 }
 
-const TagCardItem = memo(({ tag, index, onSelect }: TagCardItemProps) => {
-  const isGold = index % 2 === 0;
+const TagCardItem = memo(({ tag, onSelect }: TagCardItemProps) => {
   const statusLabel = tag.status === 'deleted' ? 'Deleted' : (tag.isActive ? 'Active' : 'Paused');
-
-  const cardInner = (
-    <>
-      <View style={styles.cardTopRow}>
-        <View style={{ flex: 1, paddingRight: 16 }}>
-          <Text style={[styles.tagName, { color: isGold ? THEME.inkOnGold : THEME.textPrimary }]} numberOfLines={1}>
-            {tag.name}
-          </Text>
-
-          <View
-            style={[
-              styles.statusBadge,
-              isGold
-                ? { backgroundColor: THEME.inkOnGold }
-                : { backgroundColor: tag.isActive ? THEME.goldTintStrong : THEME.surfaceElevated, borderWidth: 1, borderColor: tag.isActive ? THEME.goldBorderStrong : THEME.borderSubtle },
-            ]}
-          >
-            <View
-              style={[
-                styles.statusDot,
-                { backgroundColor: tag.isActive ? THEME.gold : THEME.textSecondary },
-              ]}
-            />
-            <Text
-              style={[
-                styles.statusText,
-                { color: isGold ? THEME.gold : (tag.isActive ? THEME.gold : THEME.textSecondary) },
-              ]}
-            >
-              {statusLabel}
-            </Text>
-          </View>
-        </View>
-
-        <View style={[styles.qrIconWrap, isGold ? styles.qrIconWrapGold : styles.qrIconWrapDark]}>
-          <Ionicons name="qr-code-outline" size={44} color={isGold ? THEME.inkOnGold : THEME.gold} />
-        </View>
-      </View>
-
-      {!tag.isActive && !!tag.adminReason && (
-        <View style={styles.adminReasonBox}>
-          <Text style={styles.adminReasonTitle}>Notice from Admin</Text>
-          <Text style={styles.adminReasonText}>{tag.adminReason}</Text>
-        </View>
-      )}
-
-      <View style={styles.cardFooterRow}>
-        <Text style={[styles.manageHint, { color: isGold ? THEME.inkMutedOnGold : THEME.textSecondary }]}>
-          Tap to view QR & share
-        </Text>
-        <View style={[styles.morePill, isGold ? styles.morePillGold : styles.morePillDark]}>
-          <Ionicons name="ellipsis-horizontal" size={16} color={isGold ? THEME.inkOnGold : THEME.gold} />
-        </View>
-      </View>
-    </>
-  );
 
   return (
     <ApplePressable activeScale={0.97} onPress={() => onSelect(tag)} style={styles.cardWrap}>
-      {isGold ? (
-        <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0.05, y: 0 }} end={{ x: 1, y: 1 }} style={styles.tagCardGold}>
-          {cardInner}
-        </LinearGradient>
-      ) : (
-        <View style={styles.tagCardDark}>{cardInner}</View>
-      )}
+      <View style={styles.tagCardDark}>
+        <View style={styles.cardMainRow}>
+          <View style={styles.qrThumbWrap}>
+            <QRCode
+              value={`${SCANNER_BASE}/${tag.id}`}
+              size={76}
+              color="#0B0B0E"
+              backgroundColor="#FFFFFF"
+            />
+          </View>
+
+          <View style={styles.tagInfoCol}>
+            <Text style={[styles.tagName, { color: THEME.textPrimary }]} numberOfLines={1}>
+              {tag.name}
+            </Text>
+
+            <View
+              style={[
+                styles.statusBadge,
+                tag.isActive
+                  ? {
+                      backgroundColor: THEME.goldTintStrong,
+                      borderWidth: 1,
+                      borderColor: THEME.goldBorder,
+                    }
+                  : {
+                      backgroundColor: THEME.surfaceElevated,
+                      borderWidth: 1,
+                      borderColor: THEME.borderSubtle,
+                    },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.statusText,
+                  { color: tag.isActive ? THEME.gold : THEME.textSecondary },
+                ]}
+              >
+                {statusLabel}
+              </Text>
+            </View>
+          </View>
+
+          <Text style={styles.clickToViewText}>{'click to\nview'}</Text>
+        </View>
+
+        {!tag.isActive && !!tag.adminReason && (
+          <View style={styles.adminReasonBox}>
+            <Text style={styles.adminReasonTitle}>Notice from Admin</Text>
+            <Text style={styles.adminReasonText}>{tag.adminReason}</Text>
+          </View>
+        )}
+      </View>
     </ApplePressable>
   );
 });
@@ -218,9 +207,6 @@ export default function TagsScreen() {
             {isLimitReached && (
               <Text style={styles.limitSubtitle}>Plan limit reached ({tags.length}/{maxAllowed})</Text>
             )}
-          </View>
-          <View style={styles.countPill}>
-            <Text style={styles.countPillText}>{tags.length} {tags.length === 1 ? 'Tag' : 'Tags'}</Text>
           </View>
         </View>
 
@@ -437,81 +423,50 @@ const styles = StyleSheet.create({
   emptySubtitle: { fontSize: 14.5, color: THEME.textSecondary, textAlign: 'center', lineHeight: 21, paddingHorizontal: 20 },
 
   cardWrap: { marginBottom: 16 },
-  tagCardGold: {
-    borderRadius: 24,
-    padding: 22,
-    ...GOLD_GLOW_SHADOW,
-  },
   tagCardDark: {
     backgroundColor: THEME.surface,
     borderRadius: 24,
-    padding: 22,
+    padding: 18,
     borderWidth: 1,
     borderColor: THEME.goldBorder,
     ...CARD_SHADOW,
   },
-  cardTopRow: {
+  cardMainRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+  },
+  qrThumbWrap: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 7,
+    marginRight: 16,
+  },
+  tagInfoCol: {
+    flex: 1,
+    justifyContent: 'center',
+    paddingRight: 8,
   },
   tagName: {
     fontFamily: THEME.serifFont,
-    fontSize: 26,
+    fontSize: 22,
     fontWeight: '700',
     letterSpacing: -0.3,
   },
   statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 100,
-    alignSelf: 'flex-start',
-    marginTop: 10,
-  },
-  statusDot: { width: 6, height: 6, borderRadius: 3 },
-  statusText: { fontSize: 12, fontWeight: '700' },
-
-  qrIconWrap: {
-    width: 68,
-    height: 68,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  qrIconWrapGold: {
-    backgroundColor: 'rgba(11, 11, 14, 0.08)',
-  },
-  qrIconWrapDark: {
-    backgroundColor: THEME.surfaceElevated,
-    borderWidth: 1,
-    borderColor: THEME.goldBorder,
-  },
-
-  cardFooterRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 18,
-    paddingTop: 14,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(128, 128, 128, 0.14)',
-  },
-  manageHint: { fontSize: 12.5, fontWeight: '600' },
-  morePill: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 14,
     paddingVertical: 4,
     borderRadius: 100,
+    alignSelf: 'flex-start',
+    marginTop: 8,
   },
-  morePillGold: {
-    backgroundColor: 'rgba(11, 11, 14, 0.12)',
-  },
-  morePillDark: {
-    backgroundColor: THEME.goldTint,
-    borderWidth: 1,
-    borderColor: THEME.goldBorder,
+  statusText: { fontSize: 12.5, fontWeight: '700' },
+  clickToViewText: {
+    color: THEME.textSecondary,
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 17,
+    textAlign: 'center',
+    paddingLeft: 6,
   },
 
   adminReasonBox: {
