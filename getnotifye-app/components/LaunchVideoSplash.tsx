@@ -1,5 +1,11 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { Animated, Easing, Platform, StyleSheet, View } from 'react-native';
+import { AppState, DeviceEventEmitter, Platform, StyleSheet, View } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import * as SplashScreen from 'expo-splash-screen';
 import { NavigationBar } from 'expo-navigation-bar';
@@ -7,7 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 
 const LAUNCH_VIDEO_SOURCE = require('../assets/launch-reveal.mp4');
 
-// Guarantees the launch animation plays only once per cold app process launch.
+// Guarantees the intro reveal plays only once per cold process launch.
 let hasCompletedLaunchAnimationThisProcess = false;
 
 export const hasLaunchAnimationFinished = () => hasCompletedLaunchAnimationThisProcess;
@@ -23,9 +29,14 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
   const [videoDetached, setVideoDetached] = useState(false);
   const [isFadingOut, setIsFadingOut] = useState(false);
 
-  const opacity = useRef(new Animated.Value(1)).current;
+  const opacity = useSharedValue(1);
   const playbackStartedRef = useRef(false);
   const finishingRef = useRef(false);
+  const fadeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const overlayAnimStyle = useAnimatedStyle(() => ({
+    opacity: opacity.get(),
+  }));
 
   const restoreSystemBars = useCallback(() => {
     if (Platform.OS === 'android') {
@@ -42,6 +53,11 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
     } catch {}
   }, []);
 
+  const notifyFinished = useCallback(() => {
+    DeviceEventEmitter.emit('launch-splash-finished');
+    onFinish();
+  }, [onFinish]);
+
   const completeAndUnmount = useCallback((immediate = false) => {
     if (finishingRef.current) return;
     finishingRef.current = true;
@@ -53,45 +69,39 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
     if (immediate) {
       setVideoDetached(true);
       setDismissed(true);
-      onFinish();
+      notifyFinished();
       return;
     }
 
-    // Detach SurfaceView onto pure #000000 backdrop first so the Android hardware overlay
-    // never punches a black hole or flickers during the smooth fade-out into the app.
+    // Detach VideoView surface onto pure #000000 backdrop right before fade-out so Android
+    // SurfaceView overlays never punch a hole or flicker over the hydrated home screen below.
     setVideoDetached(true);
     setIsFadingOut(true);
 
     requestAnimationFrame(() => {
-      Animated.timing(opacity, {
-        toValue: 0,
-        duration: 420,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }).start(() => {
+      opacity.set(withTiming(0, { duration: 460, easing: Easing.out(Easing.cubic) }));
+      fadeTimerRef.current = setTimeout(() => {
         setDismissed(true);
-        onFinish();
-      });
+        notifyFinished();
+      }, 470);
     });
-  }, [hideNativeSplashSafely, onFinish, opacity, restoreSystemBars]);
+  }, [hideNativeSplashSafely, notifyFinished, opacity, restoreSystemBars]);
+
+  useEffect(() => {
+    return () => {
+      if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
+    };
+  }, []);
 
   const player = useVideoPlayer(LAUNCH_VIDEO_SOURCE, (instance) => {
     instance.loop = false;
-    instance.muted = true;
-    instance.volume = 0;
+    instance.muted = false;
+    instance.volume = 1;
     instance.audioMixingMode = 'mixWithOthers';
     if (!hasCompletedLaunchAnimationThisProcess && !forceSkip) {
       instance.play();
     }
   });
-
-  // Ensure sound stays strictly muted throughout playback
-  useEffect(() => {
-    try {
-      player.muted = true;
-      player.volume = 0;
-    } catch {}
-  }, [player]);
 
   // Hide Android system navigation bar cleanly during fullscreen launch video
   useEffect(() => {
@@ -110,20 +120,19 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
   useEffect(() => {
     if (forceSkip && !finishingRef.current) {
       try {
-        player.muted = true;
         player.pause();
       } catch {}
       completeAndUnmount(true);
     }
   }, [forceSkip, player, completeAndUnmount]);
 
-  // Promptly reveal the video container once mounted so Android SurfaceView renders cleanly
+  // Manage playback completion, app background transitions, and error watchdogs
   useEffect(() => {
     if (dismissed || forceSkip) return;
 
     const revealTimer = setTimeout(() => {
       hideNativeSplashSafely();
-    }, 180);
+    }, 150);
 
     const endSub = player.addListener('playToEnd', () => {
       completeAndUnmount(false);
@@ -139,8 +148,6 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
     const statusSub = player.addListener('statusChange', ({ status }) => {
       if (status === 'readyToPlay') {
         try {
-          player.muted = true;
-          player.volume = 0;
           if (!player.playing && !finishingRef.current) {
             player.play();
           }
@@ -151,23 +158,34 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
       }
     });
 
-    // If video playback never starts after 4.5s (corrupted decoder / constrained device), fall back cleanly
+    // Resume or cleanly finish if user backgrounds & reopens mid-intro
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'background' && playbackStartedRef.current && !finishingRef.current) {
+        try {
+          player.pause();
+        } catch {}
+        completeAndUnmount(true);
+      }
+    });
+
+    // If video playback never starts after 3.5s (corrupted decoder / constrained ROM), fail open gracefully
     const startupWatchdog = setTimeout(() => {
       if (!playbackStartedRef.current && !player.playing) {
-        completeAndUnmount(false);
+        completeAndUnmount(true);
       }
-    }, 4500);
+    }, 3500);
 
-    // Hard safety cap (~7s video + startup slack) in case playToEnd misses on an OEM ROM
+    // Hard safety cap (~5.04s video + decoding slack) so playToEnd is never cut short
     const maxPlaybackWatchdog = setTimeout(() => {
       completeAndUnmount(false);
-    }, 10000);
+    }, 8500);
 
     return () => {
       clearTimeout(revealTimer);
       endSub.remove();
       playingSub.remove();
       statusSub.remove();
+      appStateSub.remove();
       clearTimeout(startupWatchdog);
       clearTimeout(maxPlaybackWatchdog);
     };
@@ -184,7 +202,7 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
 
   return (
     <Animated.View
-      style={[styles.overlay, { opacity }]}
+      style={[styles.overlay, overlayAnimStyle]}
       pointerEvents={isFadingOut ? 'none' : 'auto'}
     >
       <StatusBar hidden={true} style="light" />
@@ -220,12 +238,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  // Matches the native 16:9 (1280x720) MP4 geometry so Android FirstFrameEventGenerator
-  // validates aspect ratio accurately and never crops, stretches, or clips frames.
+  // Matches the native 9:16 (720x1280) portrait reveal video proportionally without cropping or distortion.
   videoAspectStage: {
-    width: '100%',
-    aspectRatio: 16 / 9,
+    aspectRatio: 9 / 16,
+    maxWidth: '100%',
     maxHeight: '100%',
+    height: '100%',
     backgroundColor: '#000000',
     justifyContent: 'center',
     alignItems: 'center',

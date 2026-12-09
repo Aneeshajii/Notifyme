@@ -1,11 +1,40 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { DeviceEventEmitter, AppState } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { io, Socket } from 'socket.io-client';
 import api from '../services/api';
 import { SOCKET_URL } from '../constants/config';
 import * as Notifications from 'expo-notifications';
 import { registerForPushNotificationsAsync, unregisterPushTokenAsync, setAppCallActiveState, getCurrentPushToken } from '../services/notifications';
+
+const SESSION_SNAPSHOT_KEY = 'getnotifye_session_snapshot_v1';
+
+interface CachedSessionSnapshot {
+  user: User;
+  tags: any[];
+  messages: any[];
+  cachedAt: number;
+}
+
+const persistSessionSnapshot = async (userData: User | null, tagsData: any[], messagesData: any[]) => {
+  if (!userData?.id) return;
+  try {
+    const payload: CachedSessionSnapshot = {
+      user: userData,
+      tags: Array.isArray(tagsData) ? tagsData : [],
+      messages: Array.isArray(messagesData) ? messagesData.slice(0, 60) : [],
+      cachedAt: Date.now(),
+    };
+    await AsyncStorage.setItem(SESSION_SNAPSHOT_KEY, JSON.stringify(payload));
+  } catch {}
+};
+
+const clearSessionSnapshot = async () => {
+  try {
+    await AsyncStorage.removeItem(SESSION_SNAPSHOT_KEY);
+  } catch {}
+};
 
 export type CallVisualState =
   | 'idle'
@@ -266,43 +295,94 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         api.get(`/tags/user/${userId}`),
         api.get(`/messages/user/${userId}`),
       ]);
-      setTags(tagsRes.data || []);
-      setMessages(msgsRes.data || []);
+      const nextTags = tagsRes.data || [];
+      const nextMsgs = msgsRes.data || [];
+      setTags(nextTags);
+      setMessages(nextMsgs);
+      if (userRef.current?.id === userId) {
+        persistSessionSnapshot(userRef.current, nextTags, nextMsgs);
+      }
     } catch (e) {
       console.error('Failed to fetch tags/messages', e);
     }
   }, []);
 
-  // Check saved session on app start
+  // Check saved session on app start with instant cached hydration so the home screen
+  // renders simultaneously behind the launch reveal video without post-splash wait.
   useEffect(() => {
+    let mounted = true;
     const checkSession = async () => {
       try {
-        const token = await SecureStore.getItemAsync('userToken');
-        if (token) {
-          const res = await api.get('/auth/me');
-          setUser(res.data);
-          setIsAuthenticated(true);
-          await fetchTagsAndMessages(res.data.id);
+        const [token, rawSnapshot] = await Promise.all([
+          SecureStore.getItemAsync('userToken'),
+          AsyncStorage.getItem(SESSION_SNAPSHOT_KEY).catch(() => null),
+        ]);
+
+        if (!token) {
+          clearSessionSnapshot();
+          if (mounted) {
+            setIsAuthenticated(false);
+            setIsLoading(false);
+          }
+          return;
+        }
+
+        let hydratedFromCache = false;
+        if (rawSnapshot) {
+          try {
+            const parsed = JSON.parse(rawSnapshot) as CachedSessionSnapshot;
+            if (parsed?.user?.id && mounted) {
+              hydratedFromCache = true;
+              setUser(parsed.user);
+              setTags(Array.isArray(parsed.tags) ? parsed.tags : []);
+              setMessages(Array.isArray(parsed.messages) ? parsed.messages : []);
+              setIsAuthenticated(true);
+              setIsLoading(false);
+              connectSocket(parsed.user.id, token);
+              registerForPushNotificationsAsync().catch(() => {});
+            }
+          } catch {}
+        }
+
+        // Refresh authoritative user, tags, and messages in parallel while splash plays
+        const res = await api.get('/auth/me');
+        if (!mounted) return;
+        setUser(res.data);
+        userRef.current = res.data;
+        setIsAuthenticated(true);
+        if (!hydratedFromCache) {
+          setIsLoading(false);
           connectSocket(res.data.id, token);
           registerForPushNotificationsAsync().catch(() => {});
         }
+        await fetchTagsAndMessages(res.data.id);
       } catch (err: any) {
         const status = err?.response?.status;
         if (status === 401 || status === 403) {
-          await SecureStore.deleteItemAsync('userToken');
-          await SecureStore.deleteItemAsync('refreshToken');
-          setUser(null);
-          setIsAuthenticated(false);
+          await Promise.all([
+            SecureStore.deleteItemAsync('userToken'),
+            SecureStore.deleteItemAsync('refreshToken'),
+            clearSessionSnapshot(),
+          ]).catch(() => {});
+          if (mounted) {
+            setUser(null);
+            setTags([]);
+            setMessages([]);
+            setIsAuthenticated(false);
+          }
         } else {
-          console.warn('[Auth] Session check failed due to network error; preserving stored tokens.');
+          console.warn('[Auth] Session check failed due to network error; preserving stored session.');
         }
       } finally {
-        setIsLoading(false);
+        if (mounted) {
+          setIsLoading(false);
+        }
       }
     };
     checkSession();
     const sessionSub = DeviceEventEmitter.addListener('session-expired', () => {
       clearPendingCallReset();
+      clearSessionSnapshot();
       if (socketRef.current) {
         socketRef.current.emit('leave-owner-room', { userId: userRef.current?.id });
         socketRef.current.disconnect();
@@ -335,6 +415,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     return () => {
+      mounted = false;
       sessionSub.remove();
       appStateSub.remove();
       socketRef.current?.disconnect();
@@ -355,6 +436,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (typeof res.data.refreshToken === 'string') {
       await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
     }
+    userRef.current = res.data.user;
     setUser(res.data.user);
     setIsAuthenticated(true);
     if (res.data.user?.id) {
@@ -375,6 +457,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (typeof res.data.refreshToken === 'string') {
       await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
     }
+    userRef.current = res.data.user;
     setUser(res.data.user);
     setIsAuthenticated(true);
     if (res.data.user?.id) {
@@ -395,6 +478,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (typeof res.data.refreshToken === 'string') {
       await SecureStore.setItemAsync('refreshToken', res.data.refreshToken);
     }
+    userRef.current = res.data.user;
     setUser(res.data.user);
     setIsAuthenticated(true);
     if (res.data.user?.id) {
@@ -411,6 +495,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (typeof refreshToken === 'string' && refreshToken) {
       await SecureStore.setItemAsync('refreshToken', refreshToken);
     }
+    userRef.current = userData;
     setUser(userData);
     setIsAuthenticated(true);
     if (userData?.id) {
@@ -428,6 +513,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await unregisterPushTokenAsync().catch(() => {});
     await SecureStore.deleteItemAsync('userToken');
     await SecureStore.deleteItemAsync('refreshToken');
+    await clearSessionSnapshot();
     if (socketRef.current) {
       if (prevUserId) socketRef.current.emit('leave-owner-room', { userId: prevUserId });
       socketRef.current.disconnect();
@@ -448,6 +534,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (!currentUser) return;
     try {
       const res = await api.get('/auth/me');
+      userRef.current = res.data;
       setUser(res.data);
       await fetchTagsAndMessages(res.data.id);
     } catch (e) {

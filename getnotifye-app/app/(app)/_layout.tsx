@@ -13,6 +13,7 @@ import { MobileDeliveryAddressModal } from '../../components/MobileDeliveryAddre
 import { AIAssistantModal } from '../../components/AIAssistantModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { THEME } from '../../constants/theme';
+import { hasLaunchAnimationFinished } from '../../components/LaunchVideoSplash';
 import {
   startNativeIncomingRingtone,
   stopNativeIncomingRingtone,
@@ -43,6 +44,15 @@ export default function AppLayout() {
   const [isSpeakerOn, setIsSpeakerOn] = useState(false);
   const [isAIOpen, setIsAIOpen] = useState(false);
   const [showCallReliabilityModal, setShowCallReliabilityModal] = useState(false);
+  const [isSplashDone, setIsSplashDone] = useState(() => hasLaunchAnimationFinished());
+
+  useEffect(() => {
+    if (isSplashDone) return;
+    const sub = DeviceEventEmitter.addListener('launch-splash-finished', () => {
+      setIsSplashDone(true);
+    });
+    return () => sub.remove();
+  }, [isSplashDone]);
   const audioEngineRef = useRef<WebRTCAudioEngineRef>(null);
   const incomingCallRef = useRef<any>(null);
   const socketRef = useRef<any>(null);
@@ -572,7 +582,7 @@ export default function AppLayout() {
       <Stack.Screen name="legal" />
     </Stack>
 
-    {announcements.length > 0 && (() => {
+    {isSplashDone && announcements.length > 0 && (() => {
       const announcement = announcements[0];
       return (
         <Modal key={announcement.id} visible={true} animationType="fade" transparent={true}>
@@ -599,9 +609,9 @@ export default function AppLayout() {
       );
     })()}
 
-    {/* Android Call Reliability Onboarding Modal (POST_NOTIFICATIONS, Android 14+ FSI, Battery, OEM Autostart) */}
+    {/* Android Call Reliability Onboarding Modal (deferred cleanly until launch intro completes) */}
     <CallReliabilityModal
-      visible={showCallReliabilityModal}
+      visible={isSplashDone && showCallReliabilityModal}
       onClose={() => {
         setShowCallReliabilityModal(false);
         AsyncStorage.setItem('getnotifye_call_reliability_prompted_v1', '1').catch(() => {});
@@ -637,7 +647,7 @@ export default function AppLayout() {
 
     {/* Mandatory Delivery Address Collection for Physical QR Subscriptions */}
     <MobileDeliveryAddressModal
-      visible={Boolean(user?.requiresDeliveryAddress)}
+      visible={isSplashDone && Boolean(user?.requiresDeliveryAddress)}
       onSuccess={() => {
         refreshUserData();
       }}
