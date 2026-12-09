@@ -471,15 +471,28 @@ function RootLayoutNav() {
       screenOptions={{
         headerShown: false,
         contentStyle: { backgroundColor: '#0B0B0E' },
-        animation: Platform.OS === 'ios' ? 'default' : 'ios_from_right',
-        animationDuration: 300,
-        gestureEnabled: true,
-        gestureDirection: 'horizontal',
-        fullScreenGestureEnabled: true,
+        animation: 'fade',
+        animationDuration: 220,
+        gestureEnabled: false,
       }}
     >
-      <Stack.Screen name="(auth)" options={{ headerShown: false }} />
-      <Stack.Screen name="(app)" options={{ headerShown: false }} />
+      <Stack.Screen name="index" options={{ headerShown: false, animation: 'none' }} />
+      <Stack.Screen
+        name="(auth)"
+        options={{
+          headerShown: false,
+          animation: 'fade',
+          animationTypeForReplace: 'pop',
+        }}
+      />
+      <Stack.Screen
+        name="(app)"
+        options={{
+          headerShown: false,
+          animation: 'fade',
+          animationTypeForReplace: 'push',
+        }}
+      />
     </Stack>
   );
 }
