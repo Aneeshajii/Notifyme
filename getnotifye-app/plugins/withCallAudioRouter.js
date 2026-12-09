@@ -137,6 +137,8 @@ object IncomingCallRingtoneManager {
 
   @Volatile
   private var pendingCallMemoryJson: String? = null
+  private val ringLock = Any()
+
   @Volatile
   private var pendingCallMemoryTs: Long = 0L
 
@@ -344,7 +346,7 @@ object IncomingCallRingtoneManager {
     }
   }
 
-  private fun acquireRingCpuWakeLock(context: Context, durationMs: Long = 50000L) {
+  fun acquireRingCpuWakeLock(context: Context, durationMs: Long = 50000L) {
     try {
       val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
       if (ringCpuWakeLock == null) {
@@ -411,12 +413,13 @@ object IncomingCallRingtoneManager {
     }
   }
 
+  /** Starts MediaPlayer + vibration synchronously on the calling thread (used inside FCM onMessageReceived when screen is off). */
   fun startRingingNow(context: Context, callId: String = "") {
-    startRinging(context, callId)
+    startRingingOnMain(context.applicationContext, callId)
   }
 
   @Suppress("DEPRECATION")
-  private fun startRingingOnMain(appCtx: Context, callId: String) {
+  private fun startRingingOnMain(appCtx: Context, callId: String) = synchronized(ringLock) {
     // Duplicate-ring guard: never restart ringtone if already ringing for the same callId
     if (isRingingNow && callId.isNotEmpty() && activeRingingCallId == callId) {
       return
@@ -488,10 +491,12 @@ object IncomingCallRingtoneManager {
       }
     } catch (_: Throwable) {}
 
-    autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
-    val stopTask = Runnable { stopRinging(appCtx) }
-    autoStopRunnable = stopTask
-    mainHandler.postDelayed(stopTask, 45000L)
+    mainHandler.post {
+      autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
+      val stopTask = Runnable { stopRinging(appCtx) }
+      autoStopRunnable = stopTask
+      mainHandler.postDelayed(stopTask, 45000L)
+    }
   }
 
   @Suppress("DEPRECATION")
@@ -527,40 +532,33 @@ object IncomingCallRingtoneManager {
     abandonRingtoneAudioFocus(context)
   }
 
-  fun stopRinging(context: Context, expectedCallId: String? = null) {
+  fun stopRinging(context: Context, expectedCallId: String? = null) = synchronized(ringLock) {
     val appCtx = context.applicationContext
-    val stopBlock = {
-      val activeMatches = expectedCallId.isNullOrBlank() ||
-        ((activeRingingCallId.isNullOrBlank() || activeRingingCallId == expectedCallId) &&
-         (postedNotificationCallId.isNullOrBlank() || postedNotificationCallId == expectedCallId))
-      if (activeMatches) {
-        isRingingNow = false
-        activeRingingCallId = null
-        postedNotificationCallId = null
-        stopMediaOnly(appCtx)
-        IncomingCallRingingService.stop(appCtx)
-        try {
-          val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-          nm?.cancel(NOTIFICATION_ID)
-        } catch (_: Throwable) {}
-        try {
-          if (screenWakeLock?.isHeld == true) {
-            screenWakeLock?.release()
-          }
-        } catch (_: Throwable) {}
-        screenWakeLock = null
-        try {
-          if (ringCpuWakeLock?.isHeld == true) {
-            ringCpuWakeLock?.release()
-          }
-        } catch (_: Throwable) {}
-        ringCpuWakeLock = null
-      }
-    }
-    if (Looper.myLooper() == Looper.getMainLooper()) {
-      stopBlock()
-    } else {
-      mainHandler.post(stopBlock)
+    val activeMatches = expectedCallId.isNullOrBlank() ||
+      ((activeRingingCallId.isNullOrBlank() || activeRingingCallId == expectedCallId) &&
+       (postedNotificationCallId.isNullOrBlank() || postedNotificationCallId == expectedCallId))
+    if (activeMatches) {
+      isRingingNow = false
+      activeRingingCallId = null
+      postedNotificationCallId = null
+      stopMediaOnly(appCtx)
+      IncomingCallRingingService.stop(appCtx)
+      try {
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.cancel(NOTIFICATION_ID)
+      } catch (_: Throwable) {}
+      try {
+        if (screenWakeLock?.isHeld == true) {
+          screenWakeLock?.release()
+        }
+      } catch (_: Throwable) {}
+      screenWakeLock = null
+      try {
+        if (ringCpuWakeLock?.isHeld == true) {
+          ringCpuWakeLock?.release()
+        }
+      } catch (_: Throwable) {}
+      ringCpuWakeLock = null
     }
   }
 
@@ -1062,7 +1060,9 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
           return
         }
 
-        // 1. Mark notification posted, persist minimized pending call, and wake screen
+        // 1. Acquire CPU wake lock & wake screen immediately so Android Doze cannot stall ringtone or service startup
+        IncomingCallRingtoneManager.acquireRingCpuWakeLock(applicationContext, 50000L)
+        IncomingCallRingtoneManager.wakeScreen(applicationContext, 15000L)
         IncomingCallRingtoneManager.markNotificationPosted(callId)
         val nativePayload = JSONObject().apply {
           put("callId", callId)
@@ -1075,11 +1075,10 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
           put("action", "RING")
         }
         IncomingCallRingtoneManager.setPendingCall(applicationContext, nativePayload)
-        IncomingCallRingtoneManager.wakeScreen(applicationContext, 15000L)
 
-        // 2. Start Option A short-lived ringing foreground service (keeps CPU & MediaPlayer unfrozen on locked screen).
-        // Fall back directly to NotificationManager.notify + startRinging if startForegroundService throws on restricted OEMs.
-        val fgsStarted = IncomingCallRingingService.start(
+        // 2. Post full-screen CallStyle notification & start ringtone IMMEDIATELY on push arrival
+        // (avoids waiting for startForegroundService binder scheduling while screen is locked).
+        val notification = IncomingCallRingtoneManager.buildIncomingCallNotification(
           applicationContext,
           callId,
           callerId,
@@ -1090,24 +1089,24 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
           declineRef,
           expiresAt
         )
-        if (!fgsStarted) {
-          val notification = IncomingCallRingtoneManager.buildIncomingCallNotification(
-            applicationContext,
-            callId,
-            callerId,
-            tagId,
-            tagName,
-            scannerId,
-            sessionRef,
-            declineRef,
-            expiresAt
-          )
-          val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-          nm?.notify(IncomingCallRingtoneManager.NOTIFICATION_ID, notification)
-          IncomingCallRingtoneManager.startRingingNow(applicationContext, callId)
-        }
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        nm?.notify(IncomingCallRingtoneManager.NOTIFICATION_ID, notification)
+        IncomingCallRingtoneManager.startRingingNow(applicationContext, callId)
 
-        // 3. Notify running JS immediately if app process is active
+        // 3. Also promote a short-lived ForegroundService keepalive so OEM Doze keeps CPU & MediaPlayer alive
+        IncomingCallRingingService.start(
+          applicationContext,
+          callId,
+          callerId,
+          tagId,
+          tagName,
+          scannerId,
+          sessionRef,
+          declineRef,
+          expiresAt
+        )
+
+        // 4. Notify running JS immediately if app process is active
         CallAudioRouterModule.emitNativeCallEvent(nativePayload.toString())
         return
       }

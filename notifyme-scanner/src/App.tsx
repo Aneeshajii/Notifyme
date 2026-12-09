@@ -870,11 +870,11 @@ function ScannerProfile() {
       });
     }
 
-    // Ensure TURN/ICE servers finished loading on first-time visits (capped at 1.2s)
+    // Brief grace window if TURN/ICE servers are still warming up (capped at 350ms; trickle ICE adds TURN candidates dynamically)
     if (iceServersPromiseRef.current) {
       await Promise.race([
         iceServersPromiseRef.current,
-        new Promise<void>((r) => setTimeout(r, 1200))
+        new Promise<void>((r) => setTimeout(r, 350))
       ]).catch(() => {});
     }
 

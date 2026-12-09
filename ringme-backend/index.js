@@ -840,7 +840,30 @@ io.on('connection', (socket) => {
       const { callId, callerToken } = session;
       activeCalls.set(socket.id, session);
 
-      // 2. Always emit incoming-call to the owner's socket room (cross-instance via Redis adapter)
+      // 2. Immediately fire push notification + socket emit in parallel before any optional DB reads
+      try {
+        const { sendUserPushNotification } = require('./utils/pushHelper');
+        const pushData = {
+          type: 'CALL',
+          callId,
+          tagName: tag.name,
+          sessionRef: session.sessionRef,
+          expiresAt: session.expiresAt
+        };
+
+        sendUserPushNotification(tag.ownerId, {
+          title: 'Incoming Vehicle Call',
+          body: `Someone scanned "${tag.name}" and is calling you.`,
+          data: pushData,
+          channelId: 'incoming_calls_v2',
+          priority: 'high',
+          categoryId: 'call_actions',
+          ttl: 45
+        }).catch(err => console.error('[Push Service] Call push notification error:', err));
+      } catch (pushErr) {
+        console.error('[Push Service] Push dispatch error:', pushErr);
+      }
+
       io.to(ownerIdStr).to(`user-room-${ownerIdStr}`).emit('incoming-call', {
         callId,
         sessionRef: session.sessionRef,
@@ -877,31 +900,6 @@ io.on('connection', (socket) => {
         expiresAt: session.expiresAt,
         ...(initialScannerToken ? { scannerToken: initialScannerToken } : {})
       });
-
-      // 4. Rule C: Minimized push payload (ONLY { type, callId, tagName, sessionRef, expiresAt })
-      // Never include callerId, scannerId, raw SDP, emails, phones, or credentials in push payloads.
-      try {
-        const { sendUserPushNotification } = require('./utils/pushHelper');
-        const pushData = {
-          type: 'CALL',
-          callId,
-          tagName: tag.name,
-          sessionRef: session.sessionRef,
-          expiresAt: session.expiresAt
-        };
-
-        sendUserPushNotification(tag.ownerId, {
-          title: 'Incoming Vehicle Call',
-          body: `Someone scanned "${tag.name}" and is calling you.`,
-          data: pushData,
-          channelId: 'incoming_calls_v2',
-          priority: 'high',
-          categoryId: 'call_actions',
-          ttl: 45
-        }).catch(err => console.error('[Push Service] Call push notification error:', err));
-      } catch (pushErr) {
-        console.error('[Push Service] Push dispatch error:', pushErr);
-      }
 
       // 5. Create in-app system notification in database
       prisma.notification.create({

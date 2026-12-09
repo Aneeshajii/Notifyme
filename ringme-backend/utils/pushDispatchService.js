@@ -402,8 +402,13 @@ function createPushDispatchService({
     const expoBatch = [];
     const promises = [];
 
-    for (const target of targets) {
-      const allowed = await acquireDedupe(callId, target.deviceKey, type);
+    const dedupeResults = await Promise.all(
+      targets.map((target) => acquireDedupe(callId, target.deviceKey, type))
+    );
+
+    for (let i = 0; i < targets.length; i++) {
+      const target = targets[i];
+      const allowed = dedupeResults[i];
       if (!allowed) {
         summary.deduped += 1;
         continue;
