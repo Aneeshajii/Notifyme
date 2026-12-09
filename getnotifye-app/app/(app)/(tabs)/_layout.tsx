@@ -32,7 +32,7 @@ const AppleTabButton = (props: any) => {
   const { onPress, onPressIn, onPressOut, style, children, ...rest } = props;
 
   const animStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
+    transform: [{ scale: scale.get() }],
   }));
 
   return (
@@ -47,13 +47,13 @@ const AppleTabButton = (props: any) => {
       }}
       onPressIn={(e) => {
         if (!reducedMotion) {
-          scale.value = withSpring(0.92, IOS_SPRINGS.pressDown);
+          scale.set(withSpring(0.92, IOS_SPRINGS.pressDown));
         }
         onPressIn?.(e);
       }}
       onPressOut={(e) => {
         if (!reducedMotion) {
-          scale.value = withSpring(1, IOS_SPRINGS.snappy);
+          scale.set(withSpring(1, IOS_SPRINGS.snappy));
         }
         onPressOut?.(e);
       }}

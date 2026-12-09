@@ -63,17 +63,17 @@ export const ApplePressable: React.FC<ApplePressableProps> = ({
   const opacity = useSharedValue(1);
 
   const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }],
-    opacity: opacity.value,
+    transform: [{ scale: scale.get() }],
+    opacity: opacity.get(),
   }));
 
   const handlePressIn = useCallback(() => {
     if (disabled) return;
     if (reducedMotion) {
-      opacity.value = withTiming(activeOpacity, { duration: 90 });
+      opacity.set(withTiming(activeOpacity, { duration: 90 }));
     } else {
-      scale.value = withSpring(activeScale, IOS_SPRINGS.pressDown);
-      opacity.value = withTiming(activeOpacity, { duration: 90 });
+      scale.set(withSpring(activeScale, IOS_SPRINGS.pressDown));
+      opacity.set(withTiming(activeOpacity, { duration: 90 }));
     }
 
     if (haptic && Platform.OS !== 'web') {
@@ -84,10 +84,10 @@ export const ApplePressable: React.FC<ApplePressableProps> = ({
   const handlePressOut = useCallback(() => {
     if (disabled) return;
     if (reducedMotion) {
-      opacity.value = withTiming(1, { duration: 130 });
+      opacity.set(withTiming(1, { duration: 130 }));
     } else {
-      scale.value = withSpring(1, IOS_SPRINGS.snappy);
-      opacity.value = withTiming(1, { duration: 140 });
+      scale.set(withSpring(1, IOS_SPRINGS.snappy));
+      opacity.set(withTiming(1, { duration: 140 }));
     }
   }, [disabled, reducedMotion, scale, opacity]);
 
@@ -139,21 +139,21 @@ export const LiquidScreen: React.FC<{ children: React.ReactNode; style?: StylePr
   useFocusEffect(
     useCallback(() => {
       if (reducedMotion) {
-        opacity.value = 0.85;
-        translateY.value = 0;
-        opacity.value = withTiming(1, { duration: 150 });
+        opacity.set(0.85);
+        translateY.set(0);
+        opacity.set(withTiming(1, { duration: 150 }));
         return;
       }
-      opacity.value = 0.92;
-      translateY.value = 8;
-      opacity.value = withTiming(1, { duration: 180 });
-      translateY.value = withSpring(0, IOS_SPRINGS.gentle);
+      opacity.set(0.92);
+      translateY.set(8);
+      opacity.set(withTiming(1, { duration: 180 }));
+      translateY.set(withSpring(0, IOS_SPRINGS.gentle));
     }, [reducedMotion, opacity, translateY])
   );
 
   const animatedStyle = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [{ translateY: translateY.value }],
+    opacity: opacity.get(),
+    transform: [{ translateY: translateY.get() }],
   }));
 
   return (
@@ -254,32 +254,34 @@ export const LiquidBottomSheet: React.FC<{
 
   useEffect(() => {
     if (isIOS) return;
+    let rafId: number | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     if (visible) {
-      setRenderModal(true);
-      backdropOpacity.value = withTiming(1, { duration: 180 });
-      sheetTranslateY.value = reducedMotion ? 0 : Dimensions.get('window').height * 0.55;
+      rafId = requestAnimationFrame(() => setRenderModal(true));
+      backdropOpacity.set(withTiming(1, { duration: 180 }));
+      sheetTranslateY.set(reducedMotion ? 0 : Dimensions.get('window').height * 0.55);
       if (!reducedMotion) {
-        sheetTranslateY.value = withSpring(0, IOS_SPRINGS.criticallyDamped);
+        sheetTranslateY.set(withSpring(0, IOS_SPRINGS.criticallyDamped));
       }
     } else if (renderModal) {
-      backdropOpacity.value = withTiming(0, { duration: 150 });
+      backdropOpacity.set(withTiming(0, { duration: 150 }));
       if (!reducedMotion) {
-        sheetTranslateY.value = withTiming(Dimensions.get('window').height * 0.65, { duration: 170 });
+        sheetTranslateY.set(withTiming(Dimensions.get('window').height * 0.65, { duration: 170 }));
       }
       timer = setTimeout(() => setRenderModal(false), 180);
     }
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       if (timer) clearTimeout(timer);
     };
-  }, [visible, isIOS, reducedMotion]);
+  }, [visible, isIOS, reducedMotion, renderModal, backdropOpacity, sheetTranslateY]);
 
   const backdropStyle = useAnimatedStyle(() => ({
-    opacity: backdropOpacity.value,
+    opacity: backdropOpacity.get(),
   }));
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: sheetTranslateY.value }],
+    transform: [{ translateY: sheetTranslateY.get() }],
   }));
 
   if (isIOS) {

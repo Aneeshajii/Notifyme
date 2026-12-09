@@ -757,7 +757,10 @@ function createMockRedis() {
     const notifSrc = fs.readFileSync(path.join(appRoot, 'services', 'notifications.ts'), 'utf8');
     const appJsonSrc = fs.readFileSync(path.join(appRoot, 'app.json'), 'utf8');
     const appLayoutSrc = fs.readFileSync(path.join(appRoot, 'app', '(app)', '_layout.tsx'), 'utf8');
-    const profileSrc = fs.readFileSync(path.join(appRoot, 'app', '(app)', 'profile.tsx'), 'utf8');
+    const profilePath = fs.existsSync(path.join(appRoot, 'app', '(app)', '(tabs)', 'profile.tsx'))
+      ? path.join(appRoot, 'app', '(app)', '(tabs)', 'profile.tsx')
+      : path.join(appRoot, 'app', '(app)', 'profile.tsx');
+    const profileSrc = fs.readFileSync(profilePath, 'utf8');
     const modalPath = path.join(appRoot, 'components', 'CallReliabilityModal.tsx');
 
     // Rule B: exactly one MESSAGING_EVENT service

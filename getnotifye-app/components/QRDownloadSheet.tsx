@@ -29,11 +29,11 @@ interface QRDownloadSheetProps {
   onClose: () => void;
 }
 
-const DESIGN_OPTIONS: Array<{
+const DESIGN_OPTIONS: {
   key: QRDesignVariant;
   title: string;
   subtitle: string;
-}> = [
+}[] = [
   { key: 'simple', title: 'Simple QR', subtitle: 'Clean print-ready code' },
   { key: 'premium', title: 'Premium Card', subtitle: 'Black & Gold sticker' },
   { key: 'named', title: 'Named Card', subtitle: 'With tag title on top' },
@@ -225,7 +225,7 @@ export default function QRDownloadSheet({
         <View style={styles.grabber} />
         <Text style={styles.sheetTitle}>Download QR Code</Text>
         <Text style={styles.sheetSubtitle}>
-          Choose a style for "{tag.name}" and save it as a crisp PNG image.
+          Choose a style for &ldquo;{tag.name}&rdquo; and save it as a crisp PNG image.
         </Text>
 
         {/* 3 Style Selector Pills matching web app choices */}
