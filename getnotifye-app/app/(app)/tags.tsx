@@ -10,6 +10,7 @@ import QRCode from 'react-native-qrcode-svg';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
 import { ApplePressable, LiquidScreen, LiquidBottomSheet } from '../../components/AppleMotion';
+import QRDownloadSheet from '../../components/QRDownloadSheet';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { THEME, GOLD_GRADIENT, CARD_SHADOW, GOLD_GLOW_SHADOW } from '../../constants/theme';
 
@@ -101,6 +102,7 @@ export default function TagsScreen() {
   const [newTagName, setNewTagName] = useState('');
   const [creating, setCreating] = useState(false);
   const [selectedTag, setSelectedTag] = useState<any>(null);
+  const [downloadTag, setDownloadTag] = useState<any>(null);
 
   const router = useRouter();
   const params = useLocalSearchParams<{ action?: string }>();
@@ -290,17 +292,33 @@ export default function TagsScreen() {
 
             <Text style={styles.qrHint}>Show or print this QR code. When scanned, people can message or call you safely.</Text>
 
-            <ApplePressable
-              style={styles.shareFullWrap}
-              onPress={() => {
-                if (selectedTag) handleShare(selectedTag);
-              }}
-            >
-              <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.shareFullBtn}>
-                <Ionicons name="share-outline" size={20} color={THEME.inkOnGold} />
-                <Text style={styles.shareFullBtnText}>Share QR Link</Text>
-              </LinearGradient>
-            </ApplePressable>
+            <View style={styles.modalPrimaryRow}>
+              <ApplePressable
+                style={styles.primaryHalfWrap}
+                onPress={() => {
+                  if (selectedTag) handleShare(selectedTag);
+                }}
+              >
+                <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.primaryHalfBtn}>
+                  <Ionicons name="share-outline" size={19} color={THEME.inkOnGold} />
+                  <Text style={styles.shareFullBtnText}>Share Link</Text>
+                </LinearGradient>
+              </ApplePressable>
+
+              <ApplePressable
+                style={styles.downloadModalBtn}
+                onPress={() => {
+                  const tagToDownload = selectedTag;
+                  setSelectedTag(null);
+                  if (tagToDownload) {
+                    setTimeout(() => setDownloadTag(tagToDownload), 180);
+                  }
+                }}
+              >
+                <Ionicons name="download-outline" size={19} color={THEME.gold} />
+                <Text style={styles.downloadModalBtnText}>Download QR</Text>
+              </ApplePressable>
+            </View>
 
             <View style={styles.modalSecondaryRow}>
               {selectedTag?.status !== 'deleted' && (
@@ -361,6 +379,14 @@ export default function TagsScreen() {
             </ApplePressable>
           </View>
         </LiquidBottomSheet>
+
+        {/* Download Styled QR PNG Sheet */}
+        <QRDownloadSheet
+          visible={!!downloadTag}
+          tag={downloadTag}
+          scannerBaseUrl={SCANNER_BASE}
+          onClose={() => setDownloadTag(null)}
+        />
       </LiquidScreen>
     </SafeAreaView>
   );
@@ -587,6 +613,31 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   shareFullBtnText: { color: THEME.inkOnGold, fontWeight: '700', fontSize: 15.5 },
+  modalPrimaryRow: { flexDirection: 'row', gap: 12, width: '100%', marginBottom: 12 },
+  primaryHalfWrap: { flex: 1, borderRadius: 14, overflow: 'hidden' },
+  primaryHalfBtn: {
+    borderRadius: 14,
+    paddingVertical: 15,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    gap: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  downloadModalBtn: {
+    flex: 1,
+    borderRadius: 14,
+    paddingVertical: 15,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    gap: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: THEME.goldTintStrong,
+    borderWidth: 1,
+    borderColor: THEME.goldBorderStrong,
+  },
+  downloadModalBtnText: { color: THEME.gold, fontWeight: '700', fontSize: 15 },
   modalSecondaryRow: { flexDirection: 'row', gap: 12, width: '100%', marginBottom: 12 },
   actionModalBtn: {
     flex: 1,

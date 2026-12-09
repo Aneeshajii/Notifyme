@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo, memo } from 'react';
 import {
   View, Text, StyleSheet, TouchableOpacity, FlatList,
-  TextInput, KeyboardAvoidingView, Platform, RefreshControl, Animated, Image, Linking, Modal, Alert
+  TextInput, KeyboardAvoidingView, Keyboard, LayoutAnimation, Platform, RefreshControl, Animated, Image, Linking, Modal, Alert
 } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
@@ -227,6 +227,43 @@ export default function InboxScreen() {
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
   const soundRef = useRef<any>(null);
   const flatListRef = useRef<FlatList>(null);
+  const chatBodyRef = useRef<View>(null);
+  const [androidKeyboardPadding, setAndroidKeyboardPadding] = useState(0);
+
+  // Telegram-style smooth keyboard lift inside the chat Modal across Android & iOS
+  useEffect(() => {
+    if (!selectedConv) {
+      setAndroidKeyboardPadding(0);
+      return;
+    }
+
+    if (Platform.OS === 'android') {
+      const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
+        chatBodyRef.current?.measureInWindow((_x, y, _w, h) => {
+          const containerBottom = y + h;
+          const overlap = Math.max(0, Math.round(containerBottom - e.endCoordinates.screenY));
+          LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+          setAndroidKeyboardPadding(overlap);
+          setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 80);
+        });
+      });
+      const hideSub = Keyboard.addListener('keyboardDidHide', () => {
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+        setAndroidKeyboardPadding(0);
+      });
+      return () => {
+        showSub.remove();
+        hideSub.remove();
+      };
+    }
+
+    const iosShowSub = Keyboard.addListener('keyboardWillShow', () => {
+      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 80);
+    });
+    return () => {
+      iosShowSub.remove();
+    };
+  }, [Boolean(selectedConv)]);
 
   // Unload any active audio playback when screen unmounts
   useEffect(() => {
@@ -791,58 +828,67 @@ export default function InboxScreen() {
                 <Ionicons name="ellipsis-horizontal" size={22} color={THEME.gold} />
               </ApplePressable>
             </View>
-            <KeyboardAvoidingView 
-              style={{ flex: 1 }} 
-              behavior={Platform.OS === 'ios' ? 'padding' : undefined} 
-              keyboardVerticalOffset={Platform.OS === 'ios' ? 10 : 0}
+            <View
+              ref={chatBodyRef}
+              style={{ flex: 1, paddingBottom: Platform.OS === 'android' ? androidKeyboardPadding : 0 }}
             >
-              <FlatList
-                ref={flatListRef}
-                data={convMessages}
-                keyExtractor={(item) => item.id}
-                contentContainerStyle={styles.chatContent}
-                keyboardShouldPersistTaps="handled"
-                initialNumToRender={15}
-                maxToRenderPerBatch={10}
-                windowSize={7}
-                removeClippedSubviews={Platform.OS === 'android'}
-                renderItem={({ item }) => (
-                  <MessageBubble
-                    item={item}
-                    isPlayingThisAudio={playingAudioId === item.id}
-                    onToggleAudio={togglePlayAudio}
-                  />
-                )}
-              />
-              <View style={styles.inputBar}>
-                <ApplePressable style={styles.iconBtn} onPress={recording ? stopRecording : startRecording} activeScale={0.88}>
-                  <Ionicons name="mic" size={22} color={recording ? THEME.danger : THEME.gold} />
-                </ApplePressable>
-                <ApplePressable style={styles.iconBtn} onPress={pickImage} activeScale={0.88}>
-                  <Ionicons name="image" size={22} color={THEME.gold} />
-                </ApplePressable>
-                <ApplePressable style={styles.iconBtn} onPress={shareLocation} activeScale={0.88}>
-                  <Ionicons name="location" size={22} color={THEME.gold} />
-                </ApplePressable>
-                <TextInput
-                  style={styles.chatInput}
-                  placeholder="Type a message..."
-                  placeholderTextColor={THEME.textMuted}
-                  value={replyText}
-                  onChangeText={setReplyText}
-                  multiline
-                  maxLength={1000}
+              <KeyboardAvoidingView
+                style={{ flex: 1 }}
+                enabled={Platform.OS === 'ios'}
+                behavior="padding"
+                keyboardVerticalOffset={Platform.OS === 'ios' ? 10 : 0}
+              >
+                <FlatList
+                  ref={flatListRef}
+                  data={convMessages}
+                  keyExtractor={(item) => item.id}
+                  contentContainerStyle={styles.chatContent}
+                  keyboardShouldPersistTaps="handled"
+                  initialNumToRender={15}
+                  maxToRenderPerBatch={10}
+                  windowSize={7}
+                  removeClippedSubviews={Platform.OS === 'android'}
+                  renderItem={({ item }) => (
+                    <MessageBubble
+                      item={item}
+                      isPlayingThisAudio={playingAudioId === item.id}
+                      onToggleAudio={togglePlayAudio}
+                    />
+                  )}
                 />
-                <ApplePressable
-                  style={[styles.sendBtn, !replyText.trim() && styles.sendBtnDisabled]}
-                  onPress={() => sendReply(replyText)}
-                  disabled={!replyText.trim() || sending}
-                  activeScale={0.9}
-                >
-                  <Ionicons name="arrow-up" size={18} color={!replyText.trim() ? THEME.textMuted : THEME.inkOnGold} />
-                </ApplePressable>
-              </View>
-            </KeyboardAvoidingView>
+                <View style={styles.inputBar}>
+                  <ApplePressable style={styles.iconBtn} onPress={recording ? stopRecording : startRecording} activeScale={0.88}>
+                    <Ionicons name="mic" size={22} color={recording ? THEME.danger : THEME.gold} />
+                  </ApplePressable>
+                  <ApplePressable style={styles.iconBtn} onPress={pickImage} activeScale={0.88}>
+                    <Ionicons name="image" size={22} color={THEME.gold} />
+                  </ApplePressable>
+                  <ApplePressable style={styles.iconBtn} onPress={shareLocation} activeScale={0.88}>
+                    <Ionicons name="location" size={22} color={THEME.gold} />
+                  </ApplePressable>
+                  <TextInput
+                    style={styles.chatInput}
+                    placeholder="Type a message..."
+                    placeholderTextColor={THEME.textMuted}
+                    value={replyText}
+                    onChangeText={setReplyText}
+                    multiline
+                    maxLength={1000}
+                    onFocus={() => {
+                      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 120);
+                    }}
+                  />
+                  <ApplePressable
+                    style={[styles.sendBtn, !replyText.trim() && styles.sendBtnDisabled]}
+                    onPress={() => sendReply(replyText)}
+                    disabled={!replyText.trim() || sending}
+                    activeScale={0.9}
+                  >
+                    <Ionicons name="arrow-up" size={18} color={!replyText.trim() ? THEME.textMuted : THEME.inkOnGold} />
+                  </ApplePressable>
+                </View>
+              </KeyboardAvoidingView>
+            </View>
           </SafeAreaView>
         )}
       </Modal>

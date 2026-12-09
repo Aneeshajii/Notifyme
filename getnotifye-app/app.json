@@ -120,7 +120,15 @@
           "resizeMode": "contain"
         }
       ],
-      "expo-video"
+      "expo-video",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "GetNotifye saves your printable QR code posters to your photo library.",
+          "savePhotosPermission": "GetNotifye saves your printable QR code posters to your photo library.",
+          "granularPermissions": ["photo"]
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
