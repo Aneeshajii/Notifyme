@@ -1,85 +1,28 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Tabs, useRouter } from 'expo-router';
-import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, Pressable, AppState, DeviceEventEmitter, PermissionsAndroid } from 'react-native';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Stack } from 'expo-router';
+import { View, Text, StyleSheet, TouchableOpacity, Modal, ScrollView, Image, Linking, Vibration, Platform, AppState, DeviceEventEmitter, PermissionsAndroid } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import api from '../../services/api';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
-import { LinearGradient } from 'expo-linear-gradient';
-import { ApplePressable, ApplePhysics } from '../../components/AppleMotion';
-import { Animated } from 'react-native';
-import * as Haptics from 'expo-haptics';
+import { ApplePressable } from '../../components/AppleMotion';
 import { WebRTCAudioEngine, WebRTCAudioEngineRef } from '../../components/WebRTCAudioEngine';
 import { CallScreenModal } from '../../components/CallScreenModal';
 import { CallReliabilityModal } from '../../components/CallReliabilityModal';
 import { MobileDeliveryAddressModal } from '../../components/MobileDeliveryAddressModal';
 import { AIAssistantModal } from '../../components/AIAssistantModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { THEME, GOLD_GRADIENT, GOLD_GLOW_SHADOW } from '../../constants/theme';
+import { THEME } from '../../constants/theme';
 import {
   startNativeIncomingRingtone,
   stopNativeIncomingRingtone,
   getAndroidCallReliabilityStatus,
 } from '../../services/notifications';
 
-const renderHomeTabIcon = ({ color, size }: { color: any; size: number }) => (
-  <Ionicons name="home-outline" size={size} color={color} />
-);
-
-const renderTagsTabIcon = ({ color, size }: { color: any; size: number }) => (
-  <Ionicons name="pricetag-outline" size={size} color={color} />
-);
-
-const renderProfileTabIcon = ({ color, size }: { color: any; size: number }) => (
-  <Ionicons name="person-outline" size={size} color={color} />
-);
-
-const AppleTabButton = (props: any) => {
-  const scale = useRef(new Animated.Value(1)).current;
-  const { onPress, onPressIn, onPressOut, style, children, ...rest } = props;
-  return (
-    <Pressable
-      {...rest}
-      style={[style, { flex: 1 }]}
-      onPress={(e) => {
-        if (Platform.OS !== 'web') {
-          try {
-            Haptics.selectionAsync().catch(() => {});
-          } catch {}
-        }
-        onPress?.(e);
-      }}
-      onPressIn={(e) => {
-        Animated.spring(scale, {
-          toValue: 0.9,
-          ...ApplePhysics.pressDown,
-          useNativeDriver: true,
-        }).start();
-        onPressIn?.(e);
-      }}
-      onPressOut={(e) => {
-        Animated.spring(scale, {
-          toValue: 1,
-          ...ApplePhysics.snappy,
-          useNativeDriver: true,
-        }).start();
-        onPressOut?.(e);
-      }}
-    >
-      <Animated.View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', transform: [{ scale }] }}>
-        {children}
-      </Animated.View>
-    </Pressable>
-  );
-};
-
 export default function AppLayout() {
   const insets = useSafeAreaInsets();
-  const tabBottomPadding = Math.max(insets.bottom, Platform.OS === 'android' ? 12 : 8);
-  const tabBarHeight = 58 + tabBottomPadding;
 
   const {
-    messages,
     user,
     incomingCall,
     setIncomingCall,
@@ -93,11 +36,6 @@ export default function AppLayout() {
     socket,
     refreshUserData
   } = useAuth();
-  const router = useRouter();
-  const unreadCount = useMemo(
-    () => messages.filter((m: any) => m.status !== 'read' && m.senderRole === 'scanner').length,
-    [messages]
-  );
 
   const [announcements, setAnnouncements] = useState<any[]>([]);
   const [callDuration, setCallDuration] = useState(0);
@@ -614,96 +552,31 @@ export default function AppLayout() {
         </TouchableOpacity>
       </View>
     )}
-    <Tabs
-      backBehavior="history"
-      detachInactiveScreens={false}
+    <Stack
       screenOptions={{
         headerShown: false,
-        sceneStyle: { backgroundColor: THEME.bg },
-        tabBarStyle: [
-          styles.tabBar,
-          {
-            height: tabBarHeight,
-            paddingBottom: tabBottomPadding,
-            paddingTop: 8,
-          }
-        ],
-        tabBarActiveTintColor: THEME.gold,
-        tabBarInactiveTintColor: '#71717A',
-        tabBarLabelStyle: styles.tabLabel,
-        tabBarButton: (props) => <AppleTabButton {...props} />,
-        lazy: false,
-        freezeOnBlur: false,
-        animation: 'shift',
+        contentStyle: { backgroundColor: THEME.bg },
+        animation: Platform.OS === 'ios' ? 'default' : 'slide_from_right',
+        gestureEnabled: true,
+        gestureDirection: 'horizontal',
+        fullScreenGestureEnabled: Platform.OS === 'ios',
       }}
     >
-      <Tabs.Screen
-        name="dashboard"
+      <Stack.Screen
+        name="(tabs)"
         options={{
-          title: 'Home',
-          tabBarIcon: renderHomeTabIcon,
+          headerShown: false,
+          gestureEnabled: false,
+          fullScreenGestureEnabled: false,
         }}
       />
-      <Tabs.Screen
-        name="inbox"
-        options={{
-          title: 'Messages',
-          tabBarIcon: ({ color, size }) => (
-            <View>
-              <Ionicons name="chatbubble-outline" size={size} color={color} />
-              {unreadCount > 0 && (
-                <View style={styles.badge}>
-                  <Text style={styles.badgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
-                </View>
-              )}
-            </View>
-          ),
-        }}
-      />
-
-
-      <Tabs.Screen
-        name="scanner"
-        options={{
-          title: '',
-          tabBarIcon: () => (
-            <View style={styles.floatingButtonContainer}>
-              <LinearGradient
-                colors={GOLD_GRADIENT}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.floatingButton}
-              >
-                <Ionicons name="scan-outline" size={26} color={THEME.inkOnGold} />
-              </LinearGradient>
-              <View style={styles.glowEffect} />
-            </View>
-          ),
-        }}
-      />
-      <Tabs.Screen
-        name="tags"
-        options={{
-          title: 'Tags',
-          tabBarIcon: renderTagsTabIcon,
-        }}
-      />
-      <Tabs.Screen
-        name="profile"
-        options={{
-          title: 'Profile',
-          tabBarIcon: renderProfileTabIcon,
-        }}
-      />
-      
-
-      <Tabs.Screen name="subscriptions" options={{ href: null, title: 'Subscriptions' }} />
-      <Tabs.Screen name="privacy" options={{ href: null, title: 'Privacy Center' }} />
-      <Tabs.Screen name="about" options={{ href: null, title: 'About Us' }} />
-      <Tabs.Screen name="support" options={{ href: null, title: 'Support Center' }} />
-      <Tabs.Screen name="contact" options={{ href: null, title: 'Contact Us' }} />
-      <Tabs.Screen name="legal" options={{ href: null, title: 'Legal' }} />
-    </Tabs>
+      <Stack.Screen name="subscriptions" />
+      <Stack.Screen name="privacy" />
+      <Stack.Screen name="about" />
+      <Stack.Screen name="support" />
+      <Stack.Screen name="contact" />
+      <Stack.Screen name="legal" />
+    </Stack>
 
     {announcements.length > 0 && (() => {
       const announcement = announcements[0];
@@ -783,57 +656,6 @@ export default function AppLayout() {
 }
 
 const styles = StyleSheet.create({
-  tabBar: {
-    backgroundColor: THEME.tabBarBg,
-    borderTopWidth: 1,
-    borderTopColor: THEME.goldBorder,
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: -8 },
-    shadowOpacity: 0.45,
-    shadowRadius: 20,
-    elevation: 20,
-  },
-  tabLabel: { fontSize: 11, fontWeight: '600', marginTop: 2 },
-  badge: {
-    position: 'absolute', top: -6, right: -10,
-    backgroundColor: THEME.goldDark, borderRadius: 10,
-    minWidth: 18, height: 18,
-    justifyContent: 'center', alignItems: 'center',
-    paddingHorizontal: 4,
-    borderWidth: 1.5, borderColor: THEME.tabBarBg
-  },
-  badgeText: { color: THEME.inkOnGold, fontSize: 10, fontWeight: '800' },
-
-  floatingButtonContainer: {
-    top: -18,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  floatingButton: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 2,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.25)',
-    ...GOLD_GLOW_SHADOW,
-  },
-  glowEffect: {
-    position: 'absolute',
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: THEME.goldDark,
-    opacity: 0.24,
-    transform: [{ scale: 1.24 }],
-    zIndex: 1,
-  },
   callModalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.8)',

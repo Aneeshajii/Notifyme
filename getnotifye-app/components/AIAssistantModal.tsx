@@ -107,7 +107,7 @@ const AIAssistantModalComponent: React.FC<AIAssistantModalProps> = ({ visible, o
     onClose();
     switch (action) {
       case 'OPEN_QR':
-        router.push('/(app)/tags');
+        router.push('/(app)/(tabs)/tags');
         break;
       case 'OPEN_SUBSCRIPTION':
         router.push('/(app)/subscriptions');
@@ -119,7 +119,7 @@ const AIAssistantModalComponent: React.FC<AIAssistantModalProps> = ({ visible, o
         router.push('/(app)/privacy');
         break;
       case 'OPEN_SETTINGS':
-        router.push('/(app)/profile');
+        router.push('/(app)/(tabs)/profile');
         break;
       default:
         break;

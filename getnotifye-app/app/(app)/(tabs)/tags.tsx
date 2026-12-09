@@ -7,12 +7,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import QRCode from 'react-native-qrcode-svg';
-import { useAuth } from '../../context/AuthContext';
-import api from '../../services/api';
-import { ApplePressable, LiquidScreen, LiquidBottomSheet } from '../../components/AppleMotion';
-import QRDownloadSheet from '../../components/QRDownloadSheet';
+import { useAuth } from '../../../context/AuthContext';
+import api from '../../../services/api';
+import { ApplePressable, LiquidScreen, LiquidBottomSheet } from '../../../components/AppleMotion';
+import QRDownloadSheet from '../../../components/QRDownloadSheet';
 import { useRouter, useLocalSearchParams } from 'expo-router';
-import { THEME, GOLD_GRADIENT, CARD_SHADOW, GOLD_GLOW_SHADOW } from '../../constants/theme';
+import { THEME, GOLD_GRADIENT, CARD_SHADOW, GOLD_GLOW_SHADOW } from '../../../constants/theme';
 
 const SCANNER_BASE = 'https://notifyme-pztc.vercel.app/scan';
 

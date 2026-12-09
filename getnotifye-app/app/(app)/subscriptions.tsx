@@ -155,7 +155,7 @@ export default function SubscriptionsScreen() {
     if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace('/(app)/dashboard');
+      router.replace('/(app)/(tabs)/dashboard');
     }
   }, [router]);
 

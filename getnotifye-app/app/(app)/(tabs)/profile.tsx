@@ -2,15 +2,15 @@ import React, { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, ScrollView, Alert, Linking, Platform, Modal, TextInput, ActivityIndicator, KeyboardAvoidingView, NativeModules } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useAuth } from '../../context/AuthContext';
-import { WEB_APP_URL } from '../../constants/config';
+import { useAuth } from '../../../context/AuthContext';
+import { WEB_APP_URL } from '../../../constants/config';
 import { useRouter } from 'expo-router';
-import api from '../../services/api';
+import api from '../../../services/api';
 import * as SecureStore from 'expo-secure-store';
-import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
-import { CallReliabilityModal } from '../../components/CallReliabilityModal';
+import { ApplePressable, LiquidScreen } from '../../../components/AppleMotion';
+import { CallReliabilityModal } from '../../../components/CallReliabilityModal';
 import { LinearGradient } from 'expo-linear-gradient';
-import { THEME, GOLD_GRADIENT, CARD_SHADOW } from '../../constants/theme';
+import { THEME, GOLD_GRADIENT, CARD_SHADOW } from '../../../constants/theme';
 
 export default function ProfileScreen() {
   const { user, logout, refreshUserData } = useAuth();

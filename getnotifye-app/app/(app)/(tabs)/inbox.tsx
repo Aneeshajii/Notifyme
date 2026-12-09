@@ -9,11 +9,11 @@ import * as Location from 'expo-location';
 // expo-av dynamically loaded
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useAuth } from '../../context/AuthContext';
-import api from '../../services/api';
-import { ApplePressable, LiquidScreen } from '../../components/AppleMotion';
-import { setActiveConversationId } from '../../services/notifications';
-import { THEME, GOLD_GRADIENT } from '../../constants/theme';
+import { useAuth } from '../../../context/AuthContext';
+import api from '../../../services/api';
+import { ApplePressable, LiquidScreen } from '../../../components/AppleMotion';
+import { setActiveConversationId } from '../../../services/notifications';
+import { THEME, GOLD_GRADIENT } from '../../../constants/theme';
 import { LinearGradient } from 'expo-linear-gradient';
 
 // Helper for relative time (e.g., "10m ago")

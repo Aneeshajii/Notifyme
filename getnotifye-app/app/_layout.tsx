@@ -134,7 +134,7 @@ function RootLayoutNav() {
             };
           } else {
             setIncomingCall(callPayload);
-            router.replace('/(app)/dashboard');
+            router.replace('/(app)/(tabs)/dashboard');
 
             if (actionId === 'ANSWER') {
               setCallAccepted(true);
@@ -156,14 +156,14 @@ function RootLayoutNav() {
           if (curAuthed) {
             if (data.conversationId || data.tagId) {
               router.push({
-                pathname: '/(app)/inbox',
+                pathname: '/(app)/(tabs)/inbox',
                 params: {
                   conversationId: data.conversationId,
                   tagId: data.tagId,
                 },
               });
             } else {
-              router.push('/(app)/inbox');
+              router.push('/(app)/(tabs)/inbox');
             }
           }
         }
@@ -371,7 +371,7 @@ function RootLayoutNav() {
         const { payload, action } = pendingCallActionRef.current;
         pendingCallActionRef.current = null;
         setIncomingCall(payload);
-        router.replace('/(app)/dashboard');
+        router.replace('/(app)/(tabs)/dashboard');
 
         if (action === 'ANSWER') {
           setCallAccepted(true);
@@ -395,7 +395,7 @@ function RootLayoutNav() {
       if (needsOnboarding && secondSegment !== 'onboarding') {
         router.replace('/(auth)/onboarding');
       } else if (!needsOnboarding && !inAppGroup) {
-        router.replace('/(app)/dashboard');
+        router.replace('/(app)/(tabs)/dashboard');
       }
     }
   }, [isAuthenticated, isLoading, user, segments, socket]);

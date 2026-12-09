@@ -6,11 +6,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../../context/AuthContext';
 import { useRouter } from 'expo-router';
-import { ApplePressable, LiquidScreen, LiquidEntrance } from '../../components/AppleMotion';
-import api from '../../services/api';
-import { THEME, GOLD_GRADIENT, CARD_SHADOW, GOLD_GLOW_SHADOW } from '../../constants/theme';
+import { ApplePressable, LiquidScreen, LiquidEntrance } from '../../../components/AppleMotion';
+import api from '../../../services/api';
+import { THEME, GOLD_GRADIENT, CARD_SHADOW, GOLD_GLOW_SHADOW } from '../../../constants/theme';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -240,7 +240,7 @@ export default function DashboardScreen() {
                   {tags.map((tag: any) => (
                     <ApplePressable
                       key={tag.id}
-                      onPress={() => router.push('/(app)/tags')}
+                      onPress={() => router.push('/(app)/(tabs)/tags')}
                       activeScale={0.96}
                       style={{ width: cardWidth }}
                     >
@@ -282,7 +282,7 @@ export default function DashboardScreen() {
             ) : (
               <View style={styles.emptyDeckWrap}>
                 <ApplePressable
-                  onPress={() => router.push('/(app)/tags')}
+                  onPress={() => router.push('/(app)/(tabs)/tags')}
                   activeScale={0.96}
                   style={styles.emptyHeroCard}
                 >
@@ -301,7 +301,7 @@ export default function DashboardScreen() {
                 <ApplePressable
                   style={styles.quickTile}
                   activeScale={0.95}
-                  onPress={() => router.push({ pathname: '/(app)/tags', params: { action: 'create' } })}
+                  onPress={() => router.push({ pathname: '/(app)/(tabs)/tags', params: { action: 'create' } })}
                 >
                   <Ionicons name="add" size={24} color={THEME.gold} />
                   <Text style={styles.quickTileLabel}>Add Tag</Text>
@@ -310,7 +310,7 @@ export default function DashboardScreen() {
                 <ApplePressable
                   style={styles.quickTile}
                   activeScale={0.95}
-                  onPress={() => router.push('/(app)/inbox')}
+                  onPress={() => router.push('/(app)/(tabs)/inbox')}
                 >
                   <Ionicons name="chatbubble-outline" size={21} color={THEME.gold} />
                   <Text style={styles.quickTileLabel}>Messages</Text>
@@ -321,7 +321,7 @@ export default function DashboardScreen() {
                 <ApplePressable
                   style={styles.quickTile}
                   activeScale={0.95}
-                  onPress={() => router.push('/(app)/profile')}
+                  onPress={() => router.push('/(app)/(tabs)/profile')}
                 >
                   <Ionicons name="person-outline" size={21} color={THEME.gold} />
                   <Text style={styles.quickTileLabel}>Profile</Text>
@@ -356,7 +356,7 @@ export default function DashboardScreen() {
 
               <View style={styles.recentHeaderRow}>
                 <Text style={styles.recentSectionTitle}>Recent</Text>
-                <ApplePressable onPress={() => router.push('/(app)/inbox')} activeScale={0.95}>
+                <ApplePressable onPress={() => router.push('/(app)/(tabs)/inbox')} activeScale={0.95}>
                   <Text style={styles.viewAllLink}>View all</Text>
                 </ApplePressable>
               </View>
@@ -365,7 +365,7 @@ export default function DashboardScreen() {
                 {recentActivities.map((item, idx) => (
                   <ApplePressable
                     key={`${item.title}-${idx}`}
-                    onPress={() => router.push('/(app)/inbox')}
+                    onPress={() => router.push('/(app)/(tabs)/inbox')}
                     activeScale={0.97}
                     style={styles.recentItemCard}
                   >

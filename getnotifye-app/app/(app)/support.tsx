@@ -17,7 +17,7 @@ export default function SupportScreen() {
     if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace('/(app)/profile');
+      router.replace('/(app)/(tabs)/profile');
     }
   };
 

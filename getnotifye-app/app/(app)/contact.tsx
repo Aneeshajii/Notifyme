@@ -30,7 +30,7 @@ export default function ContactScreen() {
     } else if (params.from === 'support') {
       router.replace('/(app)/support');
     } else {
-      router.replace('/(app)/profile');
+      router.replace('/(app)/(tabs)/profile');
     }
   };
 

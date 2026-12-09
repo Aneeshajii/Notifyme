@@ -5,7 +5,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useIsFocused } from 'expo-router';
-import { THEME, GOLD_GRADIENT } from '../../constants/theme';
+import { THEME, GOLD_GRADIENT } from '../../../constants/theme';
 
 export default function ScannerScreen() {
   const isFocused = useIsFocused();
