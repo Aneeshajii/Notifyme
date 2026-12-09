@@ -144,7 +144,13 @@ const MobileDeliveryAddressModalComponent: React.FC<MobileDeliveryAddressModalPr
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent={false} onRequestClose={() => {}}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : undefined}
+      transparent={false}
+      onRequestClose={() => {}}
+    >
       <KeyboardAvoidingView
         style={{ flex: 1, backgroundColor: THEME.bg }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}

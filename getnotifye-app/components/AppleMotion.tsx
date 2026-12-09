@@ -297,11 +297,13 @@ export const LiquidBottomSheet: React.FC<{
   children: React.ReactNode;
   sheetStyle?: StyleProp<ViewStyle>;
 }> = ({ visible, onClose, children, sheetStyle }) => {
+  const isIOS = Platform.OS === 'ios';
   const [renderModal, setRenderModal] = useState(visible);
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const sheetTranslateY = useRef(new Animated.Value(Dimensions.get('window').height * 0.7)).current;
 
   useEffect(() => {
+    if (isIOS) return;
     if (visible) {
       setRenderModal(true);
       backdropOpacity.setValue(0);
@@ -335,7 +337,22 @@ export const LiquidBottomSheet: React.FC<{
         setRenderModal(false);
       });
     }
-  }, [visible]);
+  }, [visible, isIOS]);
+
+  if (isIOS) {
+    if (!visible) return null;
+    return (
+      <Modal
+        visible={visible}
+        transparent={false}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={onClose}
+      >
+        <View style={[styles.iosPageSheetRoot, sheetStyle]}>{children}</View>
+      </Modal>
+    );
+  }
 
   if (!renderModal) return null;
 
@@ -387,6 +404,11 @@ const styles = StyleSheet.create({
   },
   sheetContainer: {
     width: '100%',
+  },
+  iosPageSheetRoot: {
+    flex: 1,
+    backgroundColor: '#141418',
+    justifyContent: 'flex-start',
   },
 });
 

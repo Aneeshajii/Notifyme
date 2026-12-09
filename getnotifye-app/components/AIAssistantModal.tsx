@@ -189,14 +189,11 @@ const AIAssistantModalComponent: React.FC<AIAssistantModalProps> = ({ visible, o
 
   if (!visible) return null;
 
-  return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
-      <Animated.View style={[styles.backdrop, { opacity: fadeAnim }]}>
-        <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
-      </Animated.View>
-
-      <Animated.View style={[styles.sheetContainer, { transform: [{ translateY: translateYAnim }] }]}>
-        <SafeAreaView style={styles.sheetSafe} edges={['top', 'bottom']}>
+  const sheetBody = (
+        <SafeAreaView
+          style={[styles.sheetSafe, Platform.OS === 'ios' && { backgroundColor: THEME.surface }]}
+          edges={['bottom']}
+        >
           {/* Top Drag Indicator */}
           <View style={styles.dragBarContainer}>
             <View style={styles.dragBar} />
@@ -341,6 +338,30 @@ const AIAssistantModalComponent: React.FC<AIAssistantModalProps> = ({ visible, o
             </View>
           </KeyboardAvoidingView>
         </SafeAreaView>
+  );
+
+  if (Platform.OS === 'ios') {
+    return (
+      <Modal
+        visible={visible}
+        transparent={false}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={onClose}
+      >
+        {sheetBody}
+      </Modal>
+    );
+  }
+
+  return (
+    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
+      <Animated.View style={[styles.backdrop, { opacity: fadeAnim }]}>
+        <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
+      </Animated.View>
+
+      <Animated.View style={[styles.sheetContainer, { transform: [{ translateY: translateYAnim }] }]}>
+        {sheetBody}
       </Animated.View>
     </Modal>
   );

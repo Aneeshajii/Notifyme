@@ -1,5 +1,5 @@
 import React, { useState, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, TextInput, Alert, ActivityIndicator, BackHandler, Modal, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TextInput, Alert, ActivityIndicator, BackHandler, Modal, TouchableOpacity, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -117,8 +117,23 @@ export default function ContactScreen() {
         </View>
       </ScrollView>
 
-      <Modal visible={showIssuePicker} transparent animationType="fade" onRequestClose={() => setShowIssuePicker(false)}>
-        <TouchableOpacity activeOpacity={1} onPress={() => setShowIssuePicker(false)} style={{ flex: 1, backgroundColor: 'rgba(0, 0, 0, 0.78)', justifyContent: 'center', padding: 24 }}>
+      <Modal
+        visible={showIssuePicker}
+        transparent={Platform.OS !== 'ios'}
+        presentationStyle={Platform.OS === 'ios' ? 'formSheet' : undefined}
+        animationType={Platform.OS === 'ios' ? 'slide' : 'fade'}
+        onRequestClose={() => setShowIssuePicker(false)}
+      >
+        <TouchableOpacity
+          activeOpacity={1}
+          onPress={() => setShowIssuePicker(false)}
+          style={{
+            flex: 1,
+            backgroundColor: Platform.OS === 'ios' ? THEME.surface : 'rgba(0, 0, 0, 0.78)',
+            justifyContent: 'center',
+            padding: 24,
+          }}
+        >
           <View style={{ backgroundColor: THEME.surface, borderWidth: 1, borderColor: THEME.goldBorder, borderRadius: 24, padding: 20 }}>
             <Text style={{ fontFamily: THEME.serifFont, fontSize: 20, fontWeight: '700', color: THEME.textPrimary, marginBottom: 14 }}>Select Issue Type</Text>
             {ISSUE_OPTIONS.map((opt) => (

@@ -811,10 +811,11 @@ export default function InboxScreen() {
       <Modal
         visible={!!selectedConv}
         animationType="slide"
+        presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : undefined}
         onRequestClose={closeConversation}
       >
         {selectedConv && (
-          <SafeAreaView style={styles.chatContainer} edges={['top', 'bottom']}>
+          <SafeAreaView style={styles.chatContainer} edges={Platform.OS === 'ios' ? ['bottom'] : ['top', 'bottom']}>
             <View style={styles.chatHeader}>
               <ApplePressable onPress={closeConversation} style={styles.backBtn} activeScale={0.94}>
                 <Ionicons name="chevron-back" size={26} color={THEME.gold} />

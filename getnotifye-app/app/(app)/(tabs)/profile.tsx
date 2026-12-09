@@ -211,13 +211,14 @@ export default function ProfileScreen() {
       {/* Account Deletion Confirmation Modal */}
       <Modal
         visible={showDeleteModal}
-        transparent={true}
+        transparent={Platform.OS !== 'ios'}
+        presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : undefined}
         animationType="slide"
         onRequestClose={() => !isDeleting && setShowDeleteModal(false)}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.deleteModalOverlay}
+          style={[styles.deleteModalOverlay, Platform.OS === 'ios' && styles.iosModalOverlay]}
         >
           <View style={styles.deleteModalCard}>
             <View style={styles.deleteWarningIconBox}>
@@ -291,13 +292,14 @@ export default function ProfileScreen() {
       {/* Verified Two-Step Email Change Modal */}
       <Modal
         visible={showEmailModal}
-        transparent={true}
+        transparent={Platform.OS !== 'ios'}
+        presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : undefined}
         animationType="slide"
         onRequestClose={() => !emailBusy && setShowEmailModal(false)}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.deleteModalOverlay}
+          style={[styles.deleteModalOverlay, Platform.OS === 'ios' && styles.iosModalOverlay]}
         >
           <View style={styles.deleteModalCard}>
             <Text style={styles.deleteModalTitle}>Change Email Address</Text>
@@ -513,6 +515,10 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.78)',
     justifyContent: 'flex-end',
+  },
+  iosModalOverlay: {
+    backgroundColor: THEME.surface,
+    justifyContent: 'center',
   },
   deleteModalCard: {
     backgroundColor: THEME.surface,
