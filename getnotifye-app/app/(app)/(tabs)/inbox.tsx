@@ -11,7 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../../context/AuthContext';
 import api from '../../../services/api';
-import { ApplePressable, LiquidScreen } from '../../../components/AppleMotion';
+import { ApplePressable, LiquidScreen, LiquidListItem } from '../../../components/AppleMotion';
 import { setActiveConversationId } from '../../../services/notifications';
 import { THEME, GOLD_GRADIENT } from '../../../constants/theme';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -41,7 +41,7 @@ const formatMessageTime = (dateStr?: string) => {
 
 const WAVEFORM_HEIGHTS = [10, 18, 12, 22, 14, 20, 26, 16, 22, 12, 18, 14, 20, 10];
 
-const ConversationRowItem = memo(({ item, onOpen }: { item: any; onOpen: (c: any) => void }) => {
+const ConversationRowItem = memo(({ item, index, onOpen }: { item: any; index: number; onOpen: (c: any) => void }) => {
   const preview = useMemo(() => {
     if (item.lastMessage.mediaType === 'call_event') {
       try {
@@ -60,6 +60,7 @@ const ConversationRowItem = memo(({ item, onOpen }: { item: any; onOpen: (c: any
   }, [item.lastMessage]);
 
   return (
+    <LiquidListItem index={index}>
     <ApplePressable onPress={() => onOpen(item)} activeScale={0.98} style={styles.convRowPressable}>
       <View style={styles.convRow}>
         <View style={styles.unreadIndicatorContainer}>
@@ -83,6 +84,7 @@ const ConversationRowItem = memo(({ item, onOpen }: { item: any; onOpen: (c: any
         </View>
       </View>
     </ApplePressable>
+    </LiquidListItem>
   );
 });
 
@@ -800,8 +802,8 @@ export default function InboxScreen() {
             maxToRenderPerBatch={10}
             windowSize={5}
             removeClippedSubviews={Platform.OS === 'android'}
-            renderItem={({ item }) => (
-              <ConversationRowItem item={item} onOpen={openConversation} />
+            renderItem={({ item, index }) => (
+              <ConversationRowItem item={item} index={index} onOpen={openConversation} />
             )}
           />
         )}

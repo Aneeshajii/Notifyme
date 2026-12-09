@@ -9,7 +9,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import QRCode from 'react-native-qrcode-svg';
 import { useAuth } from '../../../context/AuthContext';
 import api from '../../../services/api';
-import { ApplePressable, LiquidScreen, LiquidBottomSheet } from '../../../components/AppleMotion';
+import { ApplePressable, LiquidScreen, LiquidBottomSheet, LiquidListItem } from '../../../components/AppleMotion';
+import * as Haptics from 'expo-haptics';
 import QRDownloadSheet from '../../../components/QRDownloadSheet';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { THEME, GOLD_GRADIENT, CARD_SHADOW, GOLD_GLOW_SHADOW } from '../../../constants/theme';
@@ -22,10 +23,11 @@ interface TagCardItemProps {
   onSelect: (tag: any) => void;
 }
 
-const TagCardItem = memo(({ tag, onSelect }: TagCardItemProps) => {
+const TagCardItem = memo(({ tag, index, onSelect }: TagCardItemProps) => {
   const statusLabel = tag.status === 'deleted' ? 'Deleted' : (tag.isActive ? 'Active' : 'Paused');
 
   return (
+    <LiquidListItem index={index}>
     <ApplePressable activeScale={0.97} onPress={() => onSelect(tag)} style={styles.cardWrap}>
       <View style={styles.tagCardDark}>
         <View style={styles.cardMainRow}>
@@ -81,6 +83,7 @@ const TagCardItem = memo(({ tag, onSelect }: TagCardItemProps) => {
         )}
       </View>
     </ApplePressable>
+    </LiquidListItem>
   );
 });
 
@@ -135,6 +138,9 @@ export default function TagsScreen() {
     setCreating(true);
     try {
       await api.post('/tags/create', { ownerId: user?.id, name: newTagName });
+      if (Platform.OS !== 'web') {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
       setNewTagName('');
       setShowCreate(false);
       if (user) await fetchTagsAndMessages(user.id);

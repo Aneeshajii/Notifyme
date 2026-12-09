@@ -1,13 +1,18 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useMemo } from 'react';
 import { Tabs } from 'expo-router';
-import { View, Text, StyleSheet, Platform, Pressable, Animated } from 'react-native';
+import { View, Text, StyleSheet, Platform, Pressable } from 'react-native';
+import Animated, {
+  useSharedValue,
+  useAnimatedStyle,
+  withSpring,
+  useReducedMotion,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '../../../context/AuthContext';
-import { ApplePhysics } from '../../../components/AppleMotion';
-import { THEME, GOLD_GRADIENT, GOLD_GLOW_SHADOW } from '../../../constants/theme';
+import { IOS_SPRINGS, THEME, GOLD_GRADIENT, GOLD_GLOW_SHADOW } from '../../../constants/theme';
 
 const renderHomeTabIcon = ({ color, size }: { color: any; size: number }) => (
   <Ionicons name="home-outline" size={size} color={color} />
@@ -22,38 +27,38 @@ const renderProfileTabIcon = ({ color, size }: { color: any; size: number }) => 
 );
 
 const AppleTabButton = (props: any) => {
-  const scale = useRef(new Animated.Value(1)).current;
+  const reducedMotion = useReducedMotion();
+  const scale = useSharedValue(1);
   const { onPress, onPressIn, onPressOut, style, children, ...rest } = props;
+
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+
   return (
     <Pressable
       {...rest}
       style={[style, { flex: 1 }]}
       onPress={(e) => {
         if (Platform.OS !== 'web') {
-          try {
-            Haptics.selectionAsync().catch(() => {});
-          } catch {}
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
         }
         onPress?.(e);
       }}
       onPressIn={(e) => {
-        Animated.spring(scale, {
-          toValue: 0.9,
-          ...ApplePhysics.pressDown,
-          useNativeDriver: true,
-        }).start();
+        if (!reducedMotion) {
+          scale.value = withSpring(0.92, IOS_SPRINGS.pressDown);
+        }
         onPressIn?.(e);
       }}
       onPressOut={(e) => {
-        Animated.spring(scale, {
-          toValue: 1,
-          ...ApplePhysics.snappy,
-          useNativeDriver: true,
-        }).start();
+        if (!reducedMotion) {
+          scale.value = withSpring(1, IOS_SPRINGS.snappy);
+        }
         onPressOut?.(e);
       }}
     >
-      <Animated.View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', transform: [{ scale }] }}>
+      <Animated.View style={[{ flex: 1, alignItems: 'center', justifyContent: 'center' }, animStyle]}>
         {children}
       </Animated.View>
     </Pressable>

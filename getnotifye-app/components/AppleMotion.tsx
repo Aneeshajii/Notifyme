@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useCallback, useState } from 'react';
+import React, { useEffect, useCallback, useState } from 'react';
 import {
   StyleSheet,
   ViewStyle,
@@ -7,59 +7,29 @@ import {
   Platform,
   View,
   ViewProps,
-  Animated,
   Modal,
   Dimensions,
   TouchableOpacity,
 } from 'react-native';
+import Animated, {
+  useSharedValue,
+  useAnimatedStyle,
+  withSpring,
+  withTiming,
+  useReducedMotion,
+  FadeIn,
+  FadeInDown,
+} from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect } from 'expo-router';
+import { IOS_SPRINGS } from '../constants/theme';
 
 /**
- * Apple Human Interface Guidelines (HIG) Harmonic Oscillator Spring Constants
- * Tuned for silky native-driver UI thread responsiveness at 60–120 FPS.
+ * Shared iOS HIG harmonic oscillator springs re-exported for consistent usage.
  */
-export const ApplePhysics = {
-  // Fluid release bounce with soft settle
-  snappy: {
-    damping: 20,
-    stiffness: 340,
-    mass: 0.78,
-    overshootClamping: false,
-    restDisplacementThreshold: 0.001,
-    restSpeedThreshold: 0.001,
-  },
+export const ApplePhysics = IOS_SPRINGS;
 
-  // Instant tactile micro-compression on touch-down
-  pressDown: {
-    damping: 24,
-    stiffness: 460,
-    mass: 0.65,
-    overshootClamping: false,
-    restDisplacementThreshold: 0.001,
-    restSpeedThreshold: 0.001,
-  },
-
-  // Critically damped iOS sheet & modal spring (smooth, zero abrupt bounce)
-  criticallyDamped: {
-    damping: 28,
-    stiffness: 290,
-    mass: 0.9,
-    overshootClamping: true,
-    restDisplacementThreshold: 0.001,
-    restSpeedThreshold: 0.001,
-  },
-
-  // Liquid screen entrance curve
-  gentle: {
-    damping: 24,
-    stiffness: 220,
-    mass: 0.85,
-    overshootClamping: false,
-    restDisplacementThreshold: 0.001,
-    restSpeedThreshold: 0.001,
-  },
-};
+const MAX_STAGGERED_LIST_ITEMS = 8;
 
 interface ApplePressableProps {
   onPress?: () => void;
@@ -72,87 +42,68 @@ interface ApplePressableProps {
   haptic?: boolean;
 }
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const ReanimatedPressable = Animated.createAnimatedComponent(Pressable);
 
 /**
- * Apple-style fluid pressable with native spring compression, continuous curvature,
- * and immediate haptic feedback.
+ * Shared pressable with Reanimated 4 UI-thread spring scale (~0.97)
+ * and Reduce Motion fallback (simple opacity fade).
  */
-const ApplePressableComponent: React.FC<ApplePressableProps> = ({
+export const ApplePressable: React.FC<ApplePressableProps> = ({
   onPress,
   onLongPress,
   children,
   style,
-  activeScale = 0.955,
-  activeOpacity = 0.9,
+  activeScale = 0.97,
+  activeOpacity = 0.88,
   disabled = false,
-  haptic = true,
+  haptic = false,
 }) => {
-  const scaleAnim = useRef(new Animated.Value(1)).current;
-  const opacityAnim = useRef(new Animated.Value(1)).current;
+  const reducedMotion = useReducedMotion();
+  const scale = useSharedValue(1);
+  const opacity = useSharedValue(1);
 
-  const handlePressIn = () => {
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+    opacity: opacity.value,
+  }));
+
+  const handlePressIn = useCallback(() => {
     if (disabled) return;
-
-    Animated.parallel([
-      Animated.spring(scaleAnim, {
-        toValue: activeScale,
-        ...ApplePhysics.pressDown,
-        useNativeDriver: true,
-      }),
-      Animated.spring(opacityAnim, {
-        toValue: activeOpacity,
-        ...ApplePhysics.pressDown,
-        useNativeDriver: true,
-      }),
-    ]).start();
+    if (reducedMotion) {
+      opacity.value = withTiming(activeOpacity, { duration: 90 });
+    } else {
+      scale.value = withSpring(activeScale, IOS_SPRINGS.pressDown);
+      opacity.value = withTiming(activeOpacity, { duration: 90 });
+    }
 
     if (haptic && Platform.OS !== 'web') {
-      try {
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      } catch {}
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
-  };
+  }, [disabled, reducedMotion, activeScale, activeOpacity, haptic, scale, opacity]);
 
-  const handlePressOut = () => {
+  const handlePressOut = useCallback(() => {
     if (disabled) return;
-
-    Animated.parallel([
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        ...ApplePhysics.snappy,
-        useNativeDriver: true,
-      }),
-      Animated.spring(opacityAnim, {
-        toValue: 1,
-        ...ApplePhysics.snappy,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  };
+    if (reducedMotion) {
+      opacity.value = withTiming(1, { duration: 130 });
+    } else {
+      scale.value = withSpring(1, IOS_SPRINGS.snappy);
+      opacity.value = withTiming(1, { duration: 140 });
+    }
+  }, [disabled, reducedMotion, scale, opacity]);
 
   return (
-    <AnimatedPressable
+    <ReanimatedPressable
       onPress={onPress}
       onLongPress={onLongPress}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       disabled={disabled}
-      style={[
-        styles.squircleContainer,
-        style,
-        {
-          transform: [{ scale: scaleAnim }],
-          opacity: opacityAnim,
-        },
-      ]}
+      style={[styles.squircleContainer, style, animatedStyle]}
     >
       {children}
-    </AnimatedPressable>
+    </ReanimatedPressable>
   );
 };
-
-export const ApplePressable: React.FC<ApplePressableProps> = ApplePressableComponent;
 
 interface AppleCardProps extends ViewProps {
   children: React.ReactNode;
@@ -160,7 +111,7 @@ interface AppleCardProps extends ViewProps {
   glass?: boolean;
 }
 
-const AppleCardComponent: React.FC<AppleCardProps> = ({
+export const AppleCard: React.FC<AppleCardProps> = ({
   children,
   style,
   glass = false,
@@ -173,115 +124,74 @@ const AppleCardComponent: React.FC<AppleCardProps> = ({
   );
 };
 
-export const AppleCard: React.FC<AppleCardProps> = AppleCardComponent;
-
 /**
- * LiquidScreen: Smooth iOS-grade entrance spring re-triggered cleanly on tab/screen focus
- * so every tab switch glides effortlessly without flicker or blank flashes.
+ * LiquidScreen: Lightweight Reanimated 4 focus settle for tab screens.
+ * Respects Reduce Motion by fading cleanly without positional shift.
  */
-const LiquidScreenComponent: React.FC<{ children: React.ReactNode; style?: StyleProp<ViewStyle> }> = ({
+export const LiquidScreen: React.FC<{ children: React.ReactNode; style?: StyleProp<ViewStyle> }> = ({
   children,
   style,
 }) => {
-  const opacityAnim = useRef(new Animated.Value(0.92)).current;
-  const translateYAnim = useRef(new Animated.Value(12)).current;
-  const scaleAnim = useRef(new Animated.Value(0.988)).current;
-
-  const runEntrance = useCallback(() => {
-    opacityAnim.setValue(0.88);
-    translateYAnim.setValue(12);
-    scaleAnim.setValue(0.988);
-
-    Animated.parallel([
-      Animated.timing(opacityAnim, {
-        toValue: 1,
-        duration: 240,
-        useNativeDriver: true,
-      }),
-      Animated.spring(translateYAnim, {
-        toValue: 0,
-        ...ApplePhysics.gentle,
-        useNativeDriver: true,
-      }),
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        ...ApplePhysics.gentle,
-        useNativeDriver: true,
-      }),
-    ]).start();
-  }, [opacityAnim, scaleAnim, translateYAnim]);
+  const reducedMotion = useReducedMotion();
+  const opacity = useSharedValue(1);
+  const translateY = useSharedValue(0);
 
   useFocusEffect(
     useCallback(() => {
-      runEntrance();
-    }, [runEntrance])
+      if (reducedMotion) {
+        opacity.value = 0.85;
+        translateY.value = 0;
+        opacity.value = withTiming(1, { duration: 150 });
+        return;
+      }
+      opacity.value = 0.92;
+      translateY.value = 8;
+      opacity.value = withTiming(1, { duration: 180 });
+      translateY.value = withSpring(0, IOS_SPRINGS.gentle);
+    }, [reducedMotion, opacity, translateY])
   );
 
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateY: translateY.value }],
+  }));
+
   return (
-    <Animated.View
-      style={[
-        {
-          flex: 1,
-          opacity: opacityAnim,
-          transform: [{ translateY: translateYAnim }, { scale: scaleAnim }],
-        },
-        style,
-      ]}
-    >
+    <Animated.View style={[{ flex: 1 }, style, animatedStyle]}>
       {children}
     </Animated.View>
   );
 };
 
-export const LiquidScreen: React.FC<{ children: React.ReactNode; style?: StyleProp<ViewStyle> }> = LiquidScreenComponent;
-
 /**
- * LiquidEntrance: Staggered spring entrance for dashboard/tag/profile cards.
+ * LiquidEntrance: Staggered section entrance respecting Reduce Motion.
  */
 export const LiquidEntrance: React.FC<{
   children: React.ReactNode;
   delay?: number;
   distance?: number;
   style?: StyleProp<ViewStyle>;
-}> = ({ children, delay = 0, distance = 16, style }) => {
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateY = useRef(new Animated.Value(distance)).current;
-  const scale = useRef(new Animated.Value(0.975)).current;
+}> = ({ children, delay = 0, distance = 12, style }) => {
+  const reducedMotion = useReducedMotion();
 
-  useEffect(() => {
-    const anim = Animated.parallel([
-      Animated.timing(opacity, {
-        toValue: 1,
-        duration: 280,
-        delay,
-        useNativeDriver: true,
-      }),
-      Animated.spring(translateY, {
-        toValue: 0,
-        delay,
-        ...ApplePhysics.gentle,
-        useNativeDriver: true,
-      }),
-      Animated.spring(scale, {
-        toValue: 1,
-        delay,
-        ...ApplePhysics.gentle,
-        useNativeDriver: true,
-      }),
-    ]);
-    anim.start();
-    return () => anim.stop();
-  }, [delay, distance, opacity, scale, translateY]);
+  if (reducedMotion) {
+    return (
+      <Animated.View entering={FadeIn.duration(160)} style={style}>
+        {children}
+      </Animated.View>
+    );
+  }
 
   return (
     <Animated.View
-      style={[
-        style,
-        {
-          opacity,
-          transform: [{ translateY }, { scale }],
-        },
-      ]}
+      entering={FadeInDown.delay(delay)
+        .duration(260)
+        .springify()
+        .damping(IOS_SPRINGS.gentle.damping)
+        .stiffness(IOS_SPRINGS.gentle.stiffness)
+        .mass(IOS_SPRINGS.gentle.mass)
+        .withInitialValues({ transform: [{ translateY: distance }] })}
+      style={style}
     >
       {children}
     </Animated.View>
@@ -289,7 +199,46 @@ export const LiquidEntrance: React.FC<{
 };
 
 /**
- * LiquidBottomSheet: Butter-smooth iOS spring bottom sheet modal with translucent backdrop fade.
+ * LiquidListItem: Staggered FadeInDown for list rows, capped at MAX_STAGGERED_LIST_ITEMS
+ * so long lists render immediately without backlog. Falls back to FadeIn for Reduce Motion.
+ */
+export const LiquidListItem: React.FC<{
+  children: React.ReactNode;
+  index: number;
+  style?: StyleProp<ViewStyle>;
+}> = ({ children, index, style }) => {
+  const reducedMotion = useReducedMotion();
+
+  if (index >= MAX_STAGGERED_LIST_ITEMS) {
+    return <View style={style}>{children}</View>;
+  }
+
+  if (reducedMotion) {
+    return (
+      <Animated.View entering={FadeIn.duration(160)} style={style}>
+        {children}
+      </Animated.View>
+    );
+  }
+
+  return (
+    <Animated.View
+      entering={FadeInDown.delay(index * 45)
+        .duration(240)
+        .springify()
+        .damping(IOS_SPRINGS.gentle.damping)
+        .stiffness(IOS_SPRINGS.gentle.stiffness)
+        .mass(IOS_SPRINGS.gentle.mass)}
+      style={style}
+    >
+      {children}
+    </Animated.View>
+  );
+};
+
+/**
+ * LiquidBottomSheet: Uses native iOS `pageSheet` on iOS and Reanimated spring
+ * bottom sheet with translucent backdrop on Android (or fade under Reduce Motion).
  */
 export const LiquidBottomSheet: React.FC<{
   visible: boolean;
@@ -298,46 +247,40 @@ export const LiquidBottomSheet: React.FC<{
   sheetStyle?: StyleProp<ViewStyle>;
 }> = ({ visible, onClose, children, sheetStyle }) => {
   const isIOS = Platform.OS === 'ios';
+  const reducedMotion = useReducedMotion();
   const [renderModal, setRenderModal] = useState(visible);
-  const backdropOpacity = useRef(new Animated.Value(0)).current;
-  const sheetTranslateY = useRef(new Animated.Value(Dimensions.get('window').height * 0.7)).current;
+  const backdropOpacity = useSharedValue(0);
+  const sheetTranslateY = useSharedValue(Dimensions.get('window').height * 0.7);
 
   useEffect(() => {
     if (isIOS) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     if (visible) {
       setRenderModal(true);
-      backdropOpacity.setValue(0);
-      sheetTranslateY.setValue(Dimensions.get('window').height * 0.6);
-
-      Animated.parallel([
-        Animated.timing(backdropOpacity, {
-          toValue: 1,
-          duration: 220,
-          useNativeDriver: true,
-        }),
-        Animated.spring(sheetTranslateY, {
-          toValue: 0,
-          ...ApplePhysics.criticallyDamped,
-          useNativeDriver: true,
-        }),
-      ]).start();
+      backdropOpacity.value = withTiming(1, { duration: 180 });
+      sheetTranslateY.value = reducedMotion ? 0 : Dimensions.get('window').height * 0.55;
+      if (!reducedMotion) {
+        sheetTranslateY.value = withSpring(0, IOS_SPRINGS.criticallyDamped);
+      }
     } else if (renderModal) {
-      Animated.parallel([
-        Animated.timing(backdropOpacity, {
-          toValue: 0,
-          duration: 180,
-          useNativeDriver: true,
-        }),
-        Animated.timing(sheetTranslateY, {
-          toValue: Dimensions.get('window').height * 0.65,
-          duration: 200,
-          useNativeDriver: true,
-        }),
-      ]).start(() => {
-        setRenderModal(false);
-      });
+      backdropOpacity.value = withTiming(0, { duration: 150 });
+      if (!reducedMotion) {
+        sheetTranslateY.value = withTiming(Dimensions.get('window').height * 0.65, { duration: 170 });
+      }
+      timer = setTimeout(() => setRenderModal(false), 180);
     }
-  }, [visible, isIOS]);
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [visible, isIOS, reducedMotion]);
+
+  const backdropStyle = useAnimatedStyle(() => ({
+    opacity: backdropOpacity.value,
+  }));
+
+  const sheetAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: sheetTranslateY.value }],
+  }));
 
   if (isIOS) {
     if (!visible) return null;
@@ -359,10 +302,10 @@ export const LiquidBottomSheet: React.FC<{
   return (
     <Modal visible={renderModal} transparent animationType="none" onRequestClose={onClose}>
       <View style={styles.sheetRoot}>
-        <Animated.View style={[styles.sheetBackdrop, { opacity: backdropOpacity }]}>
+        <Animated.View style={[styles.sheetBackdrop, backdropStyle]}>
           <TouchableOpacity style={StyleSheet.absoluteFill} activeOpacity={1} onPress={onClose} />
         </Animated.View>
-        <Animated.View style={[styles.sheetContainer, sheetStyle, { transform: [{ translateY: sheetTranslateY }] }]}>
+        <Animated.View style={[styles.sheetContainer, sheetStyle, sheetAnimStyle]}>
           {children}
         </Animated.View>
       </View>

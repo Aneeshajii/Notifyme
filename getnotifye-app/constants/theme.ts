@@ -4,6 +4,30 @@ export const GOLD_GRADIENT = ['#F6D365', '#D4AF37'] as const;
 export const GOLD_GRADIENT_SUBTLE = ['rgba(246, 211, 101, 0.20)', 'rgba(212, 175, 55, 0.06)'] as const;
 export const OBSIDIAN_CARD_GRADIENT = ['#17171D', '#111115'] as const;
 
+export const IOS_SPRINGS = {
+  pressDown: {
+    damping: 24,
+    stiffness: 420,
+    mass: 0.7,
+  },
+  snappy: {
+    damping: 20,
+    stiffness: 320,
+    mass: 0.85,
+  },
+  gentle: {
+    damping: 20,
+    stiffness: 200,
+    mass: 1,
+  },
+  criticallyDamped: {
+    damping: 28,
+    stiffness: 260,
+    mass: 1,
+    overshootClamping: true,
+  },
+} as const;
+
 export const THEME = {
   // Core canvas & surfaces
   bg: '#0B0B0E',
