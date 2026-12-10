@@ -213,6 +213,20 @@ router.get('/user/:ownerId', verifyToken, async (req, res) => {
   try {
     const isAdmin = req.user.role === 'MASTER_ADMIN' || req.user.role === 'ADMIN' || req.user.role === 'MODERATOR';
     if (req.user.id !== req.params.ownerId && !isAdmin) {
+      const { recordSecurityIncident } = require('../services/securityAuditService');
+      setImmediate(() => {
+        recordSecurityIncident({
+          userId: req.user.id,
+          threatCategory: 'ACCESS_CONTROL',
+          reason: 'IDOR attempt to access another user’s QR tags list.',
+          baseScore: 60,
+          targetedProtectedResource: true,
+          accessDenied: true,
+          metadata: { attemptedOwnerId: req.params.ownerId },
+          req,
+          app: req.app,
+        }).catch(() => {});
+      });
       return res.status(403).json({ error: 'Forbidden' });
     }
     const tags = await prisma.tag.findMany({

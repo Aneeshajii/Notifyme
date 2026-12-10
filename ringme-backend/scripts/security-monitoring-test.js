@@ -280,6 +280,63 @@ async function runTest(name, fn) {
     assert.strictEqual(await incrementAttemptCounter({ redis: null, key: 'mem-k1', windowSeconds: 600 }), 2);
   });
 
+  await runTest('8. Account termination/deletion preserves HIGH/CRITICAL alerts anonymized and deletes only LOW/MEDIUM', async () => {
+    const { anonymizeUserSecurityAlerts } = require('../services/securityAuditService');
+    const store = [
+      { id: 'a1', userId: 'u-del', riskLevel: 'CRITICAL', ipAddress: '1.2.3.4', deviceInfo: 'Pixel', anonymizedAt: null },
+      { id: 'a2', userId: 'u-del', riskLevel: 'HIGH', ipAddress: '1.2.3.4', deviceInfo: 'Pixel', anonymizedAt: null },
+      { id: 'a3', userId: 'u-del', riskLevel: 'LOW', ipAddress: '1.2.3.4', deviceInfo: 'Pixel', anonymizedAt: null },
+    ];
+    const mockPrisma = {
+      securityAlert: {
+        async updateMany({ where, data }) {
+          let count = 0;
+          for (const row of store) {
+            if (row.userId === where.userId && where.riskLevel.in.includes(row.riskLevel)) {
+              Object.assign(row, data);
+              count += 1;
+            }
+          }
+          return { count };
+        },
+        async deleteMany({ where }) {
+          let count = 0;
+          for (let i = store.length - 1; i >= 0; i -= 1) {
+            if (store[i].userId === where.userId && where.riskLevel.in.includes(store[i].riskLevel)) {
+              store.splice(i, 1);
+              count += 1;
+            }
+          }
+          return { count };
+        },
+      },
+    };
+    const res = await anonymizeUserSecurityAlerts('u-del', { prisma: mockPrisma });
+    assert.strictEqual(res.anonymizedHighCritical, 2);
+    assert.strictEqual(res.deletedLowMedium, 1);
+    assert.strictEqual(store.length, 2);
+    assert.strictEqual(store[0].userId, null);
+    assert.ok(store[0].anonymizedAt instanceof Date);
+    assert.strictEqual(store[0].ipAddress, null);
+
+    const authSrc = fs.readFileSync(path.join(__dirname, '..', 'routes', 'auth.js'), 'utf8');
+    assert.strictEqual(authSrc.includes('prisma.securityAlert.deleteMany({ where: { userId } })'), false);
+    assert.strictEqual(authSrc.includes('anonymizeUserSecurityAlerts(userId'), true);
+  });
+
+  await runTest('9. Socket.IO restricts master-admin-room exclusively to MASTER_ADMIN and retention preserves CRITICAL alerts', () => {
+    const idxSrc = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+    assert.strictEqual(idxSrc.includes("if (dbUser.role === 'MASTER_ADMIN')"), true);
+    assert.strictEqual(idxSrc.includes("socket.join('master-admin-room')"), true);
+    assert.strictEqual(idxSrc.includes("riskLevel: { not: 'CRITICAL' }"), true);
+    assert.strictEqual(idxSrc.includes('attachRequestContext'), true);
+    assert.strictEqual(idxSrc.includes('threatMonitorMiddleware'), true);
+
+    const aiSrc = fs.readFileSync(path.join(__dirname, '..', 'routes', 'ai.js'), 'utf8');
+    assert.strictEqual(aiSrc.includes('userAccess.aiDisabled'), true);
+    assert.strictEqual(aiSrc.includes("action: 'AI_CHAT_USAGE'"), true);
+  });
+
   console.log(`\nSecurity Monitoring Suite Results: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();

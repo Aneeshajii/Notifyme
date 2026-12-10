@@ -272,10 +272,44 @@ async function recordSecurityIncident(params, deps = {}) {
   }
 }
 
+async function anonymizeUserSecurityAlerts(userId, deps = {}) {
+  const prisma = deps.prisma || defaultPrisma;
+  if (!userId) return { anonymizedHighCritical: 0, deletedLowMedium: 0 };
+  const targetId = String(userId);
+  const now = new Date();
+
+  const updated = await prisma.securityAlert.updateMany({
+    where: {
+      userId: targetId,
+      riskLevel: { in: ['CRITICAL', 'HIGH'] },
+    },
+    data: {
+      userId: null,
+      anonymizedAt: now,
+      ipAddress: null,
+      deviceInfo: null,
+      conversationRef: null,
+    },
+  });
+
+  const deleted = await prisma.securityAlert.deleteMany({
+    where: {
+      userId: targetId,
+      riskLevel: { in: ['LOW', 'MEDIUM'] },
+    },
+  });
+
+  return {
+    anonymizedHighCritical: updated?.count || 0,
+    deletedLowMedium: deleted?.count || 0,
+  };
+}
+
 module.exports = {
   recordAuditEvent,
   recordAuditEventAsync,
   recordSecurityIncident,
+  anonymizeUserSecurityAlerts,
   getMonitoringStats,
   extractRequestContext,
 };

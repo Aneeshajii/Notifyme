@@ -12,6 +12,11 @@ const otplib = require('otplib');
 const qrcode = require('qrcode');
 const { JWT_SECRET, verifyToken, requireRole, invalidateUserAuthCache } = require('../middleware/auth');
 const {
+    recordAuditEventAsync,
+    recordSecurityIncident,
+    anonymizeUserSecurityAlerts
+} = require('../services/securityAuditService');
+const {
     encryptSecret,
     decryptSecret,
     isEncryptedSecret,
@@ -754,14 +759,29 @@ router.post('/login', loginLimiter, async (req, res) => {
                             userId: user.id,
                             riskLevel: user.role === 'MASTER_ADMIN' ? 'CRITICAL' : 'HIGH',
                             reason: 'BRUTE_FORCE_PASSWORD_ATTACK',
-                            explanation: `Security Alert: 5 consecutive failed password attempts detected for ${user.email} from IP ${clientIp}. Account automatically locked for 15 minutes.`,
+                            explanation: 'Security Alert: 5 consecutive failed password attempts detected. Account automatically locked for 15 minutes.',
+                            threatCategory: 'AUTH_ATTACK',
+                            riskScore: user.role === 'MASTER_ADMIN' ? 85 : 65,
+                            affectedEndpoint: 'POST /api/auth/login',
+                            requestId: req.requestId || null,
+                            ipAddress: req.clientMeta?.ip || clientIp || null,
+                            deviceInfo: req.clientMeta?.deviceInfo || null,
                             status: 'new'
                         }
                     });
                     await prisma.auditLog.create({
                         data: {
                             adminId: user.id,
+                            userId: user.id,
                             action: 'BRUTE_FORCE_LOCKOUT',
+                            eventType: 'AUTH_FAILED',
+                            actionDescription: 'Account locked for 15 minutes after 5 failed password attempts',
+                            requestId: req.requestId || null,
+                            platform: req.clientMeta?.platform || null,
+                            deviceInfo: req.clientMeta?.deviceInfo || null,
+                            status: 'BLOCKED',
+                            riskLevel: user.role === 'MASTER_ADMIN' ? 'CRITICAL' : 'HIGH',
+                            riskScore: user.role === 'MASTER_ADMIN' ? 85 : 65,
                             entityId: user.id,
                             details: JSON.stringify({ ip: clientIp, attempts: record.count, userAgent: req.headers['user-agent'] }),
                             ipAddress: clientIp
@@ -778,6 +798,7 @@ router.post('/login', loginLimiter, async (req, res) => {
                 });
             } else {
                 const remaining = MAX_FAILED_ATTEMPTS - record.count;
+                recordAuditEventAsync({ userId: user.id, actorId: user.id, action: 'LOGIN_FAILED', eventType: 'AUTH_FAILED', actionDescription: 'Failed password attempt', status: 'FAILURE', riskLevel: 'LOW', riskScore: 20, details: { attemptsInWindow: record.count, remainingAttempts: remaining }, req });
                 return res.status(401).json({
                     message: `Invalid credentials. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining before account lockout.`
                 });
@@ -788,6 +809,7 @@ router.post('/login', loginLimiter, async (req, res) => {
         await clearAccountFailedAttempts(normalizedEmail);
 
         if (user.isBlocked && user.role !== 'MASTER_ADMIN') return res.status(403).json({ message: 'Account is blocked' });
+        if (user.restrictedUntil && new Date(user.restrictedUntil) > new Date() && user.role !== 'MASTER_ADMIN') return res.status(403).json({ message: 'Account temporarily restricted pending security review.', code: 'ACCOUNT_RESTRICTED' });
 
         // Check if MFA is enabled (specifically for Admin Portal login)
         if (user.mfaEnabled) {
@@ -825,7 +847,16 @@ router.post('/login', loginLimiter, async (req, res) => {
         await prisma.auditLog.create({
             data: {
                 adminId: user.id,
+                userId: user.id,
                 action: 'USER_LOGIN',
+                eventType: 'AUTH_LOGIN',
+                actionDescription: 'Logged in successfully',
+                requestId: req.requestId || null,
+                platform: req.clientMeta?.platform || null,
+                deviceInfo: req.clientMeta?.deviceInfo || null,
+                status: 'SUCCESS',
+                riskLevel: 'LOW',
+                riskScore: 0,
                 entityId: user.id,
                 ipAddress: req.ip || req.socket.remoteAddress
             }
@@ -2448,7 +2479,7 @@ router.delete('/users/:id/terminate', verifyToken, requireRole('MASTER_ADMIN'), 
     await prisma.physicalStickerOrder.deleteMany({ where: { userId } });
     await prisma.payment.deleteMany({ where: { userId } });
     await prisma.pushSubscription.deleteMany({ where: { userId } });
-    await prisma.securityAlert.deleteMany({ where: { userId } });
+    await anonymizeUserSecurityAlerts(userId, { prisma });
     await prisma.notification.deleteMany({ where: { userId } });
     await prisma.familyShare.deleteMany({ where: { ownerId: userId } });
     
@@ -2578,7 +2609,7 @@ router.delete('/me', verifyToken, async (req, res) => {
     await prisma.physicalStickerOrder.deleteMany({ where: { userId } });
     await prisma.payment.deleteMany({ where: { userId } });
     await prisma.pushSubscription.deleteMany({ where: { userId } });
-    await prisma.securityAlert.deleteMany({ where: { userId } });
+    await anonymizeUserSecurityAlerts(userId, { prisma });
     await prisma.notification.deleteMany({ where: { userId } });
     await prisma.familyShare.deleteMany({ where: { ownerId: userId } });
     

@@ -272,8 +272,42 @@ router.post('/upload', uploadRateLimiter, uploadTagLimiter, uploadScannerLimiter
             return res.status(400).json({ error: 'No file uploaded' });
         }
 
+        const { detectSuspiciousUpload } = require('../services/threatDetectionService');
+        const { recordSecurityIncident } = require('../services/securityAuditService');
+        const uploadCheck = detectSuspiciousUpload(req.file);
+        if (uploadCheck.isSuspicious) {
+            fs.unlink(req.file.path, () => {});
+            setImmediate(() => {
+                recordSecurityIncident({
+                    userId: req.user?.id || null,
+                    threatCategory: uploadCheck.category || 'API_ABUSE',
+                    reason: uploadCheck.reason,
+                    baseScore: uploadCheck.baseScore || 65,
+                    affectedEndpoint: 'POST /api/messages/upload',
+                    accessDenied: true,
+                    metadata: { scannerId: req.scannerAuth?.scannerId || null },
+                    req,
+                    app: req.app,
+                }).catch(() => {});
+            });
+            return res.status(400).json({ error: 'Rejected suspicious upload filename or payload.' });
+        }
+
         if (!hasValidMediaSignature(req.file.path)) {
             fs.unlink(req.file.path, () => {});
+            setImmediate(() => {
+                recordSecurityIncident({
+                    userId: req.user?.id || null,
+                    threatCategory: 'API_ABUSE',
+                    reason: 'Uploaded file magic bytes failed media signature verification.',
+                    baseScore: 45,
+                    affectedEndpoint: 'POST /api/messages/upload',
+                    accessDenied: true,
+                    metadata: { scannerId: req.scannerAuth?.scannerId || null },
+                    req,
+                    app: req.app,
+                }).catch(() => {});
+            });
             return res.status(400).json({ error: 'Invalid file signature. Uploaded file is not a supported image or audio format.' });
         }
         

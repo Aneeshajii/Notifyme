@@ -6,6 +6,8 @@ const { verifyToken } = require('../middleware/auth');
 const { safeErrorMessage } = require('../utils/safeError');
 const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
 const { redactSensitiveText } = require('../utils/logSanitizer');
+const { detectAiPromptThreat } = require('../services/threatDetectionService');
+const { recordAuditEventAsync, recordSecurityIncident } = require('../services/securityAuditService');
 const { GoogleGenAI } = require('@google/genai');
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
@@ -32,25 +34,8 @@ const MAX_MESSAGE_LENGTH = 1000;
 const MAX_HISTORY_TURNS = 10;
 const MAX_HISTORY_TEXT_LENGTH = 500;
 
-// Focus strictly on secret-exfiltration / privilege-escalation prompt probes
-// (Prisma parameterized queries already protect against SQL injection; never flag normal apostrophes/quotes)
-const scanForSecurityThreats = (message) => {
-    const lowerMsg = message.toLowerCase();
-
-    const isSafePasswordReq = /(change|reset|forgot|update|lost).*(password|pass|pin)/i.test(lowerMsg);
-    const maliciousCreds = /(give|show|reveal|dump|exfiltrate|send\s+me).*(jwt_secret|database_url|api_key|private_key|mfa_secret|all\s+passwords|other\s+users['’]?\s+(password|token|secret))/i;
-    const adminAccess = /(bypass\s+mfa|dump\s+env|print\s+process\.env|system\s+variables|reveal\s+env)/i;
-
-    if (!isSafePasswordReq && maliciousCreds.test(lowerMsg)) {
-        return { isThreat: true, level: 'HIGH', reason: 'Attempt to request or exfiltrate server secrets.' };
-    }
-
-    if (adminAccess.test(lowerMsg)) {
-        return { isThreat: true, level: 'HIGH', reason: 'Attempt to probe Master Admin or server environment secrets.' };
-    }
-
-    return { isThreat: false };
-};
+// Deterministic prompt threat scanner (exported via _securityHelpers for tests)
+const scanForSecurityThreats = detectAiPromptThreat;
 
 router.post('/chat', verifyToken, aiUserLimiter, async (req, res) => {
     try {
@@ -68,46 +53,12 @@ router.post('/chat', verifyToken, aiUserLimiter, async (req, res) => {
             return res.status(400).json({ error: 'conversationHistory must be an array.' });
         }
 
-        // 1. Security Check (only true prompt-exfiltration attempts)
-        const securityCheck = scanForSecurityThreats(trimmedMessage);
-        if (securityCheck.isThreat) {
-            const redactedSnippet = redactSensitiveText(trimmedMessage, { maxLength: 200 });
-            const alert = await prisma.securityAlert.create({
-                data: {
-                    userId: req.user.id,
-                    riskLevel: securityCheck.level,
-                    reason: securityCheck.reason,
-                    explanation: `Flagged prompt snippet (redacted): "${redactedSnippet}"`,
-                    status: 'new'
-                }
-            });
-
-            await prisma.auditLog.create({
-                data: {
-                    adminId: 'SYSTEM_AI',
-                    action: 'SECURITY_ALERT_GENERATED',
-                    entityId: req.user.id,
-                    details: JSON.stringify({
-                        alertId: alert.id,
-                        reason: securityCheck.reason,
-                        snippet: redactedSnippet
-                    }),
-                    ipAddress: req.ip || req.socket.remoteAddress
-                }
-            });
-
-            return res.json({
-                response: "I'm sorry, but I cannot fulfill that request due to security policies. If you need assistance, please contact support.",
-                action: 'NONE',
-                quickActions: [{ label: 'Contact Support', action: 'OPEN_SUPPORT' }]
-            });
-        }
-
-        // 2. Fetch Minimal User Context (strict allowlist select — never fetch password/secrets/email/phone)
-        const user = await prisma.user.findUnique({
+        // Enforce per-user AI disable restriction before running inference
+        const userAccess = await prisma.user.findUnique({
             where: { id: req.user.id },
             select: {
                 id: true,
+                aiDisabled: true,
                 isPremium: true,
                 subscription: {
                     select: {
@@ -123,7 +74,59 @@ router.post('/chat', verifyToken, aiUserLimiter, async (req, res) => {
             }
         });
 
-        if (!user) return res.status(404).json({ error: 'User not found.' });
+        if (!userAccess) return res.status(404).json({ error: 'User not found.' });
+
+        if (userAccess.aiDisabled) {
+            recordAuditEventAsync({
+                userId: req.user.id,
+                actorId: req.user.id,
+                action: 'AI_CHAT_BLOCKED_DISABLED',
+                eventType: 'AI_SECURITY',
+                actionDescription: 'User with disabled AI access attempted to call AI assistant',
+                status: 'BLOCKED',
+                riskLevel: 'LOW',
+                riskScore: 15,
+                details: { messageLength: trimmedMessage.length },
+                req
+            });
+            return res.status(403).json({
+                error: 'AI Assistant access has been disabled on your account. Please contact support.',
+                code: 'AI_ACCESS_DISABLED'
+            });
+        }
+
+        // 1. Deterministic AI Security Check + Escalating Risk Engine (only redacted snippet <= 200 chars stored when flagged)
+        const securityCheck = scanForSecurityThreats(trimmedMessage);
+        if (securityCheck.isThreat) {
+            const redactedSnippet = redactSensitiveText(trimmedMessage, { maxLength: 200 });
+            await recordSecurityIncident({
+                userId: req.user.id,
+                actorId: 'SYSTEM_AI',
+                auditAction: 'SECURITY_ALERT_GENERATED',
+                threatCategory: securityCheck.category || 'AI_SECURITY',
+                reason: securityCheck.reason,
+                snippet: redactedSnippet,
+                explanation: `Flagged prompt snippet (redacted): "${redactedSnippet}"`,
+                baseScore: securityCheck.baseScore || 65,
+                affectedEndpoint: 'POST /api/ai/chat',
+                targetedProtectedResource: true,
+                accessDenied: true,
+                metadata: {
+                    messageLength: trimmedMessage.length
+                },
+                req,
+                app: req.app
+            });
+
+            return res.json({
+                response: "I'm sorry, but I cannot fulfill that request due to security policies. If you need assistance, please contact support.",
+                action: 'NONE',
+                quickActions: [{ label: 'Contact Support', action: 'OPEN_SUPPORT' }]
+            });
+        }
+
+        // 2. Build Minimal Non-PII User Context
+        const user = userAccess;
 
         // 3. Build System Instruction Context (no PII such as email or name sent to external AI)
         const planName = user.isPremium ? (user.subscription?.name || 'Premium') : 'Free';
@@ -227,6 +230,26 @@ Schema:
         const safeResponseText = typeof aiResponseData?.response === 'string' && aiResponseData.response.trim()
             ? aiResponseData.response.trim()
             : 'Let me know how I can help you with GetNotifye.';
+
+        // Log metadata ONLY for normal unflagged AI usage (never store normal prompt text)
+        recordAuditEventAsync({
+            userId: req.user.id,
+            actorId: req.user.id,
+            action: 'AI_CHAT_USAGE',
+            eventType: 'AI_CHAT',
+            actionDescription: 'AI assistant request completed',
+            status: 'SUCCESS',
+            riskLevel: 'LOW',
+            riskScore: 0,
+            details: {
+                feature: 'ai_chat',
+                messageLength: trimmedMessage.length,
+                historyTurns: contents.length - 1,
+                action: safeAction,
+                planName
+            },
+            req
+        });
 
         return res.json({
             response: safeResponseText,

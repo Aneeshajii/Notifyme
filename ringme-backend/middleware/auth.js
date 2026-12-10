@@ -24,7 +24,14 @@ async function getCachedUserAuth(userId, deps = {}) {
 
     const dbUser = await dbClient.user.findUnique({
         where: { id: idStr },
-        select: { id: true, role: true, isBlocked: true, tokenVersion: true }
+        select: {
+            id: true,
+            role: true,
+            isBlocked: true,
+            tokenVersion: true,
+            aiDisabled: true,
+            restrictedUntil: true,
+        }
     });
 
     if (dbUser && cacheClient && cacheClient.status === 'ready') {
@@ -88,6 +95,16 @@ function isValidAccessTokenPayload(decoded) {
     return true;
 }
 
+// Lazy-loaded security logging helpers so middleware stays cycle-free and resilient
+function logAuthSecurityAsync(fn) {
+    setImmediate(() => {
+        try {
+            const securityAudit = require('../services/securityAuditService');
+            Promise.resolve(fn(securityAudit)).catch(() => {});
+        } catch {}
+    });
+}
+
 // Middleware to verify JWT Access Token
 const verifyToken = async (req, res, next) => {
     const authHeader = req.headers.authorization;
@@ -100,6 +117,19 @@ const verifyToken = async (req, res, next) => {
     try {
         const decoded = jwt.verify(token, JWT_SECRET);
         if (!isValidAccessTokenPayload(decoded)) {
+            logAuthSecurityAsync((svc) =>
+                svc.recordAuditEvent({
+                    userId: decoded?.id || null,
+                    actorId: decoded?.id || 'ANONYMOUS',
+                    action: 'AUTH_INVALID_TOKEN_PURPOSE',
+                    eventType: 'AUTH_FAILED',
+                    actionDescription: 'Rejected non-access token submitted to protected endpoint',
+                    status: 'BLOCKED',
+                    riskLevel: 'MEDIUM',
+                    riskScore: 40,
+                    req,
+                })
+            );
             return res.status(401).json({ message: 'Invalid token purpose. Full authentication required.' });
         }
         const dbUser = await getCachedUserAuth(decoded.id);
@@ -107,19 +137,76 @@ const verifyToken = async (req, res, next) => {
             return res.status(401).json({ message: 'User not found' });
         }
         if (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN') {
+            logAuthSecurityAsync((svc) =>
+                svc.recordAuditEvent({
+                    userId: dbUser.id,
+                    actorId: dbUser.id,
+                    action: 'AUTH_BLOCKED_USER_ACCESS',
+                    eventType: 'AUTH_FAILED',
+                    actionDescription: 'Blocked user attempted to access authenticated endpoint',
+                    status: 'BLOCKED',
+                    riskLevel: 'MEDIUM',
+                    riskScore: 35,
+                    req,
+                })
+            );
             return res.status(403).json({ message: 'Account suspended. Contact support.', code: 'ACCOUNT_BLOCKED' });
+        }
+        if (dbUser.restrictedUntil && new Date(dbUser.restrictedUntil) > new Date() && dbUser.role !== 'MASTER_ADMIN') {
+            logAuthSecurityAsync((svc) =>
+                svc.recordAuditEvent({
+                    userId: dbUser.id,
+                    actorId: dbUser.id,
+                    action: 'AUTH_RESTRICTED_USER_ACCESS',
+                    eventType: 'AUTH_FAILED',
+                    actionDescription: 'Temporarily restricted user attempted API access',
+                    status: 'BLOCKED',
+                    riskLevel: 'MEDIUM',
+                    riskScore: 40,
+                    req,
+                })
+            );
+            return res.status(403).json({
+                message: 'Account temporarily restricted pending security review.',
+                code: 'ACCOUNT_RESTRICTED',
+            });
         }
         const tokenVer = typeof decoded.tokenVersion === 'number' ? decoded.tokenVersion : 0;
         const dbVer = typeof dbUser.tokenVersion === 'number' ? dbUser.tokenVersion : 0;
         if (tokenVer !== dbVer) {
+            logAuthSecurityAsync((svc) =>
+                svc.recordAuditEvent({
+                    userId: dbUser.id,
+                    actorId: dbUser.id,
+                    action: 'AUTH_REVOKED_TOKEN_REUSE',
+                    eventType: 'AUTH_FAILED',
+                    actionDescription: 'Revoked session tokenVersion rejected',
+                    status: 'BLOCKED',
+                    riskLevel: 'MEDIUM',
+                    riskScore: 45,
+                    req,
+                })
+            );
             return res.status(401).json({ message: 'Session has been revoked. Please sign in again.', code: 'TOKEN_REVOKED' });
         }
-        req.user = { ...decoded, role: dbUser.role };
+        req.user = { ...decoded, role: dbUser.role, aiDisabled: Boolean(dbUser.aiDisabled) };
         next();
     } catch (error) {
         if (error.name === 'TokenExpiredError') {
             return res.status(401).json({ message: 'Token Expired' });
         }
+        logAuthSecurityAsync((svc) =>
+            svc.recordAuditEvent({
+                actorId: 'ANONYMOUS',
+                action: 'AUTH_INVALID_SIGNATURE',
+                eventType: 'AUTH_FAILED',
+                actionDescription: 'Malformed or invalid JWT signature rejected',
+                status: 'FAILURE',
+                riskLevel: 'MEDIUM',
+                riskScore: 35,
+                req,
+            })
+        );
         res.status(403).json({ message: 'Invalid Token' });
     }
 };
@@ -131,6 +218,22 @@ const requireRole = (...allowedRoles) => {
             return res.status(401).json({ message: 'User role not found' });
         }
         if (!allowedRoles.includes(req.user.role)) {
+            logAuthSecurityAsync((svc) =>
+                svc.recordSecurityIncident({
+                    userId: req.user.id || null,
+                    threatCategory: 'ACCESS_CONTROL',
+                    reason: `Unauthorized privilege-level access attempt by role ${req.user.role}.`,
+                    baseScore: 60,
+                    targetedProtectedResource: true,
+                    accessDenied: true,
+                    metadata: {
+                        userRole: req.user.role,
+                        requiredRoles: allowedRoles,
+                    },
+                    req,
+                    app: req.app,
+                })
+            );
             return res.status(403).json({ message: 'Forbidden: Insufficient privileges.' });
         }
         next();

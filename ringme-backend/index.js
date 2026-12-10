@@ -120,6 +120,8 @@ app.set('io', io);
 const PORT = process.env.PORT || 5000;
 
 // Security Middleware
+const { attachRequestContext } = require('./middleware/requestContext');
+const { threatMonitorMiddleware } = require('./middleware/threatMonitor');
 app.use(helmet()); // Secure HTTP headers
 app.use(cors(corsOptions));
 app.use(express.json({
@@ -128,6 +130,7 @@ app.use(express.json({
     req.rawBody = buf.toString();
   }
 }));
+app.use(attachRequestContext);
 
 // In production, never leak raw internal/Prisma error.message strings in 5xx responses
 app.use((req, res, next) => {
@@ -163,6 +166,7 @@ const globalLimiter = createRedisLimiter({
   skip: (req) => req.path === '/health' || req.path === '/calls/exotel-callback',
 });
 app.use('/api', globalLimiter);
+app.use('/api', threatMonitorMiddleware);
 
 // Database Connection is handled automatically by PrismaClient
 console.log('Using Prisma ORM for PostgreSQL');
@@ -579,6 +583,9 @@ io.on('connection', (socket) => {
       if (['MASTER_ADMIN', 'ADMIN', 'MODERATOR'].includes(dbUser.role)) {
         socket.join('admin-room');
       }
+      if (dbUser.role === 'MASTER_ADMIN') {
+        socket.join('master-admin-room');
+      }
       debugLog(`User ${userIdStr} securely joined their rooms for incoming calls and updates (socket: ${socket.id}).`);
 
       // Resume any active calls if owner was temporarily reconnecting or woke up
@@ -600,13 +607,31 @@ io.on('connection', (socket) => {
       const tokenVer = typeof decoded.tokenVersion === 'number' ? decoded.tokenVersion : 0;
       const dbVer = typeof dbUser?.tokenVersion === 'number' ? dbUser.tokenVersion : 0;
       if (!dbUser || (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN') || tokenVer !== dbVer) return;
-      if (!['MASTER_ADMIN', 'ADMIN', 'MODERATOR'].includes(dbUser.role)) return;
+      if (!['MASTER_ADMIN', 'ADMIN', 'MODERATOR'].includes(dbUser.role)) {
+        const { recordSecurityIncident } = require('./services/securityAuditService');
+        setImmediate(() => {
+          recordSecurityIncident({
+            userId: String(dbUser.id),
+            threatCategory: 'ACCESS_CONTROL',
+            reason: `Unauthorized Socket.IO join-admin-room attempt by role ${dbUser.role}.`,
+            baseScore: 65,
+            affectedEndpoint: 'SOCKET join-admin-room',
+            targetedProtectedResource: true,
+            accessDenied: true,
+            io,
+          }).catch(() => {});
+        });
+        return;
+      }
 
       socket.userId = String(dbUser.id);
       socket.userRole = dbUser.role;
       socket.join(String(dbUser.id));
       socket.join(`user-room-${dbUser.id}`);
       socket.join('admin-room');
+      if (dbUser.role === 'MASTER_ADMIN') {
+        socket.join('master-admin-room');
+      }
     } catch (e) {
       debugLog('Token verification failed for join-admin-room:', e.message);
     }
@@ -1704,10 +1729,20 @@ async function cleanupExpiredOperationalData() {
       const sessionsDeleted = await deleteInChunks(prisma.session, { expiresAt: { lt: now } }, 5000);
       const otpsDeleted = await deleteInChunks(prisma.otpVerification, { expiresAt: { lt: now } }, 5000);
       const auditsDeleted = await deleteInChunks(prisma.auditLog, { createdAt: { lt: auditCutoff } }, 5000);
+      // Archive/prune resolved low/medium alerts past retention window; NEVER auto-delete CRITICAL alerts
+      const nonCriticalAlertsDeleted = await deleteInChunks(
+        prisma.securityAlert,
+        {
+          createdAt: { lt: auditCutoff },
+          status: { in: ['resolved', 'dismissed'] },
+          riskLevel: { not: 'CRITICAL' },
+        },
+        5000
+      );
 
-      if (sessionsDeleted || otpsDeleted || auditsDeleted) {
+      if (sessionsDeleted || otpsDeleted || auditsDeleted || nonCriticalAlertsDeleted) {
         console.log(
-          `[Retention] Pruned expired rows: sessions=${sessionsDeleted}, otps=${otpsDeleted}, auditLogs=${auditsDeleted} (>${retentionDays}d).`
+          `[Retention] Pruned expired rows: sessions=${sessionsDeleted}, otps=${otpsDeleted}, auditLogs=${auditsDeleted}, nonCriticalAlerts=${nonCriticalAlertsDeleted} (>${retentionDays}d).`
         );
       }
     } catch (err) {
