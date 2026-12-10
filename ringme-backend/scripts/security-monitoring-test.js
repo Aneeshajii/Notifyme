@@ -337,6 +337,56 @@ async function runTest(name, fn) {
     assert.strictEqual(aiSrc.includes("action: 'AI_CHAT_USAGE'"), true);
   });
 
+  await runTest('10. RBAC enforces MASTER_ADMIN-only 403 on all security alert & incident routes while keeping ADMIN access on other admin routes', () => {
+    const adminRouter = require('../routes/admin');
+    const { verifyStrictMasterAdmin, verifyMasterAdmin } = adminRouter._securityHelpers;
+    const strictGuard = verifyStrictMasterAdmin[1];
+    const generalGuard = verifyMasterAdmin[1];
+
+    const callRoleGuard = (guard, role) => {
+      let statusCode = 200;
+      let jsonBody = null;
+      let nextCalled = false;
+      const req = { user: { id: 'actor-1', role }, method: 'GET', originalUrl: '/api/admin/security-alerts' };
+      const res = {
+        status(code) { statusCode = code; return this; },
+        json(body) { jsonBody = body; return this; },
+      };
+      guard(req, res, () => { nextCalled = true; });
+      return { statusCode, jsonBody, nextCalled };
+    };
+
+    for (const deniedRole of ['FREE_USER', 'PREMIUM_USER', 'MODERATOR', 'ADMIN']) {
+      const r = callRoleGuard(strictGuard, deniedRole);
+      assert.strictEqual(r.statusCode, 403, `Role ${deniedRole} must get 403 on strict security routes`);
+      assert.strictEqual(r.nextCalled, false);
+    }
+
+    const masterRes = callRoleGuard(strictGuard, 'MASTER_ADMIN');
+    assert.strictEqual(masterRes.nextCalled, true, 'MASTER_ADMIN must pass strict security guard');
+
+    // Existing ADMIN access to non-security routes (/revenue, /system-health, etc.) remains unchanged
+    const regularAdminOtherRoute = callRoleGuard(generalGuard, 'ADMIN');
+    assert.strictEqual(regularAdminOtherRoute.nextCalled, true);
+
+    // Verify route definitions use verifyStrictMasterAdmin and AuditLog remains append-only (no delete/put audit routes)
+    const adminSrc = fs.readFileSync(path.join(__dirname, '..', 'routes', 'admin.js'), 'utf8');
+    const strictPaths = [
+      "router.get('/security-alerts/summary', verifyStrictMasterAdmin",
+      "router.get('/security-alerts', verifyStrictMasterAdmin",
+      "router.put('/security-alerts/:id/status', verifyStrictMasterAdmin",
+      "router.get('/security-alerts/:id', verifyStrictMasterAdmin",
+      "router.post('/security-alerts/:id/notes', verifyStrictMasterAdmin",
+      "router.get('/users/:userId/security-audit', verifyStrictMasterAdmin",
+      "router.post('/users/:userId/security-action', verifyStrictMasterAdmin",
+    ];
+    for (const sig of strictPaths) {
+      assert.strictEqual(adminSrc.includes(sig), true, `Missing strict MASTER_ADMIN guard on ${sig}`);
+    }
+    assert.strictEqual(adminSrc.includes('SENSITIVE_SECURITY_ACTIONS.has(action) && !confirmAction'), true);
+    assert.strictEqual(/router\.(delete|put|patch)\([^)]*audit/i.test(adminSrc), false, 'Audit logs must be append-only (no delete/put/patch)');
+  });
+
   console.log(`\nSecurity Monitoring Suite Results: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();
