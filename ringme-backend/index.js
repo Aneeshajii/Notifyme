@@ -1611,50 +1611,82 @@ async function autoExpireSubscriptions() {
   });
 }
 
+async function deleteExpiredMessagesWithMedia(where, chunkSize = 2000, maxBatches = 20) {
+  const uploadsRoot = path.resolve(__dirname, 'uploads');
+  const hasCloudinary = Boolean(
+    process.env.CLOUDINARY_CLOUD_NAME &&
+    process.env.CLOUDINARY_API_KEY &&
+    process.env.CLOUDINARY_API_SECRET
+  );
+  let cloudinary = null;
+  if (hasCloudinary) {
+    try {
+      cloudinary = require('cloudinary').v2;
+      cloudinary.config({
+        cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+        api_key: process.env.CLOUDINARY_API_KEY,
+        api_secret: process.env.CLOUDINARY_API_SECRET,
+      });
+    } catch {
+      cloudinary = null;
+    }
+  }
+
+  let totalDeleted = 0;
+  for (let i = 0; i < maxBatches; i++) {
+    const rows = await prisma.message.findMany({
+      where,
+      select: { id: true, mediaUrl: true, mediaType: true },
+      take: chunkSize,
+    });
+    if (!rows.length) break;
+
+    for (const msg of rows) {
+      if (typeof msg.mediaUrl !== 'string' || !msg.mediaUrl) continue;
+      if (msg.mediaUrl.startsWith('/uploads/')) {
+        const candidatePath = path.resolve(uploadsRoot, msg.mediaUrl.slice('/uploads/'.length));
+        if (candidatePath.startsWith(uploadsRoot + path.sep)) {
+          await fs.promises.unlink(candidatePath).catch(() => {});
+        }
+      } else if (cloudinary && msg.mediaUrl.includes('res.cloudinary.com/') && msg.mediaUrl.includes('/notifyme_chat/')) {
+        const match = msg.mediaUrl.match(/\/(notifyme_chat\/[^.?#]+)/);
+        if (match && match[1]) {
+          const resourceType = msg.mediaType === 'audio' || msg.mediaType === 'video' ? 'video' : 'image';
+          cloudinary.uploader.destroy(match[1], { resource_type: resourceType }).catch(() => {});
+        }
+      }
+    }
+
+    const res = await prisma.message.deleteMany({
+      where: { id: { in: rows.map((r) => r.id) } },
+    });
+    totalDeleted += res.count || 0;
+    if (rows.length < chunkSize) break;
+  }
+  return totalDeleted;
+}
+
 async function cleanupOldMessagesAndMedia() {
   return withLock('cron:media-cleanup', 600, async () => {
     try {
       const now = new Date();
-      const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
       const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-      const uploadsRoot = path.resolve(__dirname, 'uploads');
+      const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
 
-      // 1. Paginated local media cleanup (>24h)
-      let totalMediaCleaned = 0;
-      for (let page = 0; page < 40; page++) {
-        const oldMediaMessages = await prisma.message.findMany({
-          where: { createdAt: { lt: oneDayAgo }, mediaUrl: { not: null } },
-          select: { id: true, mediaUrl: true },
-          take: 500
-        });
-        if (oldMediaMessages.length === 0) break;
+      // Keep all QR tags untouched; retain messages & media 7 days on Basic and 30 days on all paid plans.
+      const basicDeleted = await deleteExpiredMessagesWithMedia({
+        createdAt: { lt: sevenDaysAgo },
+        tag: { owner: { isPremium: false, role: 'FREE_USER' } },
+      });
 
-        for (const msg of oldMediaMessages) {
-          if (typeof msg.mediaUrl === 'string' && msg.mediaUrl.startsWith('/uploads/')) {
-            const candidatePath = path.resolve(uploadsRoot, msg.mediaUrl.slice('/uploads/'.length));
-            if (candidatePath.startsWith(uploadsRoot + path.sep)) {
-              try {
-                await fs.promises.unlink(candidatePath);
-              } catch {}
-            }
-          }
-        }
+      const paidDeleted = await deleteExpiredMessagesWithMedia({
+        createdAt: { lt: thirtyDaysAgo },
+      });
 
-        await prisma.message.updateMany({
-          where: { id: { in: oldMediaMessages.map((m) => m.id) } },
-          data: { mediaUrl: null, mediaType: null, content: '[Media Expired]' }
-        });
-        totalMediaCleaned += oldMediaMessages.length;
-        if (oldMediaMessages.length < 500) break;
-      }
-      if (totalMediaCleaned > 0) {
-        console.log(`[Cleanup] Cleaned up media for ${totalMediaCleaned} messages.`);
-      }
-
-      // 2. Chunked deletion of messages older than 7 days
-      const deletedMsgs = await deleteInChunks(prisma.message, { createdAt: { lt: sevenDaysAgo } }, 5000);
-      if (deletedMsgs > 0) {
-        console.log(`[Cleanup] Deleted ${deletedMsgs} messages older than 7 days.`);
+      if (basicDeleted > 0 || paidDeleted > 0) {
+        console.log(
+          `[Cleanup] Pruned expired messages (basic>7d=${basicDeleted}, paid>30d=${paidDeleted}).`
+        );
       }
     } catch (err) {
       console.error('[Cleanup] Error during media/message cleanup:', err.message);

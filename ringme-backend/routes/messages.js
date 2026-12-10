@@ -765,12 +765,21 @@ router.get('/user/:userId', verifyToken, async (req, res) => {
         if (req.user.id !== req.params.userId && !isAdmin) {
             return res.status(403).json({ error: 'Forbidden' });
         }
-        const tags = await prisma.tag.findMany({ where: { ownerId: req.params.userId } });
+        const [owner, tags] = await Promise.all([
+            prisma.user.findUnique({ where: { id: req.params.userId }, select: { isPremium: true, role: true } }),
+            prisma.tag.findMany({ where: { ownerId: req.params.userId } }),
+        ]);
         const tagIds = tags.map(t => t.id);
+        const isPaidOrStaff = Boolean(owner?.isPremium || (owner?.role && owner.role !== 'FREE_USER'));
+        const retentionDays = isPaidOrStaff ? 30 : 7;
+        const retentionCutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000);
 
-        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 200);
+        const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 150, 1), 300);
         const messages = await prisma.message.findMany({
-            where: { tagId: { in: tagIds } },
+            where: {
+                tagId: { in: tagIds },
+                createdAt: { gte: retentionCutoff },
+            },
             include: { tag: true, conversation: true },
             orderBy: { createdAt: 'desc' },
             take: limit
