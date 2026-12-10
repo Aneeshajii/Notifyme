@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, Alert, ActivityIndicator, BackHandler, InteractionManager } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Alert, ActivityIndicator, BackHandler } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -8,18 +8,20 @@ import api from '../../services/api';
 import { ApplePressable } from '../../components/AppleMotion';
 import { THEME, GOLD_GRADIENT, CARD_SHADOW } from '../../constants/theme';
 
+let cachedSupportTickets: any[] | null = null;
+
 export default function SupportScreen() {
   const router = useRouter();
-  const [tickets, setTickets] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [tickets, setTickets] = useState<any[]>(cachedSupportTickets ?? []);
+  const [loading, setLoading] = useState(cachedSupportTickets === null);
 
-  const handleBack = () => {
+  const handleBack = useCallback(() => {
     if (router.canGoBack()) {
       router.back();
     } else {
       router.replace('/(app)/(tabs)/profile');
     }
-  };
+  }, [router]);
 
   useFocusEffect(useCallback(() => {
     const backAction = () => {
@@ -28,26 +30,24 @@ export default function SupportScreen() {
     };
     const backHandler = BackHandler.addEventListener('hardwareBackPress', backAction);
     return () => backHandler.remove();
-  }, []));
+  }, [handleBack]));
 
   useEffect(() => {
-    const task = InteractionManager.runAfterInteractions(() => {
-      fetchMyTickets();
-    });
-    return () => task.cancel();
+    let active = true;
+    api.get('/tickets/my')
+      .then((res) => {
+        const next = res.data || [];
+        cachedSupportTickets = next;
+        if (active) setTickets(next);
+      })
+      .catch((e) => {
+        console.log('Error fetching tickets:', e);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
   }, []);
-
-  const fetchMyTickets = async () => {
-    try {
-      setLoading(true);
-      const res = await api.get('/tickets/my');
-      setTickets(res.data || []);
-    } catch (e) {
-      console.log('Error fetching tickets:', e);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const handleViewArticles = () => {
     Alert.alert(

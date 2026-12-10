@@ -21,7 +21,6 @@ import Animated, {
   FadeInDown,
 } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
-import { useFocusEffect } from 'expo-router';
 import { IOS_SPRINGS } from '../constants/theme';
 
 /**
@@ -29,7 +28,7 @@ import { IOS_SPRINGS } from '../constants/theme';
  */
 export const ApplePhysics = IOS_SPRINGS;
 
-const MAX_STAGGERED_LIST_ITEMS = 8;
+const MAX_STAGGERED_LIST_ITEMS = 6;
 
 interface ApplePressableProps {
   onPress?: () => void;
@@ -57,7 +56,6 @@ export const ApplePressable: React.FC<ApplePressableProps> = ({
   children,
   style,
   activeScale = 0.97,
-  activeOpacity = 0.88,
   disabled = false,
   haptic = false,
   accessibilityLabel,
@@ -66,36 +64,28 @@ export const ApplePressable: React.FC<ApplePressableProps> = ({
 }) => {
   const reducedMotion = useReducedMotion();
   const scale = useSharedValue(1);
-  const opacity = useSharedValue(1);
 
   const animatedStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.get() }],
-    opacity: opacity.get(),
   }));
 
   const handlePressIn = useCallback(() => {
     if (disabled) return;
-    if (reducedMotion) {
-      opacity.set(withTiming(activeOpacity, { duration: 90 }));
-    } else {
+    if (!reducedMotion) {
       scale.set(withSpring(activeScale, IOS_SPRINGS.pressDown));
-      opacity.set(withTiming(activeOpacity, { duration: 90 }));
     }
 
     if (haptic && Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
-  }, [disabled, reducedMotion, activeScale, activeOpacity, haptic, scale, opacity]);
+  }, [disabled, reducedMotion, activeScale, haptic, scale]);
 
   const handlePressOut = useCallback(() => {
     if (disabled) return;
-    if (reducedMotion) {
-      opacity.set(withTiming(1, { duration: 130 }));
-    } else {
+    if (!reducedMotion) {
       scale.set(withSpring(1, IOS_SPRINGS.snappy));
-      opacity.set(withTiming(1, { duration: 140 }));
     }
-  }, [disabled, reducedMotion, scale, opacity]);
+  }, [disabled, reducedMotion, scale]);
 
   return (
     <ReanimatedPressable
@@ -134,58 +124,32 @@ export const AppleCard: React.FC<AppleCardProps> = ({
 };
 
 /**
- * LiquidScreen: Lightweight Reanimated 4 focus settle for tab screens.
- * Respects Reduce Motion by fading cleanly without positional shift.
+ * LiquidScreen: Zero-overhead container so native tab fade and stack push/pop
+ * run on the GPU without JS focus replay hitches on back navigation.
  */
 export const LiquidScreen: React.FC<{ children: React.ReactNode; style?: StyleProp<ViewStyle> }> = ({
   children,
   style,
 }) => {
-  const reducedMotion = useReducedMotion();
-  const opacity = useSharedValue(1);
-  const translateY = useSharedValue(0);
-
-  useFocusEffect(
-    useCallback(() => {
-      if (reducedMotion) {
-        opacity.set(0.85);
-        translateY.set(0);
-        opacity.set(withTiming(1, { duration: 150 }));
-        return;
-      }
-      opacity.set(0.92);
-      translateY.set(8);
-      opacity.set(withTiming(1, { duration: 180 }));
-      translateY.set(withSpring(0, IOS_SPRINGS.gentle));
-    }, [reducedMotion, opacity, translateY])
-  );
-
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: opacity.get(),
-    transform: [{ translateY: translateY.get() }],
-  }));
-
-  return (
-    <Animated.View style={[{ flex: 1 }, style, animatedStyle]}>
-      {children}
-    </Animated.View>
-  );
+  return <View style={[{ flex: 1 }, style]}>{children}</View>;
 };
 
 /**
- * LiquidEntrance: Staggered section entrance respecting Reduce Motion.
+ * LiquidEntrance: Crisp, fast section entrance respecting Reduce Motion.
  */
 export const LiquidEntrance: React.FC<{
   children: React.ReactNode;
   delay?: number;
   distance?: number;
   style?: StyleProp<ViewStyle>;
-}> = ({ children, delay = 0, distance = 12, style }) => {
+}> = ({ children, delay = 0, distance = 6, style }) => {
   const reducedMotion = useReducedMotion();
+  const cappedDelay = Math.min(delay, 45);
+  const cappedDistance = Math.min(distance, 6);
 
   if (reducedMotion) {
     return (
-      <Animated.View entering={FadeIn.duration(160)} style={style}>
+      <Animated.View entering={FadeIn.duration(110)} style={style}>
         {children}
       </Animated.View>
     );
@@ -193,13 +157,13 @@ export const LiquidEntrance: React.FC<{
 
   return (
     <Animated.View
-      entering={FadeInDown.delay(delay)
-        .duration(260)
+      entering={FadeInDown.delay(cappedDelay)
+        .duration(140)
         .springify()
-        .damping(IOS_SPRINGS.gentle.damping)
-        .stiffness(IOS_SPRINGS.gentle.stiffness)
-        .mass(IOS_SPRINGS.gentle.mass)
-        .withInitialValues({ transform: [{ translateY: distance }] })}
+        .damping(IOS_SPRINGS.snappy.damping)
+        .stiffness(IOS_SPRINGS.snappy.stiffness)
+        .mass(IOS_SPRINGS.snappy.mass)
+        .withInitialValues({ transform: [{ translateY: cappedDistance }] })}
       style={style}
     >
       {children}
@@ -208,7 +172,7 @@ export const LiquidEntrance: React.FC<{
 };
 
 /**
- * LiquidListItem: Staggered FadeInDown for list rows, capped at MAX_STAGGERED_LIST_ITEMS
+ * LiquidListItem: Fast staggered FadeInDown for list rows, capped at MAX_STAGGERED_LIST_ITEMS
  * so long lists render immediately without backlog. Falls back to FadeIn for Reduce Motion.
  */
 export const LiquidListItem: React.FC<{
@@ -224,7 +188,7 @@ export const LiquidListItem: React.FC<{
 
   if (reducedMotion) {
     return (
-      <Animated.View entering={FadeIn.duration(160)} style={style}>
+      <Animated.View entering={FadeIn.duration(110)} style={style}>
         {children}
       </Animated.View>
     );
@@ -232,12 +196,12 @@ export const LiquidListItem: React.FC<{
 
   return (
     <Animated.View
-      entering={FadeInDown.delay(index * 45)
-        .duration(240)
+      entering={FadeInDown.delay(index * 20)
+        .duration(130)
         .springify()
-        .damping(IOS_SPRINGS.gentle.damping)
-        .stiffness(IOS_SPRINGS.gentle.stiffness)
-        .mass(IOS_SPRINGS.gentle.mass)}
+        .damping(IOS_SPRINGS.snappy.damping)
+        .stiffness(IOS_SPRINGS.snappy.stiffness)
+        .mass(IOS_SPRINGS.snappy.mass)}
       style={style}
     >
       {children}
@@ -267,17 +231,17 @@ export const LiquidBottomSheet: React.FC<{
     let timer: ReturnType<typeof setTimeout> | null = null;
     if (visible) {
       rafId = requestAnimationFrame(() => setRenderModal(true));
-      backdropOpacity.set(withTiming(1, { duration: 180 }));
-      sheetTranslateY.set(reducedMotion ? 0 : Dimensions.get('window').height * 0.55);
+      backdropOpacity.set(withTiming(1, { duration: 120 }));
+      sheetTranslateY.set(reducedMotion ? 0 : Dimensions.get('window').height * 0.45);
       if (!reducedMotion) {
         sheetTranslateY.set(withSpring(0, IOS_SPRINGS.criticallyDamped));
       }
     } else if (renderModal) {
-      backdropOpacity.set(withTiming(0, { duration: 150 }));
+      backdropOpacity.set(withTiming(0, { duration: 110 }));
       if (!reducedMotion) {
-        sheetTranslateY.set(withTiming(Dimensions.get('window').height * 0.65, { duration: 170 }));
+        sheetTranslateY.set(withTiming(Dimensions.get('window').height * 0.55, { duration: 120 }));
       }
-      timer = setTimeout(() => setRenderModal(false), 180);
+      timer = setTimeout(() => setRenderModal(false), 125);
     }
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId);
@@ -333,10 +297,10 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     ...(Platform.OS === 'ios' ? { borderCurve: 'continuous' as any } : {}),
     shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.4,
-    shadowRadius: 20,
-    elevation: 5,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.35,
+    shadowRadius: 16,
+    elevation: Platform.OS === 'android' ? 2 : 5,
     borderWidth: 1,
     borderColor: 'rgba(246, 211, 101, 0.22)',
   },

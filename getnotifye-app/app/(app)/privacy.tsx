@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, Switch, TouchableOpacity, Alert, ActivityIndicator, BackHandler, InteractionManager } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Switch, TouchableOpacity, Alert, ActivityIndicator, BackHandler } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
@@ -7,49 +7,82 @@ import api from '../../services/api';
 import { ApplePressable } from '../../components/AppleMotion';
 import { THEME } from '../../constants/theme';
 
+let cachedPrivacySettings: {
+  hideEmail: boolean;
+  hidePhone: boolean;
+  allowAnonymousMsg: boolean;
+  allowAudioCalls: boolean;
+  allowImageSharing: boolean;
+} | null = null;
+let cachedBlockedUsers: any[] | null = null;
+
 export default function PrivacyScreen() {
   const router = useRouter();
-  const [blockedUsers, setBlockedUsers] = useState<any[]>([]);
-  const [loadingBlocked, setLoadingBlocked] = useState(false);
-  const [loadingSettings, setLoadingSettings] = useState(true);
+  const [blockedUsers, setBlockedUsers] = useState<any[]>(cachedBlockedUsers ?? []);
+  const [loadingBlocked, setLoadingBlocked] = useState(cachedBlockedUsers === null);
+  const [loadingSettings, setLoadingSettings] = useState(cachedPrivacySettings === null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
   
-  const [settings, setSettings] = useState({
-    hideEmail: true,
-    hidePhone: true,
-    allowAnonymousMsg: true,
-    allowAudioCalls: true,
-    allowImageSharing: true,
-  });
+  const [settings, setSettings] = useState(
+    cachedPrivacySettings ?? {
+      hideEmail: true,
+      hidePhone: true,
+      allowAnonymousMsg: true,
+      allowAudioCalls: true,
+      allowImageSharing: true,
+    }
+  );
 
-  useEffect(() => {
-    const task = InteractionManager.runAfterInteractions(() => {
-      fetchBlockedUsers();
-      fetchPrivacySettings();
-    });
-    return () => task.cancel();
+  const fetchBlockedUsers = useCallback(async () => {
+    try {
+      const res = await api.get('/auth/blocked');
+      cachedBlockedUsers = Array.isArray(res.data) ? res.data : [];
+      setBlockedUsers(cachedBlockedUsers);
+    } catch (error) {
+      console.log('Error fetching blocked users:', error);
+    } finally {
+      setLoadingBlocked(false);
+    }
   }, []);
 
-  const fetchPrivacySettings = async () => {
-    try {
-      setLoadingSettings(true);
-      const res = await api.get('/auth/privacy');
-      if (res.data) {
-        setSettings({
-          hideEmail: res.data.hideEmail ?? true,
-          hidePhone: res.data.hidePhone ?? true,
-          allowAnonymousMsg: (res.data.allowMessages ?? res.data.allowAnonymousMsg) ?? true,
-          allowAudioCalls: res.data.allowAudioCalls ?? true,
-          allowImageSharing: res.data.allowImageSharing ?? true,
-        });
-      }
-    } catch (error) {
-      console.log('Error fetching privacy settings:', error);
-    } finally {
-      setLoadingSettings(false);
-    }
-  };
+  useEffect(() => {
+    let active = true;
+    api.get('/auth/blocked')
+      .then((res) => {
+        cachedBlockedUsers = Array.isArray(res.data) ? res.data : [];
+        if (active) setBlockedUsers(cachedBlockedUsers);
+      })
+      .catch((error) => {
+        console.log('Error fetching blocked users:', error);
+      })
+      .finally(() => {
+        if (active) setLoadingBlocked(false);
+      });
+
+    api.get('/auth/privacy')
+      .then((res) => {
+        if (res.data) {
+          const next = {
+            hideEmail: res.data.hideEmail ?? true,
+            hidePhone: res.data.hidePhone ?? true,
+            allowAnonymousMsg: (res.data.allowMessages ?? res.data.allowAnonymousMsg) ?? true,
+            allowAudioCalls: res.data.allowAudioCalls ?? true,
+            allowImageSharing: res.data.allowImageSharing ?? true,
+          };
+          cachedPrivacySettings = next;
+          if (active) setSettings(next);
+        }
+      })
+      .catch((error) => {
+        console.log('Error fetching privacy settings:', error);
+      })
+      .finally(() => {
+        if (active) setLoadingSettings(false);
+      });
+
+    return () => { active = false; };
+  }, []);
 
   const toggleSetting = async (key: keyof typeof settings) => {
     const nextVal = !settings[key];
@@ -68,6 +101,7 @@ export default function PrivacyScreen() {
         payload.allowMessages = nextVal;
       }
       await api.put('/auth/privacy', payload);
+      cachedPrivacySettings = { ...settings, [key]: nextVal };
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2200);
     } catch (error) {
@@ -80,35 +114,23 @@ export default function PrivacyScreen() {
     }
   };
 
-  const fetchBlockedUsers = async () => {
-    try {
-      setLoadingBlocked(true);
-      const res = await api.get('/auth/blocked');
-      setBlockedUsers(res.data);
-    } catch (error) {
-      console.log('Error fetching blocked users:', error);
-    } finally {
-      setLoadingBlocked(false);
-    }
-  };
-
   const handleUnblock = async (scannerId: string) => {
     try {
       await api.delete(`/auth/blocked/${scannerId}`);
       Alert.alert('Success', 'User unblocked.');
-      fetchBlockedUsers();
-    } catch (error) {
+      void fetchBlockedUsers();
+    } catch {
       Alert.alert('Error', 'Failed to unblock user.');
     }
   };
 
-  const handleBack = () => {
+  const handleBack = useCallback(() => {
     if (router.canGoBack()) {
       router.back();
     } else {
       router.replace('/(app)/(tabs)/profile');
     }
-  };
+  }, [router]);
 
   useFocusEffect(useCallback(() => {
     const backAction = () => {
@@ -117,26 +139,7 @@ export default function PrivacyScreen() {
     };
     const backHandler = BackHandler.addEventListener('hardwareBackPress', backAction);
     return () => backHandler.remove();
-  }, []));
-
-  const SeniorToggle = ({ title, description, checked, onChange, isSaving }: any) => (
-    <View style={styles.toggleContainer}>
-      <View style={styles.toggleTextContainer}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-          <Text style={styles.toggleTitle}>{title}</Text>
-          {isSaving && <ActivityIndicator size="small" color={THEME.gold} />}
-        </View>
-        <Text style={styles.toggleDesc}>{description}</Text>
-      </View>
-      <Switch
-        value={checked}
-        onValueChange={onChange}
-        disabled={isSaving}
-        trackColor={{ false: '#2A2A34', true: THEME.goldDark }}
-        thumbColor={checked ? THEME.gold : '#9CA3AF'}
-      />
-    </View>
-  );
+  }, [handleBack]));
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
@@ -267,3 +270,23 @@ const styles = StyleSheet.create({
   legalBtn: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: THEME.borderSubtle },
   legalBtnText: { fontSize: 15.5, fontWeight: '600', color: THEME.textPrimary }
 });
+
+const SeniorToggle = React.memo(({ title, description, checked, onChange, isSaving }: any) => (
+  <View style={styles.toggleContainer}>
+    <View style={styles.toggleTextContainer}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+        <Text style={styles.toggleTitle}>{title}</Text>
+        {isSaving && <ActivityIndicator size="small" color={THEME.gold} />}
+      </View>
+      <Text style={styles.toggleDesc}>{description}</Text>
+    </View>
+    <Switch
+      value={checked}
+      onValueChange={onChange}
+      disabled={isSaving}
+      trackColor={{ false: '#2A2A34', true: THEME.goldDark }}
+      thumbColor={checked ? THEME.gold : '#9CA3AF'}
+    />
+  </View>
+));
+SeniorToggle.displayName = 'SeniorToggle';

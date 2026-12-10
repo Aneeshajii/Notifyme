@@ -559,11 +559,12 @@ export default function AppLayout() {
       screenOptions={{
         headerShown: false,
         contentStyle: { backgroundColor: THEME.bg },
-        animation: Platform.OS === 'ios' ? 'default' : 'slide_from_right',
+        animation: Platform.OS === 'ios' ? 'default' : 'ios_from_right',
+        animationDuration: Platform.OS === 'ios' ? 230 : undefined,
         gestureEnabled: true,
         gestureDirection: 'horizontal',
         fullScreenGestureEnabled: Platform.OS === 'ios',
-        freezeOnBlur: true,
+        freezeOnBlur: false,
       }}
     >
       <Stack.Screen

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, memo } from 'react';
-import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, Linking, Image, Platform, BackHandler, InteractionManager } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, ActivityIndicator, Alert, Linking, Image, Platform, BackHandler } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE, RAZORPAY_KEY_ID } from '../../constants/config';
@@ -141,11 +141,13 @@ const PlanCardItem = memo(({
   );
 });
 
+let cachedSubscriptionPlans: any[] | null = null;
+
 export default function SubscriptionsScreen() {
   const { user, refreshUserData } = useAuth();
   const router = useRouter();
-  const [plans, setPlans] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [plans, setPlans] = useState<any[]>(cachedSubscriptionPlans ?? []);
+  const [loading, setLoading] = useState(cachedSubscriptionPlans === null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [checkoutVisible, setCheckoutVisible] = useState(false);
   const [orderInfo, setOrderInfo] = useState<RazorpayOrderInfo | null>(null);
@@ -173,7 +175,9 @@ export default function SubscriptionsScreen() {
     const fetchPlans = async () => {
       try {
         const res = await api.get('/subscriptions');
-        if (isMounted) setPlans(res.data);
+        const nextPlans = Array.isArray(res.data) ? res.data : [];
+        cachedSubscriptionPlans = nextPlans;
+        if (isMounted) setPlans(nextPlans);
       } catch (err) {
         console.error("Failed to fetch subscriptions:", err);
       } finally {
@@ -181,27 +185,23 @@ export default function SubscriptionsScreen() {
       }
     };
 
-    const task = InteractionManager.runAfterInteractions(() => {
-      if (!isMounted) return;
-      fetchPlans();
+    fetchPlans();
 
-      if (Platform.OS === 'android') {
-        setupGooglePlayBilling(
-          async () => {
-            if (isMounted) {
-              await refreshUserData();
-            }
-          },
-          (err) => {
-            console.warn('[SubscriptionsScreen] Google Play Billing notice:', err);
+    if (Platform.OS === 'android') {
+      setupGooglePlayBilling(
+        async () => {
+          if (isMounted) {
+            await refreshUserData();
           }
-        );
-      }
-    });
+        },
+        (err) => {
+          console.warn('[SubscriptionsScreen] Google Play Billing notice:', err);
+        }
+      );
+    }
 
     return () => {
       isMounted = false;
-      task.cancel();
       if (Platform.OS === 'android') {
         cleanupGooglePlayBilling();
       }

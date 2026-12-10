@@ -472,7 +472,7 @@ function RootLayoutNav() {
         headerShown: false,
         contentStyle: { backgroundColor: '#0B0B0E' },
         animation: 'fade',
-        animationDuration: 220,
+        animationDuration: 150,
         gestureEnabled: false,
       }}
     >

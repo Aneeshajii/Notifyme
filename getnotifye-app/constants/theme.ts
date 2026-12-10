@@ -6,24 +6,24 @@ export const OBSIDIAN_CARD_GRADIENT = ['#17171D', '#111115'] as const;
 
 export const IOS_SPRINGS = {
   pressDown: {
-    damping: 24,
-    stiffness: 420,
-    mass: 0.7,
+    damping: 26,
+    stiffness: 520,
+    mass: 0.5,
   },
   snappy: {
-    damping: 20,
-    stiffness: 320,
-    mass: 0.85,
+    damping: 22,
+    stiffness: 420,
+    mass: 0.65,
   },
   gentle: {
-    damping: 20,
-    stiffness: 200,
-    mass: 1,
+    damping: 22,
+    stiffness: 320,
+    mass: 0.75,
   },
   criticallyDamped: {
-    damping: 28,
-    stiffness: 260,
-    mass: 1,
+    damping: 32,
+    stiffness: 380,
+    mass: 0.7,
     overshootClamping: true,
   },
 } as const;
@@ -77,12 +77,12 @@ export const THEME = {
 export const CARD_SHADOW = Platform.select({
   ios: {
     shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.45,
-    shadowRadius: 20,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.35,
+    shadowRadius: 16,
   },
   android: {
-    elevation: 6,
+    elevation: 2,
   },
   default: {},
 });
