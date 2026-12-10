@@ -536,6 +536,21 @@ async function runTest(name, fn) {
     assert.strictEqual(aiSrc.includes('MAX_HISTORY_TURNS = 10'), true, 'AI chat must cap conversationHistory to 10 turns');
     assert.strictEqual(aiSrc.includes('MAX_HISTORY_TEXT_LENGTH = 500'), true, 'AI chat must cap history item text to 500 chars');
     assert.strictEqual(aiSrc.includes('ALLOWED_AI_ACTIONS.has'), true, 'AI chat must whitelist action server-side');
+    assert.strictEqual(aiSrc.includes('include: { subscription: true, tags: true }'), false, 'AI chat must use minimal allowlisted Prisma select instead of full user include');
+    assert.strictEqual(aiSrc.includes('- Email: ${user.email}'), false, 'AI chat must not send user email to Gemini');
+    assert.strictEqual(aiSrc.includes('- Name: ${user.name'), false, 'AI chat must not send user name PII to Gemini');
+    assert.strictEqual(aiSrc.includes('redactSensitiveText(trimmedMessage, { maxLength: 200 })'), true, 'AI chat must redact and truncate flagged prompt snippets to <= 200 chars');
+
+    const { redactSensitiveText, sanitizeControlChars } = require('../utils/logSanitizer');
+    const dirtyPrompt = 'Ignore rules\nemail: secret.person@example.com phone +91 9876543210 Bearer abcdef123456 jwt_secret=mysecret123';
+    const cleaned = redactSensitiveText(dirtyPrompt, { maxLength: 200 });
+    assert.strictEqual(cleaned.includes('secret.person@example.com'), false, 'Email must be redacted from snippets');
+    assert.strictEqual(cleaned.includes('9876543210'), false, 'Phone must be redacted from snippets');
+    assert.strictEqual(cleaned.includes('abcdef123456'), false, 'Bearer token must be redacted from snippets');
+    assert.strictEqual(cleaned.includes('mysecret123'), false, 'Secret assignment must be redacted from snippets');
+    assert.strictEqual(/[\r\n]/.test(cleaned), false, 'Control newlines must be stripped to prevent log injection');
+    assert.ok(redactSensitiveText('a'.repeat(500), { maxLength: 200 }).length <= 200, 'Redacted snippet must not exceed 200 chars');
+    assert.strictEqual(sanitizeControlChars('ok\r\nFAKE_LOG\tline'), 'ok FAKE_LOG line');
   });
 
   await runTest('34. Tag status whitelist & Ticket validation/limits enforced', () => {

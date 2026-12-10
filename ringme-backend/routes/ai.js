@@ -5,6 +5,7 @@ const prisma = require('../prismaClient');
 const { verifyToken } = require('../middleware/auth');
 const { safeErrorMessage } = require('../utils/safeError');
 const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
+const { redactSensitiveText } = require('../utils/logSanitizer');
 const { GoogleGenAI } = require('@google/genai');
 
 const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
@@ -70,12 +71,13 @@ router.post('/chat', verifyToken, aiUserLimiter, async (req, res) => {
         // 1. Security Check (only true prompt-exfiltration attempts)
         const securityCheck = scanForSecurityThreats(trimmedMessage);
         if (securityCheck.isThreat) {
+            const redactedSnippet = redactSensitiveText(trimmedMessage, { maxLength: 200 });
             const alert = await prisma.securityAlert.create({
                 data: {
                     userId: req.user.id,
                     riskLevel: securityCheck.level,
                     reason: securityCheck.reason,
-                    explanation: `The user sent a message that triggered security policies: "${trimmedMessage.slice(0, 300)}"`,
+                    explanation: `Flagged prompt snippet (redacted): "${redactedSnippet}"`,
                     status: 'new'
                 }
             });
@@ -85,7 +87,11 @@ router.post('/chat', verifyToken, aiUserLimiter, async (req, res) => {
                     adminId: 'SYSTEM_AI',
                     action: 'SECURITY_ALERT_GENERATED',
                     entityId: req.user.id,
-                    details: JSON.stringify({ alertId: alert.id, reason: securityCheck.reason }),
+                    details: JSON.stringify({
+                        alertId: alert.id,
+                        reason: securityCheck.reason,
+                        snippet: redactedSnippet
+                    }),
                     ipAddress: req.ip || req.socket.remoteAddress
                 }
             });
@@ -97,25 +103,37 @@ router.post('/chat', verifyToken, aiUserLimiter, async (req, res) => {
             });
         }
 
-        // 2. Fetch User Context
+        // 2. Fetch Minimal User Context (strict allowlist select — never fetch password/secrets/email/phone)
         const user = await prisma.user.findUnique({
             where: { id: req.user.id },
-            include: { subscription: true, tags: true }
+            select: {
+                id: true,
+                isPremium: true,
+                subscription: {
+                    select: {
+                        name: true,
+                        maxQrCodes: true
+                    }
+                },
+                _count: {
+                    select: {
+                        tags: true
+                    }
+                }
+            }
         });
 
         if (!user) return res.status(404).json({ error: 'User not found.' });
 
-        // 3. Build System Instruction Context
+        // 3. Build System Instruction Context (no PII such as email or name sent to external AI)
         const planName = user.isPremium ? (user.subscription?.name || 'Premium') : 'Free';
         const limit = user.subscription?.maxQrCodes || (user.isPremium ? 10 : 1);
-        const currentQRCodes = user.tags.length;
+        const currentQRCodes = user._count?.tags ?? 0;
 
         const systemInstruction = `You are the NotifyMe AI Assistant. You must act as a friendly, helpful product and customer-support assistant.
 You understand natural language, typos, and follow-up questions. Do not act like a rigid keyword bot.
 
 USER CONTEXT:
-- Name: ${user.name || 'User'}
-- Email: ${user.email}
 - Current Plan: ${planName}
 - QR Code Limits: They have created ${currentQRCodes} out of their ${limit} allowed QR codes.
 - Is Premium: ${user.isPremium}
