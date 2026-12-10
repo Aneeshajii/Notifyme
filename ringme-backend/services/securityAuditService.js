@@ -305,10 +305,22 @@ async function anonymizeUserSecurityAlerts(userId, deps = {}) {
   };
 }
 
+async function safeCreateRawAuditLog(createArgs, deps = {}) {
+  const prisma = deps.prisma || defaultPrisma;
+  try {
+    return await prisma.auditLog.create(createArgs);
+  } catch (err) {
+    monitoringFailureCount += 1;
+    console.error(`[SecurityAuditFailure] Failed to persist audit log (#${monitoringFailureCount}):`, err?.message || err);
+    return null;
+  }
+}
+
 module.exports = {
   recordAuditEvent,
   recordAuditEventAsync,
   recordSecurityIncident,
+  safeCreateRawAuditLog,
   anonymizeUserSecurityAlerts,
   getMonitoringStats,
   extractRequestContext,

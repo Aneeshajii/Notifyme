@@ -14,6 +14,7 @@ const { JWT_SECRET, verifyToken, requireRole, invalidateUserAuthCache } = requir
 const {
     recordAuditEventAsync,
     recordSecurityIncident,
+    safeCreateRawAuditLog,
     anonymizeUserSecurityAlerts
 } = require('../services/securityAuditService');
 const {
@@ -769,7 +770,7 @@ router.post('/login', loginLimiter, async (req, res) => {
                             status: 'new'
                         }
                     });
-                    await prisma.auditLog.create({
+                    await safeCreateRawAuditLog({
                         data: {
                             adminId: user.id,
                             userId: user.id,
@@ -844,7 +845,7 @@ router.post('/login', loginLimiter, async (req, res) => {
             }
         });
 
-        await prisma.auditLog.create({
+        await safeCreateRawAuditLog({
             data: {
                 adminId: user.id,
                 userId: user.id,
@@ -1135,7 +1136,7 @@ router.post('/mfa/disable', verifyToken, loginLimiter, async (req, res) => {
             data: { mfaEnabled: false, mfaSecret: null }
         });
 
-        await prisma.auditLog.create({
+        await safeCreateRawAuditLog({
             data: {
                 adminId: user.id,
                 action: 'USER_MFA_DISABLED',
@@ -1210,7 +1211,7 @@ router.post('/login/verify-mfa', loginLimiter, async (req, res) => {
             }
         });
 
-        await prisma.auditLog.create({
+        await safeCreateRawAuditLog({
             data: {
                 adminId: user.id,
                 action: 'USER_LOGIN_MFA',
@@ -1350,7 +1351,7 @@ router.post('/google/verify', loginLimiter, async (req, res) => {
             }
         });
 
-        await prisma.auditLog.create({
+        await safeCreateRawAuditLog({
             data: {
                 adminId: user.id,
                 action: 'USER_LOGIN_GOOGLE',
@@ -1510,7 +1511,7 @@ router.post('/apple/verify', loginLimiter, async (req, res) => {
             }
         });
 
-        await prisma.auditLog.create({
+        await safeCreateRawAuditLog({
             data: {
                 adminId: user.id,
                 action: 'USER_LOGIN_APPLE',
@@ -1551,7 +1552,7 @@ router.post('/logout', verifyToken, async (req, res) => {
                 where: { userId: req.user.id, token: refreshToken }
             }).catch(() => {});
         }
-        await prisma.auditLog.create({
+        await safeCreateRawAuditLog({
             data: {
                 adminId: req.user.id,
                 action: 'USER_LOGOUT',
@@ -2005,7 +2006,7 @@ router.put('/profile/:id', verifyToken, async (req, res) => {
     const io = req.app.get('io');
     if (io) io.to(`user-room-${req.params.id}`).emit('account-updated');
 
-    await prisma.auditLog.create({
+    await safeCreateRawAuditLog({
       data: {
         adminId: req.user.id,
         action: pendingEmailChange ? 'EMAIL_CHANGE_REQUESTED' : 'PROFILE_UPDATED',
@@ -2173,7 +2174,7 @@ router.post('/email-change/confirm', verifyToken, loginLimiter, async (req, res)
     sendEmailChangedNotice(oldEmail, targetEmail).catch(() => {});
 
     // Record both old and new email in AuditLog
-    await prisma.auditLog.create({
+    await safeCreateRawAuditLog({
       data: {
         adminId: user.id,
         action: 'USER_EMAIL_CHANGED',
@@ -2373,7 +2374,7 @@ router.put('/users/:id/profile-pic', verifyToken, requireRole('MASTER_ADMIN', 'A
         const io = req.app.get('io');
         if (io) io.to(`user-room-${req.params.id}`).emit('account-updated');
 
-        await prisma.auditLog.create({
+        await safeCreateRawAuditLog({
             data: {
                 adminId: req.user.id,
                 action: 'UPDATE_PROFILE_PIC',
@@ -2397,7 +2398,7 @@ router.delete('/users/:id/profile-pic', verifyToken, requireRole('MASTER_ADMIN',
             data: { profilePicUrl: null }
         });
         
-        await prisma.auditLog.create({
+        await safeCreateRawAuditLog({
             data: {
                 adminId: req.user.id,
                 action: 'REMOVE_PROFILE_PIC',
@@ -2447,7 +2448,7 @@ router.post('/users/:id/block', verifyToken, requireRole('MASTER_ADMIN', 'MODERA
         }
     }
     
-    await prisma.auditLog.create({
+    await safeCreateRawAuditLog({
         data: {
             adminId: req.user.id,
             action: isBlocked ? 'BLOCK_USER' : 'UNBLOCK_USER',
@@ -2502,7 +2503,7 @@ router.delete('/users/:id/terminate', verifyToken, requireRole('MASTER_ADMIN'), 
     const io = req.app.get('io');
     if (io) io.to(`user-room-${userId}`).emit('account-updated');
     
-    await prisma.auditLog.create({
+    await safeCreateRawAuditLog({
         data: {
             adminId: req.user.id,
             action: 'TERMINATE_USER',
@@ -2726,7 +2727,7 @@ router.post('/users/:id/grant-premium', verifyToken, requireRole('MASTER_ADMIN')
       const io = req.app.get('io');
       if (io) io.to(`user-room-${req.params.id}`).emit('account-updated');
 
-      await prisma.auditLog.create({
+      await safeCreateRawAuditLog({
           data: {
               adminId: req.user.id,
               action: 'GRANT_PREMIUM',
@@ -2773,7 +2774,7 @@ router.post('/users/:id/revoke-premium', verifyToken, requireRole('MASTER_ADMIN'
       const io = req.app.get('io');
       if (io) io.to(`user-room-${req.params.id}`).emit('account-updated');
 
-      await prisma.auditLog.create({
+      await safeCreateRawAuditLog({
           data: {
               adminId: req.user.id,
               action: 'REVOKE_PREMIUM',
@@ -2955,7 +2956,7 @@ router.put('/privacy', verifyToken, async (req, res) => {
             }
         });
 
-        await prisma.auditLog.create({
+        await safeCreateRawAuditLog({
             data: {
                 adminId: req.user.id,
                 action: 'PRIVACY_UPDATED',
@@ -3023,7 +3024,7 @@ router.post('/blocked', verifyToken, async (req, res) => {
 router.post('/report-abuse', verifyToken, authLimiter, async (req, res) => {
     try {
         const { messageId, senderId, reason, details } = req.body;
-        await prisma.auditLog.create({
+        await safeCreateRawAuditLog({
             data: {
                 adminId: req.user.id,
                 action: 'REPORT_ABUSE_UGC',

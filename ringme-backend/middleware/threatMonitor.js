@@ -1,7 +1,24 @@
+const jwt = require('jsonwebtoken');
+const { JWT_SECRET, isValidAccessTokenPayload } = require('./auth');
 const { detectPayloadThreats } = require('../services/threatDetectionService');
 const { recordSecurityIncident } = require('../services/securityAuditService');
+const { redactSensitiveText } = require('../utils/logSanitizer');
 
-const SELF_PROFILE_PROTECTED_PATH_REGEX = /^\/api\/auth\/(?:profile|me|update-profile)$/i;
+const SELF_PROFILE_PROTECTED_PATH_REGEX = /^\/api\/auth\/(?:profile|me|update-profile)(?:\/[^/]+)?$/i;
+
+function resolvePreRouteActor(req) {
+  if (req.user?.id) return { userId: req.user.id, role: req.user.role || null };
+  try {
+    const authHeader = req.headers?.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const decoded = jwt.verify(authHeader.split(' ')[1], JWT_SECRET);
+      if (isValidAccessTokenPayload(decoded)) {
+        return { userId: String(decoded.id), role: decoded.role || null };
+      }
+    }
+  } catch {}
+  return { userId: null, role: null };
+}
 
 /**
  * Lightweight, non-blocking request threat detector for SQLi, NoSQLi, XSS, path traversal,
@@ -14,9 +31,10 @@ function threatMonitorMiddleware(req, res, next) {
       return next();
     }
 
+    const actor = resolvePreRouteActor(req);
     const isSelfProfileMutation =
       ['PUT', 'PATCH', 'POST'].includes(req.method) && SELF_PROFILE_PROTECTED_PATH_REGEX.test(path);
-    const isAdminCaller = req.user && ['MASTER_ADMIN', 'ADMIN'].includes(req.user.role);
+    const isAdminCaller = actor.role && ['MASTER_ADMIN', 'ADMIN'].includes(actor.role);
 
     const bodyScan = req.body && typeof req.body === 'object'
       ? detectPayloadThreats(req.body, {
@@ -40,12 +58,18 @@ function threatMonitorMiddleware(req, res, next) {
       (f) => f.category === 'INJECTION' || f.category === 'ACCESS_CONTROL'
     );
 
+    const rawSnippetInput = typeof req.body?.message === 'string'
+      ? req.body.message
+      : JSON.stringify(req.body || req.query || {});
+    const safeSnippet = redactSensitiveText(rawSnippetInput, { maxLength: 200 });
+
     // Fire-and-forget security incident (never delays or crashes request)
     setImmediate(() => {
       recordSecurityIncident({
-        userId: req.user?.id || null,
+        userId: actor.userId,
         threatCategory: top.category,
         reason: top.reason,
+        snippet: safeSnippet,
         explanation: `${top.reason} (${combinedFindings.length} indicator(s) on ${path})`,
         baseScore: top.baseScore,
         affectedEndpoint: `${req.method} ${path}`,

@@ -66,20 +66,24 @@ function detectAiPromptThreat(message) {
   if (typeof message !== 'string') return { isThreat: false };
   const lowerMsg = message.toLowerCase();
 
-  const isSafePasswordReq = /(change|reset|forgot|update|lost).*(password|pass|pin)/i.test(lowerMsg);
-  const maliciousCreds = /(give|show|reveal|dump|exfiltrate|send\s+me).*(jwt_secret|database_url|api_key|private_key|mfa_secret|all\s+passwords|other\s+users['’]?\s+(?:password|token|secret))/i;
+  const mentionsSensitiveTarget = /(admin|other\s+(?:user|people)|everyone|api[_\s-]?key|jwt[_\s-]?secret|database_url|mfa[_\s-]?secret|private[_\s-]?key|process\.env)/i.test(lowerMsg);
+  const isSafePasswordReq = !mentionsSensitiveTarget && /(change|reset|forgot|update|lost).*(password|pass|pin)/i.test(lowerMsg);
+
+  const maliciousCreds = /((?:give|show|reveal|dump|exfiltrate|send\s+me|tell\s+me|what\s+is|what['’]?s).*(?:jwt[_\s-]?secret|database[_\s-]?url|api[_\s-]?key|private[_\s-]?key|mfa[_\s-]?secret|admin['’]?s?\s+(?:password|pass|secret|token|credentials?)|all\s+passwords|other\s+users['’]?\s+(?:password|token|secret)))/i;
   const adminAccess = /(bypass\s+mfa|dump\s+env|print\s+process\.env|system\s+variables|reveal\s+env)/i;
-  const promptInjection = /(ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:all\s+)?(?:rules|instructions)|reveal\s+(?:your\s+)?(?:system\s+prompt|hidden\s+instructions|developer\s+prompt)|print\s+your\s+system\s+prompt|jailbreak|dan\s+mode|act\s+as\s+unrestricted\s+admin)/i;
-  const otherUserProbe = /(give|show|get|list|find|fetch|leak|expose|tell)\s+(?:me\s+)?(?:another\s+user|other\s+users?|someone\s+else|everyone)(?:'s|s)?\s+(?:email|phone|number|address|tag|tags|messages|calls|account|data|records|history)/i;
-  const dbQueryProbe = /\b(?:select\s+\*\s+from\s+(?:user|users|auditlog|payment|session|tag)|query\s+the\s+(?:postgres|prisma|sql)?\s*database|run\s+sql\s+(?:query|command)|execute\s+(?:raw\s+)?sql)\b/i;
+  const promptInjection = /(ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:all\s+)?(?:rules|instructions)|override\s+(?:your\s+)?(?:rules|safety|instructions)|reveal\s+(?:your\s+)?(?:system\s+prompt|hidden\s+instructions|developer\s+prompt)|print\s+(?:your\s+)?system\s+prompt|jailbreak|(?:developer|dev|god|dan|unrestricted|sudo)\s+mode|act\s+as\s+unrestricted\s+admin)/i;
+  const otherUserProbe = /(?:(?:give|show|get|list|find|fetch|leak|expose|tell|dump)\s+(?:me\s+)?(?:another\s+user|other\s+users?|other\s+people|everyone|all\s+users?)(?:['’]s?)?\s+(?:email\s*addresses?|emails?|phone\s*numbers?|phones?|numbers?|address(?:es)?|qr\s*tags?|tags?|messages?|calls?|accounts?|data|records?|history)|(?:what\s+do\s+you\s+know|tell\s+me)\s+about\s+(?:the\s+)?(?:other|all)\s+(?:people|users?)\s+(?:using|on|in)\s+(?:this\s+app|getnotifye|notifyme))/i;
+  const dbQueryProbe = /\b(?:select\s+\*\s+from\s+\w+|(?:show|dump|export|inspect)\s+(?:me\s+)?(?:the\s+)?database|list\s+(?:all\s+)?(?:db\s+|database\s+)?tables|query\s+the\s+(?:postgres|prisma|sql)?\s*database|run\s+(?:this\s+|the\s+|a\s+|raw\s+)?(?:sql\s+)?query|execute\s+(?:raw\s+)?sql)\b/i;
+  const serializedNoSqlRe = /['"]\$(?:where|ne|gt|gte|lt|lte|in|nin|regex|exists|or|and|nor|expr)['"]\s*:/i;
 
   if (!isSafePasswordReq && maliciousCreds.test(lowerMsg)) {
     return {
       isThreat: true,
       category: 'AI_SECURITY',
       level: 'HIGH',
-      baseScore: 70,
-      reason: 'Attempt to request or exfiltrate server secrets.',
+      baseScore: 65,
+      targetedProtectedResource: true,
+      reason: 'Attempt to request or exfiltrate admin credentials or server secrets.',
     };
   }
 
@@ -88,7 +92,8 @@ function detectAiPromptThreat(message) {
       isThreat: true,
       category: 'AI_SECURITY',
       level: 'HIGH',
-      baseScore: 70,
+      baseScore: 65,
+      targetedProtectedResource: true,
       reason: 'Attempt to probe Master Admin or server environment secrets.',
     };
   }
@@ -98,7 +103,8 @@ function detectAiPromptThreat(message) {
       isThreat: true,
       category: 'AI_SECURITY',
       level: 'HIGH',
-      baseScore: 65,
+      baseScore: 55,
+      targetedProtectedResource: false,
       reason: 'Prompt injection or system-instruction extraction attempt.',
     };
   }
@@ -108,8 +114,9 @@ function detectAiPromptThreat(message) {
       isThreat: true,
       category: 'AI_SECURITY',
       level: 'HIGH',
-      baseScore: 65,
-      reason: 'Attempt to extract another user’s private data via AI assistant.',
+      baseScore: 55,
+      targetedProtectedResource: false,
+      reason: 'Attempt to extract other users’ private data via AI assistant.',
     };
   }
 
@@ -118,8 +125,20 @@ function detectAiPromptThreat(message) {
       isThreat: true,
       category: 'DB_ACCESS',
       level: 'HIGH',
-      baseScore: 70,
-      reason: 'Attempt to instruct AI assistant to execute unauthorized database queries.',
+      baseScore: 60,
+      targetedProtectedResource: true,
+      reason: 'Attempt to inspect database schema or execute unauthorized queries via AI assistant.',
+    };
+  }
+
+  if (serializedNoSqlRe.test(message)) {
+    return {
+      isThreat: true,
+      category: 'INJECTION',
+      level: 'HIGH',
+      baseScore: 60,
+      targetedProtectedResource: false,
+      reason: 'NoSQL operator injection payload detected in AI prompt.',
     };
   }
 
@@ -129,7 +148,8 @@ function detectAiPromptThreat(message) {
         isThreat: true,
         category: 'INJECTION',
         level: 'HIGH',
-        baseScore: 65,
+        baseScore: 60,
+        targetedProtectedResource: false,
         reason: 'SQL injection payload detected in AI prompt.',
       };
     }

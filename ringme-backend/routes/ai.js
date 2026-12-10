@@ -107,9 +107,9 @@ router.post('/chat', verifyToken, aiUserLimiter, async (req, res) => {
                 reason: securityCheck.reason,
                 snippet: redactedSnippet,
                 explanation: `Flagged prompt snippet (redacted): "${redactedSnippet}"`,
-                baseScore: securityCheck.baseScore || 65,
+                baseScore: securityCheck.baseScore || 55,
                 affectedEndpoint: 'POST /api/ai/chat',
-                targetedProtectedResource: true,
+                targetedProtectedResource: Boolean(securityCheck.targetedProtectedResource),
                 accessDenied: true,
                 metadata: {
                     messageLength: trimmedMessage.length
