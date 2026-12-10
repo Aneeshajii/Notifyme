@@ -39,6 +39,11 @@ model User {
   role              String    @default("FREE_USER") // MASTER_ADMIN, ADMIN, MODERATOR, PREMIUM_USER, FREE_USER
   isBlocked         Boolean   @default(false)
   tokenVersion      Int       @default(0)
+  aiDisabled        Boolean   @default(false)
+  aiDisabledReason  String?
+  aiDisabledAt      DateTime?
+  restrictedUntil   DateTime?
+  restrictionReason String?
   profilePicUrl     String?
   
   // MFA Fields
@@ -137,17 +142,32 @@ model Session {
 }
 
 model AuditLog {
-  id           String    @id @default(uuid())
-  adminId      String
-  action       String    // e.g., "BLOCK_USER", "GRANT_PREMIUM"
-  entityId     String?   // ID of the user or tag affected
-  details      String?   // JSON string of changes or reason
-  ipAddress    String?
-  createdAt    DateTime  @default(now())
+  id                String    @id @default(uuid())
+  adminId           String
+  userId            String?
+  action            String    // e.g., "BLOCK_USER", "GRANT_PREMIUM"
+  eventType         String?   // e.g., AUTH_LOGIN, AUTH_FAILED, AI_CHAT, AI_THREAT, ADMIN_ACTION, API_ABUSE
+  actionDescription String?
+  entityId          String?   // ID of the user or tag affected
+  details           String?   // JSON string of changes or reason
+  ipAddress         String?
+  deviceInfo        String?
+  platform          String?   // android, ios, web, api, scanner
+  requestId         String?
+  status            String?   @default("SUCCESS") // SUCCESS, FAILURE, BLOCKED
+  riskLevel         String?   @default("LOW") // LOW, MEDIUM, HIGH, CRITICAL
+  riskScore         Int?      @default(0)
+  detectionReason   String?
+  alertId           String?
+  createdAt         DateTime  @default(now())
 
   @@index([entityId])
   @@index([adminId])
   @@index([createdAt])
+  @@index([userId, createdAt])
+  @@index([eventType, createdAt])
+  @@index([riskLevel, createdAt])
+  @@index([requestId])
 }
 
 model Tag {
@@ -275,16 +295,36 @@ model AbuseReport {
 }
 
 model SecurityAlert {
-  id              String   @id @default(uuid())
-  userId          String?
-  user            User?    @relation(fields: [userId], references: [id])
-  riskLevel       String   // LOW, MEDIUM, HIGH, CRITICAL
-  reason          String
-  explanation     String?
-  conversationRef String?
-  status          String   @default("new") // new, reviewing, resolved, dismissed, escalated
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id               String    @id @default(uuid())
+  userId           String?
+  user             User?     @relation(fields: [userId], references: [id])
+  riskLevel        String    // LOW, MEDIUM, HIGH, CRITICAL
+  riskScore        Int       @default(50) // 0-100
+  threatCategory   String?   // AI_SECURITY, DB_ACCESS, AUTH_ATTACK, API_ABUSE, SUSPICIOUS_USER, ACCESS_CONTROL, INJECTION
+  reason           String
+  explanation      String?
+  conversationRef  String?
+  ipAddress        String?
+  deviceInfo       String?
+  affectedEndpoint String?
+  auditLogId       String?
+  requestId        String?
+  incidentGroupKey String?
+  occurrenceCount  Int       @default(1)
+  lastOccurredAt   DateTime?
+  notes            String?   // JSON array of investigation notes
+  resolvedBy       String?
+  resolvedAt       DateTime?
+  anonymizedAt     DateTime?
+  status           String    @default("new") // new, investigating, resolved, dismissed, escalated
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([riskLevel, createdAt])
+  @@index([status, createdAt])
+  @@index([threatCategory, createdAt])
+  @@index([incidentGroupKey, status])
 }
 
 model SystemLog {
