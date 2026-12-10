@@ -1,5 +1,6 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
 import axios from 'axios';
+import { io } from 'socket.io-client';
 import { Shield, ShieldAlert, Menu, X, Users, QrCode, Search, LogOut, Activity, DollarSign, Settings, ChevronLeft, MessageSquare, PieChart, Bell, LifeBuoy, AlertTriangle, Lock, FileText, Server, Download, PhoneCall, BarChart, CreditCard, Package, History, CheckCircle2, Clock, Calendar, RefreshCw } from 'lucide-react';
 import './index.css';
 
@@ -15,9 +16,11 @@ const AnnouncementsTab = lazy(() => import('./components/AnnouncementsTab'));
 const GlobalSettings = lazy(() => import('./components/GlobalSettings'));
 const ChatViewer = lazy(() => import('./components/ChatViewer'));
 const SecurityAlertsTab = lazy(() => import('./components/SecurityAlertsTab'));
+const UserSecurityAuditSection = lazy(() => import('./components/UserSecurityAuditSection'));
 const QRDownloadModal = lazy(() => import('./components/QRDownloadModal'));
 
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
+const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || API_BASE.replace(/\/api\/?$/, '');
 
 interface UserType {
   id: string;
@@ -227,6 +230,10 @@ function App() {
   const [auditLogCategoryFilter, setAuditLogCategoryFilter] = useState<string>('All Activity');
   const [auditLogSearchQuery, setAuditLogSearchQuery] = useState<string>('');
   const [loadingDetails, setLoadingDetails] = useState(false);
+  const [openSecurityAlertsCount, setOpenSecurityAlertsCount] = useState<number>(0);
+  const [focusedSecurityAlertId, setFocusedSecurityAlertId] = useState<string | null>(null);
+  const [focusedAuditAlertId, setFocusedAuditAlertId] = useState<string | null>(null);
+  const [liveSecurityToast, setLiveSecurityToast] = useState<any | null>(null);
   
   // Advanced User Management State
   const [isEditingUser, setIsEditingUser] = useState(false);
@@ -594,6 +601,43 @@ function App() {
     fetchData();
   }, [token]);
 
+  useEffect(() => {
+    if (!token) {
+      setOpenSecurityAlertsCount(0);
+      return;
+    }
+
+    const fetchOpenCount = async () => {
+      try {
+        const res = await axios.get(`${API_BASE}/admin/security-alerts`, {
+          params: { limit: 1 }
+        });
+        if (typeof res.data?.openCount === 'number') {
+          setOpenSecurityAlertsCount(res.data.openCount);
+        }
+      } catch {
+        // Non-MASTER_ADMIN staff receive 403 here; silently leave badge hidden
+      }
+    };
+
+    fetchOpenCount();
+    const sock = io(SOCKET_URL, { transports: ['websocket', 'polling'] });
+    sock.on('connect', () => {
+      sock.emit('join-admin-room', { token });
+    });
+    sock.on('security:alert:new', (alert: any) => {
+      setOpenSecurityAlertsCount((c) => c + 1);
+      setLiveSecurityToast(alert);
+    });
+    sock.on('security:alert:updated', () => {
+      fetchOpenCount();
+    });
+
+    return () => {
+      sock.disconnect();
+    };
+  }, [token]);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -802,8 +846,13 @@ const handleLogout = async () => {
           <button className={`nav-item ${activeTab === 'analytics' ? 'active' : ''}`} onClick={() => { setActiveTab('analytics'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'analytics' ? '#4f46e5' : '#94a3b8' }}>
             <BarChart size={20} /> Analytics & Reports
           </button>
-          <button className={`nav-item ${activeTab === 'ai-alerts' ? 'active' : ''}`} onClick={() => { setActiveTab('ai-alerts'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'ai-alerts' ? '#4f46e5' : '#94a3b8' }}>
-            <ShieldAlert size={20} /> Security Alerts
+          <button className={`nav-item ${activeTab === 'ai-alerts' ? 'active' : ''}`} onClick={() => { setFocusedSecurityAlertId(null); setActiveTab('ai-alerts'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'ai-alerts' ? '#4f46e5' : '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '12px' }}><ShieldAlert size={20} /> Security Alerts</span>
+            {openSecurityAlertsCount > 0 && (
+              <span style={{ background: '#ef4444', color: 'white', borderRadius: '999px', padding: '1px 7px', fontSize: '11px', fontWeight: 'bold', lineHeight: '16px' }}>
+                {openSecurityAlertsCount > 99 ? '99+' : openSecurityAlertsCount}
+              </span>
+            )}
           </button>
           <button className={`nav-item ${activeTab === 'security' ? 'active' : ''}`} onClick={() => { setActiveTab('security'); setMobileMenuOpen(false); }} style={{ color: activeTab === 'security' ? '#4f46e5' : '#94a3b8' }}>
             <Shield size={20} /> Security Dashboard
@@ -1524,75 +1573,19 @@ const handleLogout = async () => {
                                   );
                               })()}
 
-                                <div style={{ background: 'white', padding: '24px', borderRadius: '16px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)' }}>
-                                      <h3 style={{ margin: '0 0 20px', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}><ShieldAlert size={20} color="#4f46e5"/> Audit Logs</h3>
-                                      
-                                      <div style={{ display: 'flex', gap: '12px', marginBottom: '20px' }}>
-                                          <select 
-                                            value={auditLogCategoryFilter} 
-                                            onChange={(e) => setAuditLogCategoryFilter(e.target.value)}
-                                            style={{ padding: '8px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#f8fafc', flex: 1 }}
-                                          >
-                                              <option>All Activity</option>
-                                              <option>Authentication</option>
-                                              <option>Profile</option>
-                                              <option>QR Codes</option>
-                                              <option>Subscription</option>
-                                              <option>Security</option>
-                                              <option>Support</option>
-                                          </select>
-                                          <div style={{ position: 'relative', flex: 2 }}>
-                                              <Search size={16} color="#94a3b8" style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)' }} />
-                                              <input 
-                                                type="text" 
-                                                value={auditLogSearchQuery} 
-                                                onChange={(e) => setAuditLogSearchQuery(e.target.value)}
-                                                placeholder="Search activity..." 
-                                                style={{ width: '100%', padding: '8px 8px 8px 32px', borderRadius: '8px', border: '1px solid #cbd5e1' }}
-                                              />
-                                          </div>
-                                      </div>
-
-                                      {(() => {
-                                          const filteredLogs = selectedUserAuditLogs.filter(log => {
-                                              const actionLower = log.action.toLowerCase();
-                                              const detailsLower = (log.details || '').toLowerCase();
-                                              const matchesSearch = actionLower.includes(auditLogSearchQuery.toLowerCase()) || detailsLower.includes(auditLogSearchQuery.toLowerCase());
-                                              if (!matchesSearch) return false;
-                                              
-                                              switch(auditLogCategoryFilter) {
-                                                  case 'Authentication': return actionLower.includes('login') || actionLower.includes('logout') || actionLower.includes('account');
-                                                  case 'Profile': return actionLower.includes('profile') || actionLower.includes('delivery_address');
-                                                  case 'QR Codes': return actionLower.includes('qr_');
-                                                  case 'Subscription': return actionLower.includes('subscrib') || actionLower.includes('premium') || actionLower.includes('renew') || actionLower.includes('sticker') || actionLower.includes('delivery_address');
-                                                  case 'Security': return actionLower.includes('password') || actionLower.includes('mfa') || actionLower.includes('block') || actionLower.includes('session');
-                                                  case 'Support': return actionLower.includes('ticket');
-                                                  default: return true;
-                                              }
-                                          });
-
-                                            return filteredLogs.length > 0 ? (
-                                                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', maxHeight: '500px', overflowY: 'auto', paddingRight: '8px' }}>
-                                                    {filteredLogs.map(log => {
-                                                        const { actor, humanAction } = formatAuditLogMessage(log);
-                                                        return (
-                                                            <div key={log.id} style={{ padding: '12px', borderLeft: '4px solid #4f46e5', background: '#f8fafc', borderRadius: '0 8px 8px 0', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                                                    <strong style={{ color: '#0f172a', fontSize: '14px' }}>{humanAction}</strong>
-                                                                    <span style={{ fontSize: '12px', color: '#64748b' }}>{new Date(log.createdAt).toLocaleString()}</span>
-                                                                </div>
-                                                                <p style={{ margin: 0, fontSize: '13px', color: '#475569' }}>
-                                                                    <span style={{ fontWeight: '600' }}>By:</span> {actor}
-                                                                </p>
-                                                            </div>
-                                                        );
-                                                    })}
-                                                </div>
-                                            ) : (
-                                              <p style={{ color: '#94a3b8', textAlign: 'center', padding: '20px' }}>No audit logs found matching criteria.</p>
-                                          );
-                                      })()}
-                                  </div>
+                                <UserSecurityAuditSection
+                                  userId={selectedUser.id}
+                                  focusAlertId={focusedAuditAlertId}
+                                  onNavigateToAlert={(alertId) => {
+                                    setFocusedSecurityAlertId(alertId);
+                                    setSelectedUser(null);
+                                    setActiveTab('ai-alerts');
+                                  }}
+                                  onUserUpdated={(patch) => {
+                                    setSelectedUser((prev) => (prev ? { ...prev, ...patch } : prev));
+                                    setUsers((prev) => prev.map((u) => (u.id === selectedUser.id ? { ...u, ...patch } : u)));
+                                  }}
+                                />
                           </div>
                       </div>
                     </>
@@ -1645,7 +1638,27 @@ const handleLogout = async () => {
               )}
 
               {activeTab === 'analytics' && <AnalyticsTab />}
-              {activeTab === 'ai-alerts' && <SecurityAlertsTab />}
+              {activeTab === 'ai-alerts' && (
+                <SecurityAlertsTab
+                  initialAlertId={focusedSecurityAlertId}
+                  onOpenCountChange={setOpenSecurityAlertsCount}
+                  onOpenUserProfile={async (uid, alertId) => {
+                    setFocusedAuditAlertId(alertId || null);
+                    setActiveTab('users');
+                    const matched = users.find((u) => u.id === uid);
+                    if (matched) {
+                      handleUserClick(matched);
+                    } else {
+                      try {
+                        const res = await axios.get(`${API_BASE}/admin/users/${uid}/security-audit`);
+                        if (res.data?.user) {
+                          handleUserClick(res.data.user);
+                        }
+                      } catch {}
+                    }
+                  }}
+                />
+              )}
               {activeTab === 'monitoring' && <MonitoringTab />}
               {activeTab === 'support' && <SupportTab />}
               {activeTab === 'reports' && <ReportsTab />}
@@ -2105,6 +2118,56 @@ const handleLogout = async () => {
             onClose={() => setDownloadingTag(null)} 
           />
         </Suspense>
+      )}
+
+      {liveSecurityToast && (
+        <div style={{
+          position: 'fixed',
+          bottom: '24px',
+          right: '24px',
+          zIndex: 1400,
+          background: '#0f172a',
+          color: 'white',
+          border: `2px solid ${liveSecurityToast.riskLevel === 'CRITICAL' ? '#ef4444' : '#f59e0b'}`,
+          borderRadius: '14px',
+          padding: '16px',
+          maxWidth: '380px',
+          boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.35)'
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 800, fontSize: '12px', color: liveSecurityToast.riskLevel === 'CRITICAL' ? '#fca5a5' : '#fde68a' }}>
+              <ShieldAlert size={16} /> LIVE {liveSecurityToast.riskLevel || 'HIGH'} SECURITY ALERT
+            </span>
+            <button onClick={() => setLiveSecurityToast(null)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}>
+              <X size={16} />
+            </button>
+          </div>
+          <div style={{ fontSize: '13px', fontWeight: 600, marginBottom: '4px' }}>
+            {liveSecurityToast.reason || 'Suspicious security event detected'}
+          </div>
+          <div style={{ fontSize: '11px', color: '#cbd5e1', marginBottom: '10px' }}>
+            Category: {liveSecurityToast.threatCategory || 'SECURITY'} · Score: {liveSecurityToast.riskScore ?? 75}
+          </div>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              onClick={() => {
+                setFocusedSecurityAlertId(liveSecurityToast.id || null);
+                setLiveSecurityToast(null);
+                setSelectedUser(null);
+                setActiveTab('ai-alerts');
+              }}
+              style={{ flex: 1, padding: '7px 10px', borderRadius: '8px', border: 'none', background: '#ef4444', color: 'white', fontWeight: 700, fontSize: '12px', cursor: 'pointer' }}
+            >
+              Inspect Alert
+            </button>
+            <button
+              onClick={() => setLiveSecurityToast(null)}
+              style={{ padding: '7px 10px', borderRadius: '8px', border: '1px solid #334155', background: 'transparent', color: '#cbd5e1', fontSize: '12px', cursor: 'pointer' }}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
