@@ -25,6 +25,7 @@ import Subscriptions from './components/Subscriptions';
 const ScanHistory = lazy(() => import('./components/ScanHistory'));
 const SupportCenter = lazy(() => import('./components/SupportCenter'));
 import AboutUs from './components/AboutUs';
+import ContactUs from './components/ContactUs';
 import PublicHomepage from './components/PublicHomepage';
 import VerifyEmail from './pages/VerifyEmail';
 import PrivacyPolicy from './components/PrivacyPolicy';
@@ -1354,8 +1355,18 @@ function urlBase64ToUint8Array(base64String: string) {
   }
   if (window.location.pathname.includes('/about')) {
     return (
-      <div style={{ backgroundColor: '#f8fafc', minHeight: '100vh', padding: '20px' }}>
-        <AboutUs setActiveTab={() => window.location.href = '/'} />
+      <div style={{ backgroundColor: '#0B0B0E', minHeight: '100vh' }}>
+        <AboutUs
+          setActiveTab={() => { window.location.href = '/'; }}
+          onContactClick={() => { window.location.href = '/contact'; }}
+        />
+      </div>
+    );
+  }
+  if (window.location.pathname.includes('/contact')) {
+    return (
+      <div style={{ backgroundColor: '#0B0B0E', minHeight: '100vh' }}>
+        <ContactUs />
       </div>
     );
   }
@@ -1433,7 +1444,7 @@ function urlBase64ToUint8Array(base64String: string) {
           <div style={{ marginBottom: '16px' }}>
             <button className={`nav-item ${activeTab === 'about_us' ? 'active' : ''}`} onClick={() => { setActiveTab('about_us'); setMobileMenuOpen(false); }}><Info size={20} /> About Us</button>
             <button className={`nav-item ${activeTab === 'support' ? 'active' : ''}`} onClick={() => { setActiveTab('support'); setMobileMenuOpen(false); }}><HelpCircle size={20} /> Support Center</button>
-            <button className={`nav-item ${activeTab === 'settings' ? 'active' : ''}`} onClick={() => { setActiveTab('settings'); setMobileMenuOpen(false); }}><Phone size={20} /> Contact Us</button>
+            <button className={`nav-item ${activeTab === 'contact' ? 'active' : ''}`} onClick={() => { setActiveTab('contact'); setMobileMenuOpen(false); }}><Phone size={20} /> Contact Us</button>
           </div>
         </nav>
 
@@ -1906,6 +1917,7 @@ function urlBase64ToUint8Array(base64String: string) {
           {activeTab === 'security' && <PrivacySecurity mode="security" />}
           {activeTab === 'support' && <SupportCenter user={user} />}
           {activeTab === 'about_us' && <AboutUs setActiveTab={setActiveTab} />}
+          {activeTab === 'contact' && <ContactUs setActiveTab={setActiveTab} />}
           {activeTab === 'notifications' && <NotificationsHistory />}
           {activeTab === 'family' && (
               <div style={{ background: 'white', padding: '48px', borderRadius: '16px', textAlign: 'center', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.05)', marginTop: '24px' }}>
