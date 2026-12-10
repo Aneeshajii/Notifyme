@@ -419,10 +419,11 @@ object IncomingCallRingtoneManager {
   }
 
   @Suppress("DEPRECATION")
-  private fun startRingingOnMain(appCtx: Context, callId: String) = synchronized(ringLock) {
+  private fun startRingingOnMain(appCtx: Context, callId: String) {
+    synchronized(ringLock) {
     // Duplicate-ring guard: never restart ringtone if already ringing for the same callId
     if (isRingingNow && callId.isNotEmpty() && activeRingingCallId == callId) {
-      return
+      return@synchronized
     }
 
     stopMediaOnly(appCtx)
@@ -497,6 +498,7 @@ object IncomingCallRingtoneManager {
       autoStopRunnable = stopTask
       mainHandler.postDelayed(stopTask, 45000L)
     }
+    }
   }
 
   @Suppress("DEPRECATION")
@@ -532,7 +534,8 @@ object IncomingCallRingtoneManager {
     abandonRingtoneAudioFocus(context)
   }
 
-  fun stopRinging(context: Context, expectedCallId: String? = null) = synchronized(ringLock) {
+  fun stopRinging(context: Context, expectedCallId: String? = null) {
+    synchronized(ringLock) {
     val appCtx = context.applicationContext
     val activeMatches = expectedCallId.isNullOrBlank() ||
       ((activeRingingCallId.isNullOrBlank() || activeRingingCallId == expectedCallId) &&
@@ -559,6 +562,7 @@ object IncomingCallRingtoneManager {
         }
       } catch (_: Throwable) {}
       ringCpuWakeLock = null
+    }
     }
   }
 
