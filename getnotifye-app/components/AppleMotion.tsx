@@ -40,6 +40,9 @@ interface ApplePressableProps {
   activeOpacity?: number;
   disabled?: boolean;
   haptic?: boolean;
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
+  accessibilityRole?: 'button' | 'link' | 'none' | 'text';
 }
 
 const ReanimatedPressable = Animated.createAnimatedComponent(Pressable);
@@ -57,6 +60,9 @@ export const ApplePressable: React.FC<ApplePressableProps> = ({
   activeOpacity = 0.88,
   disabled = false,
   haptic = false,
+  accessibilityLabel,
+  accessibilityHint,
+  accessibilityRole,
 }) => {
   const reducedMotion = useReducedMotion();
   const scale = useSharedValue(1);
@@ -98,6 +104,9 @@ export const ApplePressable: React.FC<ApplePressableProps> = ({
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       disabled={disabled}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
+      accessibilityRole={accessibilityRole}
       style={[styles.squircleContainer, style, animatedStyle]}
     >
       {children}

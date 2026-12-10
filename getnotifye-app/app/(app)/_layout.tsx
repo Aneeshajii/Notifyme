@@ -578,6 +578,7 @@ export default function AppLayout() {
       <Stack.Screen name="privacy" />
       <Stack.Screen name="about" />
       <Stack.Screen name="support" />
+      <Stack.Screen name="create-ticket" />
       <Stack.Screen name="contact" />
       <Stack.Screen name="legal" />
     </Stack>

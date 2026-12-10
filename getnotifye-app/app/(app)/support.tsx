@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, ScrollView, Alert, ActivityIndicator, BackHandl
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter, useFocusEffect } from 'expo-router';
+import { useRouter, useFocusEffect, type Href } from 'expo-router';
 import api from '../../services/api';
 import { ApplePressable } from '../../components/AppleMotion';
 import { THEME, GOLD_GRADIENT, CARD_SHADOW } from '../../constants/theme';
@@ -86,7 +86,7 @@ export default function SupportScreen() {
           </View>
           <Text style={styles.cardTitle}>Contact Customer Care</Text>
           <Text style={styles.cardDesc}>Submit a ticket directly to our support team.</Text>
-          <ApplePressable style={{ width: '100%', borderRadius: 14, overflow: 'hidden' }} onPress={() => router.push('/(app)/contact?from=support')} activeScale={0.97}>
+          <ApplePressable style={{ width: '100%', borderRadius: 14, overflow: 'hidden' }} onPress={() => router.push('/(app)/create-ticket?from=support' as Href)} activeScale={0.97}>
             <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.btnPrimary}>
               <Text style={styles.btnPrimaryText}>Create Ticket</Text>
             </LinearGradient>
@@ -99,7 +99,7 @@ export default function SupportScreen() {
           </View>
           <Text style={styles.cardTitle}>Report Abuse</Text>
           <Text style={styles.cardDesc}>Report suspicious activity, scam, or abusive messages.</Text>
-          <ApplePressable style={styles.btnDanger} onPress={() => router.push('/(app)/contact?from=support')} activeScale={0.97}>
+          <ApplePressable style={styles.btnDanger} onPress={() => router.push('/(app)/create-ticket?from=support' as Href)} activeScale={0.97}>
             <Text style={styles.btnDangerText}>Report Issue</Text>
           </ApplePressable>
         </View>
