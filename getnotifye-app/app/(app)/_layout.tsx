@@ -476,19 +476,21 @@ export default function AppLayout() {
     ensureIceServersLoaded();
 
     if (Platform.OS === 'android') {
-      // Phase 3: Walk user calmly one-by-one through missing call permissions (mic, alerts, lock-screen, battery)
-      AsyncStorage.getItem('getnotifye_call_reliability_prompted_v1').then(async (seen) => {
-        if (seen === '1') return;
+      // Phase 3: Walk user calmly one-by-one through missing lock-screen call permissions (mic, alerts, FSI, battery, OEM autostart)
+      AsyncStorage.getItem('getnotifye_call_reliability_snooze_until_v1').then(async (snoozeUntilRaw) => {
+        const snoozeUntil = Number(snoozeUntilRaw || 0);
         const status = await getAndroidCallReliabilityStatus();
         const needsFsi = status.apiLevel >= 34 && !status.fullScreenIntentGranted;
-        if (
+        const needsAutostart = status.needsOemAutostart && !status.oemAutostartConfirmed;
+        const hasMissingCritical =
           !status.microphoneGranted ||
           !status.notificationsGranted ||
           needsFsi ||
-          !status.batteryOptimizationIgnored
-        ) {
-          setShowCallReliabilityModal(true);
-        }
+          !status.batteryOptimizationIgnored ||
+          needsAutostart;
+        if (!hasMissingCritical) return;
+        if (snoozeUntil && Date.now() < snoozeUntil) return;
+        setShowCallReliabilityModal(true);
       }).catch(() => {});
     }
 
@@ -616,7 +618,10 @@ export default function AppLayout() {
       visible={isSplashDone && showCallReliabilityModal}
       onClose={() => {
         setShowCallReliabilityModal(false);
-        AsyncStorage.setItem('getnotifye_call_reliability_prompted_v1', '1').catch(() => {});
+        AsyncStorage.setItem(
+          'getnotifye_call_reliability_snooze_until_v1',
+          String(Date.now() + 12 * 60 * 60 * 1000)
+        ).catch(() => {});
       }}
     />
 

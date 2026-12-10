@@ -6,6 +6,7 @@ import {
   AppState,
   Platform,
   TouchableOpacity,
+  ScrollView,
 } from 'react-native';
 import Animated, { FadeIn, FadeOut, useReducedMotion } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
@@ -14,6 +15,8 @@ import { ApplePressable, LiquidBottomSheet } from './AppleMotion';
 import { THEME, GOLD_GRADIENT, CARD_SHADOW } from '../constants/theme';
 import {
   AndroidCallReliabilityStatus,
+  NativeCallDiagnosticsSnapshot,
+  BackendPushDiagnostics,
   getAndroidCallReliabilityStatus,
   getCurrentFcmToken,
   registerForPushNotificationsAsync,
@@ -22,6 +25,10 @@ import {
   openFullScreenIntentSettingsDirect,
   checkAndPromptBatteryOptimization,
   openPhoneAutostartSettings,
+  confirmOemAutostartDone,
+  getNativeCallDiagnostics,
+  clearNativeCallDiagnostics,
+  fetchBackendPushDiagnostics,
 } from '../services/notifications';
 
 interface Props {
@@ -29,7 +36,7 @@ interface Props {
   onClose: () => void;
 }
 
-type PermissionStepId = 'mic' | 'notifications' | 'fsi' | 'battery';
+type PermissionStepId = 'mic' | 'notifications' | 'fsi' | 'battery' | 'autostart';
 
 interface PermissionStep {
   id: PermissionStepId;
@@ -55,6 +62,24 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
   const [initialQueue, setInitialQueue] = useState<PermissionStepId[] | null>(null);
   const [handledIds, setHandledIds] = useState<PermissionStepId[]>([]);
   const [busy, setBusy] = useState(false);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [nativeDiag, setNativeDiag] = useState<NativeCallDiagnosticsSnapshot | null>(null);
+  const [backendDiag, setBackendDiag] = useState<BackendPushDiagnostics | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+
+  const loadDiagnostics = useCallback(async () => {
+    setDiagLoading(true);
+    try {
+      const [nDiag, bDiag] = await Promise.all([
+        getNativeCallDiagnostics(),
+        fetchBackendPushDiagnostics(),
+      ]);
+      setNativeDiag(nDiag);
+      setBackendDiag(bDiag);
+    } finally {
+      setDiagLoading(false);
+    }
+  }, []);
 
   const applyStatus = useCallback((s: AndroidCallReliabilityStatus) => {
     setStatus(s);
@@ -65,6 +90,7 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
       if (!s.notificationsGranted) missing.push('notifications');
       if (s.apiLevel >= 34 && !s.fullScreenIntentGranted) missing.push('fsi');
       if (!s.batteryOptimizationIgnored) missing.push('battery');
+      if (s.needsOemAutostart && !s.oemAutostartConfirmed) missing.push('autostart');
       return missing;
     });
     if (s.notificationsGranted && !getCurrentFcmToken()) {
@@ -154,6 +180,19 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
       });
     }
 
+    if (status.needsOemAutostart && !status.oemAutostartConfirmed) {
+      list.push({
+        id: 'autostart',
+        icon: 'flash-outline',
+        title: `Enable ${status.oemName || 'Background'} Autostart`,
+        description:
+          OEM_GUIDANCE[status.oemName || ''] ||
+          'Allow background auto-launch so incoming calls ring even after swiping the app away.',
+        note: 'After enabling it on the next screen, come back and tap Done or I Enabled It.',
+        allowLabel: 'Open Settings',
+      });
+    }
+
     return list;
   }, [status]);
 
@@ -193,6 +232,11 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
       } else if (currentStep.id === 'battery') {
         await checkAndPromptBatteryOptimization();
         // When user returns from battery choice, refreshStatus() updates automatically
+      } else if (currentStep.id === 'autostart') {
+        await openPhoneAutostartSettings();
+        await confirmOemAutostartDone(true);
+        await refreshStatus();
+        markStepHandled('autostart');
       }
     } finally {
       setBusy(false);
@@ -200,6 +244,9 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
   };
 
   const handleDenyOrSkip = () => {
+    if (currentStep?.id === 'autostart') {
+      confirmOemAutostartDone(true).catch(() => {});
+    }
     if (!currentStep || remainingSteps.length <= 1) {
       handleClose();
       return;
@@ -345,6 +392,69 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
               </LinearGradient>
             </ApplePressable>
           </View>
+        )}
+
+        <TouchableOpacity
+          onPress={() => {
+            const next = !showDiagnostics;
+            setShowDiagnostics(next);
+            if (next) loadDiagnostics().catch(() => {});
+          }}
+          style={styles.diagToggleBtn}
+        >
+          <Ionicons name="pulse-outline" size={15} color={THEME.gold} />
+          <Text style={styles.diagToggleText}>
+            {showDiagnostics ? 'Hide Call Diagnostics' : 'View Call Diagnostics'}
+          </Text>
+        </TouchableOpacity>
+
+        {showDiagnostics && (
+          <ScrollView style={styles.diagPanel} nestedScrollEnabled>
+            <View style={styles.diagHeaderRow}>
+              <Text style={styles.diagSectionTitle}>NATIVE & PUSH PIPELINE</Text>
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <TouchableOpacity onPress={() => loadDiagnostics().catch(() => {})}>
+                  <Text style={styles.diagActionLink}>{diagLoading ? 'Loading...' : 'Refresh'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={() => {
+                    clearNativeCallDiagnostics().then(() => loadDiagnostics()).catch(() => {});
+                  }}
+                >
+                  <Text style={styles.diagActionLink}>Clear</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+
+            <Text style={styles.diagMetaLine}>
+              Channel: {nativeDiag?.channelId || 'incoming_calls_v5'} | Imp: {String(nativeDiag?.channelImportance ?? '?')} | Sound: {nativeDiag?.channelSoundSet ? 'YES' : 'NO'} | FSI: {nativeDiag?.canUseFullScreenIntent ? 'YES' : 'NO'} | Battery: {nativeDiag?.batteryOptimizationIgnored ? 'UNRESTRICTED' : 'RESTRICTED'}
+            </Text>
+            <Text style={styles.diagMetaLine}>
+              Backend FCM: {backendDiag?.fcm?.configured ? `OK (${backendDiag.fcm.projectId || 'configured'})` : 'UNAVAILABLE'} | Active Devices: {backendDiag?.devices?.filter((d) => d.isActive).length ?? 0}
+            </Text>
+
+            {!!backendDiag?.recentCallDispatches?.length && (
+              <>
+                <Text style={[styles.diagSectionTitle, { marginTop: 8 }]}>BACKEND CALL PUSH DISPATCHES</Text>
+                {backendDiag.recentCallDispatches.slice(0, 6).map((item, idx) => (
+                  <Text key={`b-${idx}`} style={styles.diagEventLine}>
+                    {new Date(item.ts).toLocaleTimeString()} · {item.type} · sent={item.sent} fail={item.failed} {item.results?.[0]?.errorCode ? `(${item.results[0].errorCode})` : ''}
+                  </Text>
+                ))}
+              </>
+            )}
+
+            <Text style={[styles.diagSectionTitle, { marginTop: 8 }]}>ANDROID DEVICE TRACE</Text>
+            {!nativeDiag?.events?.length ? (
+              <Text style={styles.diagMetaLine}>No native call events captured yet on this install.</Text>
+            ) : (
+              nativeDiag.events.slice(0, 12).map((ev, idx) => (
+                <Text key={`n-${idx}`} style={styles.diagEventLine}>
+                  {new Date(ev.ts).toLocaleTimeString()} · {ev.stage}{ev.detail ? ` — ${ev.detail}` : ''}
+                </Text>
+              ))
+            )}
+          </ScrollView>
         )}
       </View>
     </LiquidBottomSheet>
@@ -562,5 +672,57 @@ const styles = StyleSheet.create({
     width: '100%',
     borderRadius: 14,
     overflow: 'hidden',
+  },
+  diagToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingTop: 14,
+    paddingBottom: 4,
+  },
+  diagToggleText: {
+    color: THEME.gold,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  diagPanel: {
+    maxHeight: 200,
+    marginTop: 10,
+    backgroundColor: THEME.bgDeep,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+    borderRadius: 12,
+    padding: 12,
+  },
+  diagHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  diagSectionTitle: {
+    color: THEME.gold,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.7,
+  },
+  diagActionLink: {
+    color: THEME.textSecondary,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  diagMetaLine: {
+    color: THEME.textSecondary,
+    fontSize: 11,
+    lineHeight: 16,
+    marginBottom: 2,
+  },
+  diagEventLine: {
+    color: THEME.textPrimary,
+    fontSize: 11,
+    lineHeight: 16,
+    fontFamily: Platform.select({ android: 'monospace', ios: 'Menlo', default: 'monospace' }),
+    marginBottom: 2,
   },
 });

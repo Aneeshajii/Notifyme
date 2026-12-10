@@ -291,6 +291,7 @@ function RootLayoutNav() {
         if (action === 'ANSWER') {
           stopNativeIncomingRingtone();
         }
+        DeviceEventEmitter.emit('urgent-native-call-launch');
 
         if (curLoading || !curAuthed) {
           pendingCallActionRef.current = {
@@ -524,8 +525,17 @@ export function ErrorBoundary({ error, retry }: { error: Error; retry: () => voi
 function RootLayoutContent() {
   const { callState, incomingCall, callAccepted } = useAuth();
   const [showLaunchSplash, setShowLaunchSplash] = useState(() => !hasLaunchAnimationFinished());
+  const [urgentNativeCall, setUrgentNativeCall] = useState(false);
+
+  useEffect(() => {
+    const sub = DeviceEventEmitter.addListener('urgent-native-call-launch', () => {
+      setUrgentNativeCall(true);
+    });
+    return () => sub.remove();
+  }, []);
+
   const hasUrgentIncomingCall =
-    callState !== 'idle' || Boolean(incomingCall) || callAccepted;
+    urgentNativeCall || callState !== 'idle' || Boolean(incomingCall) || callAccepted;
 
   return (
     <>

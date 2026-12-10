@@ -119,6 +119,7 @@ export interface AndroidCallReliabilityStatus {
   notificationsGranted: boolean;
   fullScreenIntentGranted: boolean;
   batteryOptimizationIgnored: boolean;
+  oemAutostartConfirmed: boolean;
   apiLevel: number;
   manufacturer: string;
   brand: string;
@@ -127,12 +128,106 @@ export interface AndroidCallReliabilityStatus {
   needsOemAutostart: boolean;
 }
 
+export interface NativeCallDiagEvent {
+  ts: number;
+  callId: string;
+  stage: string;
+  detail?: string;
+}
+
+export interface NativeCallDiagnosticsSnapshot {
+  channelId?: string;
+  notificationsEnabled?: boolean;
+  channelImportance?: number;
+  channelSoundSet?: boolean;
+  channelBypassDnd?: boolean;
+  canUseFullScreenIntent?: boolean;
+  batteryOptimizationIgnored?: boolean;
+  deviceIdleMode?: boolean;
+  powerSaveMode?: boolean;
+  events: NativeCallDiagEvent[];
+}
+
+export interface BackendPushDiagnostics {
+  fcm: { configured: boolean; projectId: string | null };
+  devices: {
+    deviceId: string;
+    platform: string;
+    appVersion?: string | null;
+    isActive: boolean;
+    isAvailable: boolean;
+    hasFcmToken: boolean;
+    fcmTokenPrefix?: string | null;
+    hasExpoPushToken: boolean;
+    tokenUpdatedAt?: string | null;
+    updatedAt?: string | null;
+  }[];
+  recentCallDispatches: {
+    ts: string;
+    callId: string | null;
+    type: string;
+    targetCount: number;
+    sent: number;
+    failed: number;
+    invalidated: number;
+    deduped: number;
+    results?: { device: string; channel: string; ok: boolean; errorCode?: string; messageId?: string | null }[];
+  }[];
+}
+
+const OEM_AUTOSTART_CONFIRMED_KEY = 'getnotifye_oem_autostart_confirmed_v1';
+
+export function ensureNativeCallChannels() {
+  if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.ensureChannels) {
+    NativeModules.CallAudioRouter.ensureChannels().catch(() => {});
+  }
+}
+
+// Ensure native call notification channels exist at top-level JS module load
+ensureNativeCallChannels();
+
+export async function confirmOemAutostartDone(confirmed = true): Promise<void> {
+  await AsyncStorage.setItem(OEM_AUTOSTART_CONFIRMED_KEY, confirmed ? '1' : '0').catch(() => {});
+}
+
+export async function getNativeCallDiagnostics(): Promise<NativeCallDiagnosticsSnapshot> {
+  if (Platform.OS !== 'android' || !NativeModules.CallAudioRouter?.getCallDiagnostics) {
+    return { events: [] };
+  }
+  try {
+    const raw = await NativeModules.CallAudioRouter.getCallDiagnostics();
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return {
+      ...parsed,
+      events: Array.isArray(parsed?.events) ? parsed.events : [],
+    };
+  } catch {
+    return { events: [] };
+  }
+}
+
+export async function clearNativeCallDiagnostics(): Promise<void> {
+  if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.clearCallDiagnostics) {
+    await NativeModules.CallAudioRouter.clearCallDiagnostics().catch(() => {});
+  }
+}
+
+export async function fetchBackendPushDiagnostics(): Promise<BackendPushDiagnostics | null> {
+  try {
+    const res = await api.get('/push/diagnostics');
+    return res.data || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function getAndroidCallReliabilityStatus(): Promise<AndroidCallReliabilityStatus> {
   const defaultStatus: AndroidCallReliabilityStatus = {
     microphoneGranted: true,
     notificationsGranted: true,
     fullScreenIntentGranted: true,
     batteryOptimizationIgnored: true,
+    oemAutostartConfirmed: true,
     apiLevel: Number(Platform.Version) || 0,
     manufacturer: '',
     brand: '',
@@ -192,11 +287,17 @@ export async function getAndroidCallReliabilityStatus(): Promise<AndroidCallReli
   else if (/samsung/.test(mLower)) oemName = 'Samsung';
   else if (/huawei|honor/.test(mLower)) oemName = 'Huawei / Honor';
 
+  let oemAutostartConfirmed = false;
+  try {
+    oemAutostartConfirmed = (await AsyncStorage.getItem(OEM_AUTOSTART_CONFIRMED_KEY)) === '1';
+  } catch {}
+
   return {
     microphoneGranted,
     notificationsGranted,
     fullScreenIntentGranted,
     batteryOptimizationIgnored,
+    oemAutostartConfirmed,
     apiLevel,
     manufacturer,
     brand,
@@ -372,11 +473,12 @@ export async function setupNotificationCategories(): Promise<void> {
 
 /**
  * Android notification channel setup (JS side):
- * - Native IncomingCallRingtoneManager owns the single canonical `incoming_calls_v3` channel.
- * - JS ONLY creates the `messages` channel (duplicate `calls` channel removed).
+ * - Native IncomingCallRingtoneManager owns the single canonical `incoming_calls_v5` channel.
+ * - JS ONLY creates the `messages` channel (duplicate `calls` channel removed) and ensures native channels exist.
  */
 export async function setupNotificationChannels(): Promise<void> {
   if (Platform.OS === 'android') {
+    ensureNativeCallChannels();
     try {
       await Notifications.setNotificationChannelAsync('messages', {
         name: 'Tag Messages & Missed Calls',
