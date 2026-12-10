@@ -767,12 +767,13 @@ function createMockRedis() {
     const messagingServiceMatches = pluginSrc.match(/com\.google\.firebase\.MESSAGING_EVENT/g) || [];
     assert.strictEqual(messagingServiceMatches.length, 1, 'Must declare exactly one MESSAGING_EVENT service');
 
-    // Item 1: Single canonical incoming_calls_v4 channel created ONLY in native; duplicate 'calls' removed from JS
-    assert.strictEqual(pluginSrc.includes('const val CHANNEL_ID = "incoming_calls_v4"'), true);
+    // Item 1: Single canonical incoming_calls_v5 channel created ONLY in native; duplicate 'calls' removed from JS
+    assert.strictEqual(pluginSrc.includes('const val CHANNEL_ID = "incoming_calls_v5"'), true);
     assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('calls'"), false, 'Duplicate calls channel must be removed from JS');
     assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v2'"), false, 'JS must not create/modify call channel');
     assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v3'"), false, 'incoming_calls_v3 must not be created in JS');
-    assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v4'"), false, 'incoming_calls_v4 must be created only in native');
+    assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v4'"), false, 'incoming_calls_v4 must not be created in JS');
+    assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v5'"), false, 'incoming_calls_v5 must be created only in native');
 
     // Item 2: Single ringtone source of truth on Android + Option A shortService ringing FGS + separate notification-posted guard
     assert.strictEqual(pluginSrc.includes('fun isRingingForCall(callId: String?)'), true);
@@ -942,6 +943,73 @@ function createMockRedis() {
     assert.strictEqual(setupDoc.includes('EXPO_PUBLIC_API_BASE_URL'), true);
     assert.strictEqual(setupDoc.includes('docker run --rm -p 6379:6379 redis:7'), true);
     assert.strictEqual(testPlanDoc.includes('1.0.9'), true, 'Test plan must include v1.0.9 backward-compat item');
+  });
+
+  await runTest('15. Killed + locked-screen reliability: v5 audible channel, top-level index.js, missed-call fallback, autostart wizard, diagnostics & stale device cleanup', async () => {
+    const appRoot = path.resolve(__dirname, '..', '..', 'getnotifye-app');
+    const pkgJson = JSON.parse(fs.readFileSync(path.join(appRoot, 'package.json'), 'utf8'));
+    const entrySrc = fs.readFileSync(path.join(appRoot, 'index.js'), 'utf8');
+    const notifSrc = fs.readFileSync(path.join(appRoot, 'services', 'notifications.ts'), 'utf8');
+    const pluginSrc = fs.readFileSync(path.join(appRoot, 'plugins', 'withCallAudioRouter.js'), 'utf8');
+    const modalSrc = fs.readFileSync(path.join(appRoot, 'components', 'CallReliabilityModal.tsx'), 'utf8');
+    const pushRouteSrc = fs.readFileSync(path.join(__dirname, '..', 'routes', 'push.js'), 'utf8');
+    const fcmSvc = require('../utils/fcmService');
+
+    assert.strictEqual(pkgJson.main, './index.js', 'package.json main must point to top-level index.js');
+    assert.strictEqual(entrySrc.includes("import './services/notifications'"), true);
+    assert.strictEqual(notifSrc.includes('ensureNativeCallChannels()'), true);
+    assert.ok(entrySrc.indexOf("import './services/notifications'") < entrySrc.indexOf("import 'expo-router/entry'"), 'Top-level handlers must wire before expo-router/entry');
+
+    assert.strictEqual(pluginSrc.includes('setSound(getRingtoneUri(context.applicationContext), ringAttrs)'), true, 'incoming_calls_v5 must carry real ringtone URI');
+    assert.strictEqual(pluginSrc.includes('Notification.FLAG_INSISTENT'), true, 'Call notification must set FLAG_INSISTENT for system_server looping');
+    assert.strictEqual(pluginSrc.includes('deleteNotificationChannel("incoming_calls_v4")'), true, 'Legacy silent channel must be deleted cleanly');
+    assert.strictEqual(pluginSrc.includes('showMissedCallNotification('), true, 'Missed call notification fallback required');
+    assert.strictEqual(pluginSrc.includes('requestDismissKeyguard'), true, 'MainActivity Answer must request keyguard dismiss cleanly');
+    assert.strictEqual(pluginSrc.includes('fun getCallDiagnostics('), true);
+    assert.strictEqual(pluginSrc.includes('PUSH_RECEIVED'), true);
+    assert.strictEqual(pluginSrc.includes('HANDLER_FIRED'), true);
+    assert.strictEqual(pluginSrc.includes('NOTIFICATION_SHOWN'), true);
+    assert.strictEqual(pluginSrc.includes('FULLSCREEN_ACTIVITY_LAUNCHED'), true);
+
+    assert.strictEqual(modalSrc.includes("'autostart'"), true, 'Guided setup must include OEM autostart step');
+    assert.strictEqual(modalSrc.includes('getNativeCallDiagnostics'), true);
+    assert.strictEqual(modalSrc.includes('fetchBackendPushDiagnostics'), true);
+    assert.strictEqual(pushRouteSrc.includes("router.get('/diagnostics', verifyToken, pushDeviceLimiter"), true);
+    assert.strictEqual(typeof fcmSvc.getProjectInfo, 'function');
+
+    // Behavioral check: Expo payload targets incoming_calls_v5, UNREGISTERED deactivates device, & trace records dispatch
+    const expoPayload = buildExpoCallPayload({ to: 'ExponentPushToken[abc]', type: 'CALL', callId: 'c-v5-1', tagName: 'Sedan' });
+    assert.strictEqual(expoPayload.channelId, 'incoming_calls_v5');
+
+    const deactivated = [];
+    const dispatcher = createPushDispatchService({
+      prisma: {
+        device: {
+          async findMany() {
+            return [{ userId: 'u-diag', deviceId: 'dev-dead-1', platform: 'android', fcmToken: 'dead-fcm-xyz-123456', isActive: true, isAvailable: true }];
+          },
+          async updateMany(args) {
+            deactivated.push(args);
+            return { count: 1 };
+          },
+        },
+        pushSubscription: { async findMany() { return []; }, async deleteMany() { return { count: 0 }; } },
+      },
+      redis: createMockRedis(),
+      fcmSender: {
+        isConfigured: () => true,
+        async sendDataMessage() {
+          return { ok: false, errorCode: 'messaging/registration-token-not-registered', invalidToken: true, retryable: false };
+        },
+      },
+    });
+    const res = await dispatcher.dispatchCallPush('u-diag', { type: 'CALL', callId: 'c-diag-1', tagName: 'Sedan' });
+    assert.strictEqual(res.invalidated, 1);
+    assert.strictEqual(deactivated.some((a) => a.data?.isActive === false && a.data?.fcmToken === null), true, 'UNREGISTERED FCM token must deactivate dead device row');
+    const traces = await dispatcher.getPushTraces('u-diag');
+    assert.strictEqual(traces.length, 1);
+    assert.strictEqual(traces[0].callId, 'c-diag-1');
+    assert.strictEqual(traces[0].results[0].errorCode, 'messaging/registration-token-not-registered');
   });
 
   console.log(`\nPhase 2/3/3.5 Native Calls Suite Results: ${passed} passed, ${failed} failed\n`);

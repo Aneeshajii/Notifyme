@@ -87,7 +87,7 @@ function buildApnsVoipCallPayload({ callId, tagName = 'Vehicle Tag', sessionRef 
 /**
  * Rule C: Minimized Expo fallback payload (used for v1.0.9 devices or non-native tokens).
  */
-function buildExpoCallPayload({ to, type = 'CALL', callId, tagName = 'Vehicle Tag', sessionRef = '', expiresAt = 0, title, body, channelId = 'incoming_calls_v2', ttl }) {
+function buildExpoCallPayload({ to, type = 'CALL', callId, tagName = 'Vehicle Tag', sessionRef = '', expiresAt = 0, title, body, channelId = 'incoming_calls_v5', ttl }) {
   const isIncomingCall = type === 'CALL';
   const isCancellation = type === 'CALL_ENDED' || type === 'CALL_CANCELLED';
   const isMissed = type === 'MISSED_CALL';
@@ -113,7 +113,7 @@ function buildExpoCallPayload({ to, type = 'CALL', callId, tagName = 'Vehicle Ta
     body: resolvedBody,
     sound: isIncomingCall ? 'ringtone.wav' : (isCancellation ? null : 'default'),
     priority: 'high',
-    channelId: isIncomingCall || isCancellation ? 'incoming_calls_v2' : (channelId || 'messages'),
+    channelId: isIncomingCall || isCancellation ? 'incoming_calls_v5' : (channelId || 'messages'),
     _displayInForeground: !isCancellation,
     ttl: ttl || (isIncomingCall ? 45 : (isCancellation ? 15 : 300)),
     data: stripForbiddenFields({
@@ -142,9 +142,61 @@ function createPushDispatchService({
 } = {}) {
   const localDedupe = new Map();       // key -> expiresAtMs
   const localExpoTickets = new Map();  // ticketId -> { token, userId, deviceId, createdAt }
+  const localPushTraces = new Map();   // userId -> Array<maskedTrace> (max 25)
 
   function isRedisReady() {
     return Boolean(redis && redis.status === 'ready');
+  }
+
+  function maskDeviceKey(deviceKey) {
+    if (!deviceKey) return 'unknown';
+    const s = String(deviceKey);
+    return s.length > 14 ? `${s.slice(0, 14)}...` : s;
+  }
+
+  async function recordPushTrace(userId, trace) {
+    if (!userId || !trace) return;
+    const uid = String(userId);
+    const entry = {
+      ts: new Date().toISOString(),
+      callId: trace.callId || null,
+      type: trace.type || 'CALL',
+      targetCount: Number(trace.targetCount || 0),
+      sent: Number(trace.sent || 0),
+      failed: Number(trace.failed || 0),
+      invalidated: Number(trace.invalidated || 0),
+      deduped: Number(trace.deduped || 0),
+      results: Array.isArray(trace.results) ? trace.results.slice(0, 10) : [],
+    };
+    const existing = localPushTraces.get(uid) || [];
+    existing.unshift(entry);
+    if (existing.length > 25) existing.length = 25;
+    localPushTraces.set(uid, existing);
+
+    if (isRedisReady() && typeof redis.lpush === 'function') {
+      const key = `call:push:diag:${uid}`;
+      try {
+        await redis.lpush(key, JSON.stringify(entry));
+        if (typeof redis.ltrim === 'function') await redis.ltrim(key, 0, 24);
+        await redis.expire(key, 86400);
+      } catch {}
+    }
+  }
+
+  async function getPushTraces(userId) {
+    if (!userId) return [];
+    const uid = String(userId);
+    if (isRedisReady() && typeof redis.lrange === 'function') {
+      try {
+        const raw = await redis.lrange(`call:push:diag:${uid}`, 0, 24);
+        if (Array.isArray(raw) && raw.length > 0) {
+          return raw.map((item) => {
+            try { return JSON.parse(item); } catch { return null; }
+          }).filter(Boolean);
+        }
+      } catch {}
+    }
+    return localPushTraces.get(uid) || [];
   }
 
   async function acquireDedupe(callId, deviceKey, eventType) {
@@ -165,16 +217,24 @@ function createPushDispatchService({
     return true;
   }
 
-  async function invalidateToken({ token, tokenType, userId }) {
+  async function invalidateToken({ token, tokenType, userId, deactivateDevice = false }) {
     if (!token) return;
     try {
       if (prisma.device && typeof prisma.device.updateMany === 'function') {
         if (tokenType === 'fcm') {
-          await prisma.device.updateMany({ where: { fcmToken: token }, data: { fcmToken: null } }).catch(() => {});
+          await prisma.device.updateMany({
+            where: { fcmToken: token },
+            data: deactivateDevice
+              ? { fcmToken: null, expoPushToken: null, isActive: false }
+              : { fcmToken: null }
+          }).catch(() => {});
         } else if (tokenType === 'apns_voip') {
           await prisma.device.updateMany({ where: { apnsVoipToken: token }, data: { apnsVoipToken: null } }).catch(() => {});
         } else if (tokenType === 'expo') {
-          await prisma.device.updateMany({ where: { expoPushToken: token }, data: { expoPushToken: null } }).catch(() => {});
+          await prisma.device.updateMany({
+            where: { expoPushToken: token },
+            data: deactivateDevice ? { expoPushToken: null, isActive: false } : { expoPushToken: null }
+          }).catch(() => {});
         }
       }
       if (prisma.pushSubscription && typeof prisma.pushSubscription.deleteMany === 'function') {
@@ -398,6 +458,7 @@ function createPushDispatchService({
   }) {
     const targets = await resolveDeviceTargets(userId, type);
     const summary = { sent: 0, deduped: 0, failed: 0, invalidated: 0, channels: {} };
+    const traceResults = [];
 
     const expoBatch = [];
     const promises = [];
@@ -411,6 +472,7 @@ function createPushDispatchService({
       const allowed = dedupeResults[i];
       if (!allowed) {
         summary.deduped += 1;
+        traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: target.channel, ok: false, errorCode: 'deduped' });
         continue;
       }
 
@@ -428,10 +490,25 @@ function createPushDispatchService({
           if (res.ok) {
             summary.sent += 1;
             summary.channels.fcm = (summary.channels.fcm || 0) + 1;
+            traceResults.push({
+              device: maskDeviceKey(target.deviceKey),
+              channel: 'fcm',
+              ok: true,
+              messageId: res.messageId ? String(res.messageId).slice(-24) : null,
+            });
           } else {
             summary.failed += 1;
-            if (res.invalidToken || PERMANENT_FCM_ERRORS.has(res.errorCode)) {
-              await invalidateToken({ token: target.token, tokenType: 'fcm', userId });
+            const errCode = res.errorCode || 'unknown';
+            traceResults.push({
+              device: maskDeviceKey(target.deviceKey),
+              channel: 'fcm',
+              ok: false,
+              errorCode: errCode,
+            });
+            console.warn(`[PushDispatch] FCM ${type} failed callId=${callId} device=${maskDeviceKey(target.deviceKey)} code=${errCode}`);
+            if (res.invalidToken || PERMANENT_FCM_ERRORS.has(errCode)) {
+              const isUninstalled = errCode === 'messaging/registration-token-not-registered' || errCode === 'UNREGISTERED';
+              await invalidateToken({ token: target.token, tokenType: 'fcm', userId, deactivateDevice: isUninstalled });
               summary.invalidated += 1;
             }
           }
@@ -446,8 +523,10 @@ function createPushDispatchService({
           if (res.ok) {
             summary.sent += 1;
             summary.channels.apns_voip = (summary.channels.apns_voip || 0) + 1;
+            traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: 'apns_voip', ok: true });
           } else {
             summary.failed += 1;
+            traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: 'apns_voip', ok: false, errorCode: res.reason || String(res.status || 'err') });
             if (res.invalidToken || res.status === 410 || PERMANENT_APNS_REASONS.has(res.reason)) {
               await invalidateToken({ token: target.token, tokenType: 'apns_voip', userId });
               summary.invalidated += 1;
@@ -479,8 +558,10 @@ function createPushDispatchService({
             await webpushSender(target.subscription, webPayload);
             summary.sent += 1;
             summary.channels.webpush = (summary.channels.webpush || 0) + 1;
+            traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: 'webpush', ok: true });
           } catch (err) {
             summary.failed += 1;
+            traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: 'webpush', ok: false, errorCode: String(err?.statusCode || 'webpush_err') });
             if (err?.statusCode === 410 || err?.statusCode === 404) {
               await invalidateToken({ token: target.subscription.endpoint, tokenType: 'webpush', userId });
               summary.invalidated += 1;
@@ -511,6 +592,7 @@ function createPushDispatchService({
             if (ticket?.status === 'ok') {
               summary.sent += 1;
               summary.channels.expo = (summary.channels.expo || 0) + 1;
+              traceResults.push({ device: maskDeviceKey(item.target.deviceKey), channel: 'expo', ok: true, messageId: ticket.id || null });
               if (ticket.id) {
                 pendingReceipts.push({
                   ticketId: ticket.id,
@@ -521,8 +603,10 @@ function createPushDispatchService({
               }
             } else {
               summary.failed += 1;
-              if (ticket?.details?.error === 'DeviceNotRegistered') {
-                await invalidateToken({ token: item.target.token, tokenType: 'expo', userId });
+              const errCode = ticket?.details?.error || 'expo_ticket_err';
+              traceResults.push({ device: maskDeviceKey(item.target.deviceKey), channel: 'expo', ok: false, errorCode: errCode });
+              if (errCode === 'DeviceNotRegistered') {
+                await invalidateToken({ token: item.target.token, tokenType: 'expo', userId, deactivateDevice: true });
                 summary.invalidated += 1;
               }
             }
@@ -532,12 +616,28 @@ function createPushDispatchService({
           }
         } catch (err) {
           summary.failed += expoBatch.length;
+          traceResults.push({ device: 'expo-batch', channel: 'expo', ok: false, errorCode: err.message });
           console.warn('[PushDispatch] Expo batch send error:', err.message);
         }
       })());
     }
 
     await Promise.all(promises);
+    await recordPushTrace(userId, {
+      callId,
+      type,
+      targetCount: targets.length,
+      sent: summary.sent,
+      failed: summary.failed,
+      invalidated: summary.invalidated,
+      deduped: summary.deduped,
+      results: traceResults,
+    });
+    if (targets.length === 0) {
+      console.warn(`[PushDispatch] ${type} callId=${callId} found 0 active available target devices for user=${userId}`);
+    } else if (type === 'CALL') {
+      console.log(`[PushDispatch] CALL callId=${callId} targets=${targets.length} sent=${summary.sent} failed=${summary.failed} invalidated=${summary.invalidated}`);
+    }
     return summary;
   }
 
@@ -548,6 +648,8 @@ function createPushDispatchService({
     enqueueExpoTickets,
     invalidateToken,
     acquireDedupe,
+    recordPushTrace,
+    getPushTraces,
   };
 }
 

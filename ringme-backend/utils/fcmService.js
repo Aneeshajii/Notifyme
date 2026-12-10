@@ -20,6 +20,7 @@ const FCM_SEND_TIMEOUT_MS = 4500;
 
 let messagingInstance = null;
 let initAttempted = false;
+let configuredProjectId = null;
 
 function parseServiceAccountFromEnv() {
   const b64 = (process.env.FIREBASE_SERVICE_ACCOUNT_BASE64 || '').trim();
@@ -56,7 +57,8 @@ function getMessaging() {
       ? getApp()
       : initializeApp({ credential: cert(serviceAccount) });
     messagingInstance = getAdminMessaging(app);
-    console.log(`[FCM] Firebase Admin SDK HTTP v1 initialized for project: ${serviceAccount.project_id}`);
+    configuredProjectId = serviceAccount.project_id || null;
+    console.log(`[FCM] Firebase Admin SDK HTTP v1 initialized for project: ${configuredProjectId}`);
     return messagingInstance;
   } catch (err) {
     console.warn('[FCM] Firebase Admin initialization failed:', err.message);
@@ -66,6 +68,14 @@ function getMessaging() {
 
 function isConfigured() {
   return Boolean(getMessaging());
+}
+
+function getProjectInfo() {
+  const configured = isConfigured();
+  return {
+    configured,
+    projectId: configured ? configuredProjectId : null,
+  };
 }
 
 /**
@@ -131,6 +141,7 @@ async function sendDataMessage(token, payload, deps = {}) {
 
 module.exports = {
   isConfigured,
+  getProjectInfo,
   buildAdminMessage,
   classifyFcmError,
   sendDataMessage,

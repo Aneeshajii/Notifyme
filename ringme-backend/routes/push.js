@@ -57,6 +57,7 @@ function formatSafeDevice(device) {
         isActive: Boolean(device.isActive),
         isAvailable: Boolean(device.isAvailable),
         hasFcmToken: Boolean(device.fcmToken),
+        fcmTokenPrefix: device.fcmToken ? `${String(device.fcmToken).slice(0, 8)}...` : null,
         hasApnsVoipToken: Boolean(device.apnsVoipToken),
         hasExpoPushToken: Boolean(device.expoPushToken),
         tokenUpdatedAt: device.tokenUpdatedAt,
@@ -100,6 +101,37 @@ async function detachTokensFromOtherUsers(db, currentUserId, { fcmToken, apnsVoi
 // ============================================================================
 // NEW DEVICE-LEVEL NATIVE PUSH ENDPOINTS (Phase 2 — strict JWT ownership)
 // ============================================================================
+
+// GET /api/push/diagnostics — authenticated user's own masked devices, FCM project config, & recent call push traces
+router.get('/diagnostics', verifyToken, pushDeviceLimiter, async (req, res) => {
+    try {
+        const fcmService = require('../utils/fcmService');
+        const { getDefaultCallDispatcher } = require('../utils/pushHelper');
+        const dispatcher = getDefaultCallDispatcher();
+
+        const [devices, recentCallDispatches] = await Promise.all([
+            prisma.device.findMany({
+                where: { userId: req.user.id },
+                orderBy: { updatedAt: 'desc' },
+                take: 10
+            }),
+            typeof dispatcher.getPushTraces === 'function'
+                ? dispatcher.getPushTraces(req.user.id)
+                : Promise.resolve([])
+        ]);
+
+        return res.json({
+            fcm: typeof fcmService.getProjectInfo === 'function'
+                ? fcmService.getProjectInfo()
+                : { configured: fcmService.isConfigured(), projectId: null },
+            devices: devices.map(formatSafeDevice),
+            recentCallDispatches
+        });
+    } catch (error) {
+        console.error('[Push Diagnostics] Error:', error.message);
+        return res.status(500).json({ error: 'Failed to load push diagnostics.' });
+    }
+});
 
 // GET /api/push/devices — list authenticated user's own devices (never exposes raw tokens)
 router.get('/devices', verifyToken, pushDeviceLimiter, async (req, res) => {
@@ -145,6 +177,17 @@ router.post('/devices', verifyToken, pushDeviceLimiter, async (req, res) => {
         // Security: never allow client-supplied userId override; strictly derive from JWT
         const userId = req.user.id;
         await detachTokensFromOtherUsers(prisma, userId, { fcmToken, apnsVoipToken, expoPushToken });
+
+        // Clean up superseded rows for the same user after reinstall/new deviceId when the OS returns the same FCM/Expo token
+        const dupTokenOr = [];
+        if (fcmToken) dupTokenOr.push({ fcmToken });
+        if (expoPushToken) dupTokenOr.push({ expoPushToken });
+        if (dupTokenOr.length > 0) {
+            await prisma.device.updateMany({
+                where: { userId, deviceId: { not: deviceId }, OR: dupTokenOr },
+                data: { isActive: false, fcmToken: null, expoPushToken: null }
+            }).catch(() => {});
+        }
 
         const now = new Date();
         const updateData = {
