@@ -1866,5 +1866,18 @@ server.listen(PORT, () => {
     autoExpireSubscriptions();
     syncAnnouncementStatuses();
   }
+  try {
+    const fcmService = require('./utils/fcmService');
+    const fcmInfo = fcmService.getProjectInfo();
+    if (fcmInfo.configured) {
+      console.log(`[FCM] Direct FCM HTTP v1 enabled at startup (project=${fcmInfo.projectId}).`);
+    } else {
+      console.warn(
+        '[FCM] WARNING: Direct FCM HTTP v1 is NOT configured at startup (FIREBASE_SERVICE_ACCOUNT_BASE64 / FIREBASE_SERVICE_ACCOUNT_JSON missing or invalid). Android incoming call pushes will fall back to Expo Push when expoPushToken exists, or fail if only fcmToken is registered.'
+      );
+    }
+  } catch (fcmInitErr) {
+    console.warn('[FCM] WARNING: Failed to verify FCM HTTP v1 configuration at startup:', fcmInitErr?.message || fcmInitErr);
+  }
   console.log(`Server running on port ${PORT} with WebRTC enabled`);
 });

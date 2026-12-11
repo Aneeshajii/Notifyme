@@ -436,11 +436,15 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
             {!!backendDiag?.recentCallDispatches?.length && (
               <>
                 <Text style={[styles.diagSectionTitle, { marginTop: 8 }]}>BACKEND CALL PUSH DISPATCHES</Text>
-                {backendDiag.recentCallDispatches.slice(0, 6).map((item, idx) => (
-                  <Text key={`b-${idx}`} style={styles.diagEventLine}>
-                    {new Date(item.ts).toLocaleTimeString()} · {item.type} · sent={item.sent} fail={item.failed} {item.results?.[0]?.errorCode ? `(${item.results[0].errorCode})` : ''}
-                  </Text>
-                ))}
+                {backendDiag.recentCallDispatches.slice(0, 6).map((item, idx) => {
+                  const first = item.results?.[0];
+                  const pathLabel = first ? ` · ${first.path || first.channel}${first.fallbackReason ? ` (${first.fallbackReason})` : ''}` : '';
+                  return (
+                    <Text key={`b-${idx}`} style={styles.diagEventLine}>
+                      {new Date(item.ts).toLocaleTimeString()} · {item.type}{pathLabel} · sent={item.sent} fail={item.failed}{first?.errorCode ? ` [${first.errorCode}]` : ''}
+                    </Text>
+                  );
+                })}
               </>
             )}
 

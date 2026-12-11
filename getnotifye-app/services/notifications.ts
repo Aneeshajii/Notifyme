@@ -171,7 +171,7 @@ export interface BackendPushDiagnostics {
     failed: number;
     invalidated: number;
     deduped: number;
-    results?: { device: string; channel: string; ok: boolean; errorCode?: string; messageId?: string | null }[];
+    results?: { device: string; channel: string; path?: string; fallbackReason?: string | null; ok: boolean; errorCode?: string; messageId?: string | null }[];
   }[];
 }
 
@@ -526,6 +526,19 @@ export async function setupNotificationChannels(): Promise<void> {
   }
 }
 
+function maskTokenPrefix(token: string | null | undefined): string {
+  if (!token || typeof token !== 'string') return 'none';
+  const trimmed = token.trim();
+  return trimmed.length > 8 ? `${trimmed.slice(0, 8)}...` : `${trimmed}...`;
+}
+
+function logDevicePushRegistration(stage: string, detail: string) {
+  console.log(`[PushReg] ${stage}: ${detail}`);
+  if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.recordCallDiagnostic) {
+    NativeModules.CallAudioRouter.recordCallDiagnostic('DEVICE_REG', stage, detail).catch(() => {});
+  }
+}
+
 function attachNativeTokenRotationListener(deviceId: string, appVersion: string) {
   if (tokenRotationListenerSub) return;
   try {
@@ -534,10 +547,19 @@ function attachNativeTokenRotationListener(deviceId: string, appVersion: string)
       if (!nextRaw) return;
       if (Platform.OS === 'android' && nextRaw !== currentFcmToken) {
         currentFcmToken = nextRaw;
-        await api.patch(`/push/devices/${encodeURIComponent(deviceId)}/token`, {
-          fcmToken: nextRaw,
-          appVersion,
-        }).catch(() => {});
+        const fcmPrefix = maskTokenPrefix(nextRaw);
+        try {
+          await api.patch(`/push/devices/${encodeURIComponent(deviceId)}/token`, {
+            fcmToken: nextRaw,
+            appVersion,
+          });
+          logDevicePushRegistration('PUSH_TOKEN_ROTATED', `fcmRegistered=true fcmPrefix=${fcmPrefix} synced=true`);
+        } catch (err: any) {
+          logDevicePushRegistration(
+            'PUSH_TOKEN_ROTATED',
+            `fcmRegistered=false fcmPrefix=${fcmPrefix} synced=false reason=${err?.response?.status || err?.message || 'patch_failed'}`
+          );
+        }
       }
     });
   } catch {}
@@ -546,6 +568,7 @@ function attachNativeTokenRotationListener(deviceId: string, appVersion: string)
 export async function registerForPushNotificationsAsync(): Promise<string | null> {
   let expoToken: string | null = null;
   let fcmToken: string | null = null;
+  let fcmAcquireError: string | null = null;
 
   try {
     await setupNotificationCategories();
@@ -561,6 +584,7 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
 
     if (finalStatus !== 'granted') {
       console.warn('[Push] Notification permission not granted, status:', finalStatus);
+      logDevicePushRegistration('PUSH_REG_SKIPPED', `fcmRegistered=false fcmPrefix=none reason=permission_${finalStatus}`);
       return null;
     }
 
@@ -574,8 +598,11 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
         if (typeof nativeTokenRes?.data === 'string' && nativeTokenRes.data.trim()) {
           fcmToken = nativeTokenRes.data.trim();
           currentFcmToken = fcmToken;
+        } else {
+          fcmAcquireError = 'empty_fcm_token';
         }
       } catch (nativeErr: any) {
+        fcmAcquireError = nativeErr?.code || nativeErr?.message || 'get_device_push_token_failed';
         console.warn('[Push] Native FCM token unavailable (falling back to Expo token):', nativeErr?.message || nativeErr);
       }
     }
@@ -600,6 +627,9 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
       }
     }
 
+    const fcmPrefix = maskTokenPrefix(fcmToken);
+    const hasExpo = Boolean(expoToken);
+
     // 3. Register with new per-device /api/push/devices endpoint (deduped by deviceId)
     if (fcmToken || expoToken || currentVoIPToken) {
       try {
@@ -611,6 +641,10 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
           expoPushToken: expoToken || undefined,
           appVersion,
         });
+        logDevicePushRegistration(
+          'PUSH_REG_OK',
+          `fcmRegistered=${Boolean(fcmToken)} fcmPrefix=${fcmPrefix} expoRegistered=${hasExpo} reason=${fcmToken ? 'direct_fcm_ready' : (fcmAcquireError || 'no_fcm_token')}`
+        );
       } catch (devErr: any) {
         // Fallback to legacy endpoint if backend hasn't deployed /push/devices yet
         if (devErr?.response?.status === 404 && expoToken) {
@@ -621,16 +655,36 @@ export async function registerForPushNotificationsAsync(): Promise<string | null
             platform: Platform.OS,
             voipToken: currentVoIPToken,
             appVersion,
-          }).catch(() => {});
+          }).then(() => {
+            logDevicePushRegistration(
+              'PUSH_REG_LEGACY_OK',
+              `fcmRegistered=${Boolean(fcmToken)} fcmPrefix=${fcmPrefix} expoRegistered=${hasExpo} reason=legacy_register_device_404`
+            );
+          }).catch((legErr: any) => {
+            logDevicePushRegistration(
+              'PUSH_REG_FAILED',
+              `fcmRegistered=false fcmPrefix=${fcmPrefix} expoRegistered=${hasExpo} reason=legacy_err_${legErr?.response?.status || 'network'}`
+            );
+          });
         } else {
           console.warn('[Push] Device registration error:', devErr?.message || devErr);
+          logDevicePushRegistration(
+            'PUSH_REG_FAILED',
+            `fcmRegistered=false fcmPrefix=${fcmPrefix} expoRegistered=${hasExpo} reason=api_${devErr?.response?.status || devErr?.message || 'err'}`
+          );
         }
       }
 
       attachNativeTokenRotationListener(deviceId, appVersion);
+    } else {
+      logDevicePushRegistration(
+        'PUSH_REG_EMPTY',
+        `fcmRegistered=false fcmPrefix=none expoRegistered=false reason=${fcmAcquireError || 'no_push_tokens_obtained'}`
+      );
     }
   } catch (error: any) {
     console.warn('[Push] Push registration error (handled):', error?.message || error);
+    logDevicePushRegistration('PUSH_REG_EXCEPTION', `fcmRegistered=false fcmPrefix=none reason=${error?.message || 'unknown'}`);
   }
 
   return fcmToken || expoToken;

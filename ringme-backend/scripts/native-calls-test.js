@@ -1060,6 +1060,101 @@ function createMockRedis() {
     assert.strictEqual(profileSrc.includes('GetNotifye tone'), true);
   });
 
+  await runTest('17. Delivery visibility & diagnostics: per-call masked path/FCM/fallback logs, startup warning & device registration log', async () => {
+    const capturedLogs = [];
+    const origLog = console.log;
+    const origWarn = console.warn;
+    console.log = (...args) => capturedLogs.push(args.join(' '));
+    console.warn = (...args) => capturedLogs.push(args.join(' '));
+
+    try {
+      const mockRedis = createMockRedis();
+      const secretFcmTok = 'SUPER_SECRET_RAW_FCM_TOKEN_DO_NOT_LOG_123456';
+      const secretExpoTok = 'ExponentPushToken[SUPER_SECRET_EXPO_TOKEN_987654]';
+
+      // Case A: Direct FCM ok + Expo fallback (no_fcm_token) + Stale FCM token
+      const dispatcherA = createPushDispatchService({
+        prisma: {
+          device: {
+            async findMany() {
+              return [
+                { id: 'da1', userId: 'u-vis-1', deviceId: 'dev-direct-1234567890', platform: 'android', fcmToken: secretFcmTok, expoPushToken: null, isActive: true, isAvailable: true },
+                { id: 'da2', userId: 'u-vis-1', deviceId: 'dev-nofcm-1234567890', platform: 'android', fcmToken: null, expoPushToken: secretExpoTok, isActive: true, isAvailable: true },
+                { id: 'da3', userId: 'u-vis-1', deviceId: 'dev-stale-1234567890', platform: 'android', fcmToken: 'stale-fcm-secret-xyz', expoPushToken: null, isActive: true, isAvailable: true },
+              ];
+            },
+            async updateMany() { return { count: 1 }; },
+          },
+          pushSubscription: { async findMany() { return []; }, async deleteMany() { return { count: 0 }; } },
+        },
+        redis: mockRedis,
+        fcmSender: {
+          isConfigured: () => true,
+          async sendDataMessage(token) {
+            if (token === 'stale-fcm-secret-xyz') {
+              return { ok: false, errorCode: 'messaging/registration-token-not-registered', invalidToken: true, retryable: false };
+            }
+            return { ok: true, messageId: 'projects/getnotifye/messages/msg-abc-999' };
+          },
+        },
+        httpPost: async () => ({ data: { data: [{ status: 'ok', id: 'expo-tkt-123' }] } }),
+      });
+
+      await dispatcherA.dispatchCallPush('u-vis-1', { type: 'CALL', callId: 'c-vis-1', tagName: 'Car' });
+      const tracesA = await dispatcherA.getPushTraces('u-vis-1');
+      assert.strictEqual(tracesA.length, 1);
+      assert.strictEqual(tracesA[0].results.some((r) => r.path === 'direct_fcm' && r.ok === true), true);
+      assert.strictEqual(tracesA[0].results.some((r) => r.path === 'expo_fallback' && r.fallbackReason === 'no_fcm_token'), true);
+      assert.strictEqual(tracesA[0].results.some((r) => r.path === 'direct_fcm' && r.fallbackReason === 'token_stale'), true);
+
+      // Case B: fcmService not configured -> Expo fallback must record fallbackReason=fcm_service_not_configured
+      const dispatcherB = createPushDispatchService({
+        prisma: {
+          device: {
+            async findMany() {
+              return [
+                { id: 'db1', userId: 'u-vis-2', deviceId: 'dev-notconf-123456', platform: 'android', fcmToken: secretFcmTok, expoPushToken: secretExpoTok, isActive: true, isAvailable: true },
+                { id: 'db2', userId: 'u-vis-2', deviceId: 'dev-fcmonly-123456', platform: 'android', fcmToken: secretFcmTok, expoPushToken: null, isActive: true, isAvailable: true },
+              ];
+            },
+            async updateMany() { return { count: 0 }; },
+          },
+          pushSubscription: { async findMany() { return []; }, async deleteMany() { return { count: 0 }; } },
+        },
+        redis: mockRedis,
+        fcmSender: { isConfigured: () => false },
+        httpPost: async () => ({ data: { data: [{ status: 'ok', id: 'expo-tkt-456' }] } }),
+      });
+
+      const resB = await dispatcherB.dispatchCallPush('u-vis-2', { type: 'CALL', callId: 'c-vis-2', tagName: 'Bike' });
+      assert.strictEqual(resB.sent, 1);
+      assert.strictEqual(resB.failed, 1);
+
+      const joined = capturedLogs.join('\n');
+      assert.strictEqual(joined.includes(secretFcmTok), false, 'Logs must never print raw FCM tokens');
+      assert.strictEqual(joined.includes(secretExpoTok), false, 'Logs must never print raw Expo tokens');
+      assert.strictEqual(joined.includes('path=direct_fcm fcmOk=true'), true);
+      assert.strictEqual(joined.includes('fallbackReason=token_stale'), true);
+      assert.strictEqual(joined.includes('path=expo_fallback fcmOk=false'), true);
+      assert.strictEqual(joined.includes('fallbackReason=no_fcm_token'), true);
+      assert.strictEqual(joined.includes('fallbackReason=fcm_service_not_configured'), true);
+      assert.strictEqual(joined.includes('fallbackReason=fcm_service_not_configured_no_expo_token'), true);
+    } finally {
+      console.log = origLog;
+      console.warn = origWarn;
+    }
+
+    const indexSrc = fs.readFileSync(path.join(__dirname, '..', 'index.js'), 'utf8');
+    assert.strictEqual(indexSrc.includes('Direct FCM HTTP v1 is NOT configured at startup'), true, 'Startup warning required when fcmService is unconfigured');
+
+    const appRoot = path.resolve(__dirname, '..', '..', 'getnotifye-app');
+    const notifSrc = fs.readFileSync(path.join(appRoot, 'services', 'notifications.ts'), 'utf8');
+    const modalSrc = fs.readFileSync(path.join(appRoot, 'components', 'CallReliabilityModal.tsx'), 'utf8');
+    assert.strictEqual(notifSrc.includes('logDevicePushRegistration'), true);
+    assert.strictEqual(notifSrc.includes('fcmRegistered='), true);
+    assert.strictEqual(modalSrc.includes('first.fallbackReason'), true);
+  });
+
   console.log(`\nPhase 2/3/3.5 Native Calls Suite Results: ${passed} passed, ${failed} failed\n`);
   process.exit(failed > 0 ? 1 : 0);
 })();

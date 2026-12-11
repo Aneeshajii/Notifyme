@@ -154,6 +154,13 @@ function createPushDispatchService({
     return s.length > 14 ? `${s.slice(0, 14)}...` : s;
   }
 
+  function maskMessageId(messageId) {
+    if (!messageId) return 'none';
+    const s = String(messageId);
+    const tail = s.length > 16 ? s.slice(-16) : s;
+    return `...${tail}`;
+  }
+
   async function recordPushTrace(userId, trace) {
     if (!userId || !trace) return;
     const uid = String(userId);
@@ -365,6 +372,7 @@ function createPushDispatchService({
 
     const coveredTokens = new Set();
     const targets = [];
+    const fcmReady = Boolean(fcmSender && typeof fcmSender.isConfigured === 'function' && fcmSender.isConfigured());
 
     for (const dev of devices) {
       if (dev.fcmToken) coveredTokens.add(dev.fcmToken);
@@ -374,12 +382,14 @@ function createPushDispatchService({
       const platform = String(dev.platform || '').toLowerCase();
 
       // Rule A + Condition 4: strictly one optimal channel per physical device
-      if (platform === 'android' && dev.fcmToken && fcmSender && fcmSender.isConfigured()) {
+      if (platform === 'android' && dev.fcmToken && fcmReady) {
         targets.push({
           deviceKey: dev.deviceId,
           deviceId: dev.deviceId,
           platform: 'android',
           channel: 'fcm',
+          path: 'direct_fcm',
+          fallbackReason: null,
           token: dev.fcmToken,
           source: 'device',
         });
@@ -390,16 +400,39 @@ function createPushDispatchService({
           deviceId: dev.deviceId,
           platform: 'ios',
           channel: 'apns_voip',
+          path: 'apns_voip',
+          fallbackReason: null,
           token: dev.apnsVoipToken,
           source: 'device',
         });
       } else if (dev.expoPushToken) {
+        let fallbackReason = 'platform_expo_default';
+        if (platform === 'android') {
+          fallbackReason = !dev.fcmToken
+            ? 'no_fcm_token'
+            : (!fcmReady ? 'fcm_service_not_configured' : 'fcm_unavailable');
+        } else if (platform === 'ios') {
+          fallbackReason = !isIncomingCall ? 'ios_non_call_event' : 'no_apns_voip_token';
+        }
         targets.push({
           deviceKey: dev.deviceId,
           deviceId: dev.deviceId,
           platform: platform || 'unknown',
           channel: 'expo',
+          path: 'expo_fallback',
+          fallbackReason,
           token: dev.expoPushToken,
+          source: 'device',
+        });
+      } else if (platform === 'android' && dev.fcmToken && !fcmReady) {
+        targets.push({
+          deviceKey: dev.deviceId,
+          deviceId: dev.deviceId,
+          platform: 'android',
+          channel: 'unroutable',
+          path: 'none',
+          fallbackReason: 'fcm_service_not_configured_no_expo_token',
+          token: null,
           source: 'device',
         });
       }
@@ -415,6 +448,8 @@ function createPushDispatchService({
           deviceId: null,
           platform: 'ios',
           channel: 'apns_voip',
+          path: 'apns_voip',
+          fallbackReason: null,
           token: sub.endpoint,
           source: 'legacy',
         });
@@ -424,6 +459,8 @@ function createPushDispatchService({
           deviceId: null,
           platform: sub.p256dh || 'unknown',
           channel: 'expo',
+          path: 'expo_fallback',
+          fallbackReason: 'legacy_push_subscription',
           token: sub.endpoint,
           source: 'legacy',
         });
@@ -433,6 +470,8 @@ function createPushDispatchService({
           deviceId: null,
           platform: 'web',
           channel: 'webpush',
+          path: 'webpush',
+          fallbackReason: null,
           subscription: sub,
           source: 'legacy',
         });
@@ -472,7 +511,14 @@ function createPushDispatchService({
       const allowed = dedupeResults[i];
       if (!allowed) {
         summary.deduped += 1;
-        traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: target.channel, ok: false, errorCode: 'deduped' });
+        traceResults.push({
+          device: maskDeviceKey(target.deviceKey),
+          channel: target.channel,
+          path: target.path || target.channel,
+          fallbackReason: target.fallbackReason || null,
+          ok: false,
+          errorCode: 'deduped',
+        });
         continue;
       }
 
@@ -490,23 +536,36 @@ function createPushDispatchService({
           if (res.ok) {
             summary.sent += 1;
             summary.channels.fcm = (summary.channels.fcm || 0) + 1;
+            const maskedMsgId = res.messageId ? maskMessageId(res.messageId) : 'none';
             traceResults.push({
               device: maskDeviceKey(target.deviceKey),
               channel: 'fcm',
+              path: 'direct_fcm',
+              fallbackReason: null,
               ok: true,
               messageId: res.messageId ? String(res.messageId).slice(-24) : null,
             });
+            console.log(
+              `[PushDispatch] CALL_PUSH callId=${callId} type=${type} device=${maskDeviceKey(target.deviceKey)} platform=${target.platform} path=direct_fcm fcmOk=true messageId=${maskedMsgId} errorCode=none fallbackReason=none`
+            );
           } else {
             summary.failed += 1;
             const errCode = res.errorCode || 'unknown';
+            const isTokenStale = Boolean(res.invalidToken || PERMANENT_FCM_ERRORS.has(errCode));
+            const failureReason = isTokenStale ? 'token_stale' : 'fcm_send_failed';
             traceResults.push({
               device: maskDeviceKey(target.deviceKey),
               channel: 'fcm',
+              path: 'direct_fcm',
+              fallbackReason: failureReason,
               ok: false,
               errorCode: errCode,
             });
             console.warn(`[PushDispatch] FCM ${type} failed callId=${callId} device=${maskDeviceKey(target.deviceKey)} code=${errCode}`);
-            if (res.invalidToken || PERMANENT_FCM_ERRORS.has(errCode)) {
+            console.warn(
+              `[PushDispatch] CALL_PUSH callId=${callId} type=${type} device=${maskDeviceKey(target.deviceKey)} platform=${target.platform} path=direct_fcm fcmOk=false messageId=none errorCode=${errCode} fallbackReason=${failureReason}`
+            );
+            if (isTokenStale) {
               const isUninstalled = errCode === 'messaging/registration-token-not-registered' || errCode === 'UNREGISTERED';
               await invalidateToken({ token: target.token, tokenType: 'fcm', userId, deactivateDevice: isUninstalled });
               summary.invalidated += 1;
@@ -523,10 +582,17 @@ function createPushDispatchService({
           if (res.ok) {
             summary.sent += 1;
             summary.channels.apns_voip = (summary.channels.apns_voip || 0) + 1;
-            traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: 'apns_voip', ok: true });
+            traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: 'apns_voip', path: 'apns_voip', fallbackReason: null, ok: true });
+            console.log(
+              `[PushDispatch] CALL_PUSH callId=${callId} type=${type} device=${maskDeviceKey(target.deviceKey)} platform=ios path=apns_voip fcmOk=n/a ok=true messageId=none errorCode=none fallbackReason=none`
+            );
           } else {
             summary.failed += 1;
-            traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: 'apns_voip', ok: false, errorCode: res.reason || String(res.status || 'err') });
+            const apnsErr = res.reason || String(res.status || 'err');
+            traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: 'apns_voip', path: 'apns_voip', fallbackReason: 'apns_send_failed', ok: false, errorCode: apnsErr });
+            console.warn(
+              `[PushDispatch] CALL_PUSH callId=${callId} type=${type} device=${maskDeviceKey(target.deviceKey)} platform=ios path=apns_voip fcmOk=n/a ok=false messageId=none errorCode=${apnsErr} fallbackReason=apns_send_failed`
+            );
             if (res.invalidToken || res.status === 410 || PERMANENT_APNS_REASONS.has(res.reason)) {
               await invalidateToken({ token: target.token, tokenType: 'apns_voip', userId });
               summary.invalidated += 1;
@@ -558,16 +624,36 @@ function createPushDispatchService({
             await webpushSender(target.subscription, webPayload);
             summary.sent += 1;
             summary.channels.webpush = (summary.channels.webpush || 0) + 1;
-            traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: 'webpush', ok: true });
+            traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: 'webpush', path: 'webpush', fallbackReason: null, ok: true });
+            console.log(
+              `[PushDispatch] CALL_PUSH callId=${callId} type=${type} device=${maskDeviceKey(target.deviceKey)} platform=web path=webpush fcmOk=n/a ok=true messageId=none errorCode=none fallbackReason=none`
+            );
           } catch (err) {
             summary.failed += 1;
-            traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: 'webpush', ok: false, errorCode: String(err?.statusCode || 'webpush_err') });
+            const webErr = String(err?.statusCode || 'webpush_err');
+            traceResults.push({ device: maskDeviceKey(target.deviceKey), channel: 'webpush', path: 'webpush', fallbackReason: 'webpush_send_failed', ok: false, errorCode: webErr });
+            console.warn(
+              `[PushDispatch] CALL_PUSH callId=${callId} type=${type} device=${maskDeviceKey(target.deviceKey)} platform=web path=webpush fcmOk=n/a ok=false messageId=none errorCode=${webErr} fallbackReason=webpush_send_failed`
+            );
             if (err?.statusCode === 410 || err?.statusCode === 404) {
               await invalidateToken({ token: target.subscription.endpoint, tokenType: 'webpush', userId });
               summary.invalidated += 1;
             }
           }
         })());
+      } else if (target.channel === 'unroutable') {
+        summary.failed += 1;
+        traceResults.push({
+          device: maskDeviceKey(target.deviceKey),
+          channel: 'none',
+          path: 'none',
+          fallbackReason: target.fallbackReason || 'fcm_service_not_configured_no_expo_token',
+          ok: false,
+          errorCode: 'not_configured',
+        });
+        console.warn(
+          `[PushDispatch] CALL_PUSH callId=${callId} type=${type} device=${maskDeviceKey(target.deviceKey)} platform=${target.platform} path=none fcmOk=false messageId=none errorCode=not_configured fallbackReason=${target.fallbackReason || 'fcm_service_not_configured_no_expo_token'}`
+        );
       }
     }
 
@@ -589,10 +675,22 @@ function createPushDispatchService({
           for (let i = 0; i < expoBatch.length; i++) {
             const ticket = tickets[i];
             const item = expoBatch[i];
+            const fallbackReason = item.target.fallbackReason || 'no_fcm_token';
+            const fcmStatusCode = fallbackReason === 'fcm_service_not_configured' ? 'not_configured' : 'no_fcm_token';
             if (ticket?.status === 'ok') {
               summary.sent += 1;
               summary.channels.expo = (summary.channels.expo || 0) + 1;
-              traceResults.push({ device: maskDeviceKey(item.target.deviceKey), channel: 'expo', ok: true, messageId: ticket.id || null });
+              traceResults.push({
+                device: maskDeviceKey(item.target.deviceKey),
+                channel: 'expo',
+                path: 'expo_fallback',
+                fallbackReason,
+                ok: true,
+                messageId: ticket.id || null,
+              });
+              console.log(
+                `[PushDispatch] CALL_PUSH callId=${callId} type=${type} device=${maskDeviceKey(item.target.deviceKey)} platform=${item.target.platform} path=expo_fallback fcmOk=false messageId=${ticket.id ? maskMessageId(ticket.id) : 'none'} errorCode=${fcmStatusCode} fallbackReason=${fallbackReason}`
+              );
               if (ticket.id) {
                 pendingReceipts.push({
                   ticketId: ticket.id,
@@ -604,7 +702,17 @@ function createPushDispatchService({
             } else {
               summary.failed += 1;
               const errCode = ticket?.details?.error || 'expo_ticket_err';
-              traceResults.push({ device: maskDeviceKey(item.target.deviceKey), channel: 'expo', ok: false, errorCode: errCode });
+              traceResults.push({
+                device: maskDeviceKey(item.target.deviceKey),
+                channel: 'expo',
+                path: 'expo_fallback',
+                fallbackReason,
+                ok: false,
+                errorCode: errCode,
+              });
+              console.warn(
+                `[PushDispatch] CALL_PUSH callId=${callId} type=${type} device=${maskDeviceKey(item.target.deviceKey)} platform=${item.target.platform} path=expo_fallback fcmOk=false messageId=none errorCode=${errCode} fallbackReason=${fallbackReason}`
+              );
               if (errCode === 'DeviceNotRegistered') {
                 await invalidateToken({ token: item.target.token, tokenType: 'expo', userId, deactivateDevice: true });
                 summary.invalidated += 1;
@@ -616,7 +724,20 @@ function createPushDispatchService({
           }
         } catch (err) {
           summary.failed += expoBatch.length;
-          traceResults.push({ device: 'expo-batch', channel: 'expo', ok: false, errorCode: err.message });
+          for (const item of expoBatch) {
+            const fallbackReason = item.target.fallbackReason || 'no_fcm_token';
+            traceResults.push({
+              device: maskDeviceKey(item.target.deviceKey),
+              channel: 'expo',
+              path: 'expo_fallback',
+              fallbackReason,
+              ok: false,
+              errorCode: err.message,
+            });
+            console.warn(
+              `[PushDispatch] CALL_PUSH callId=${callId} type=${type} device=${maskDeviceKey(item.target.deviceKey)} platform=${item.target.platform} path=expo_fallback fcmOk=false messageId=none errorCode=${err.message} fallbackReason=${fallbackReason}`
+            );
+          }
           console.warn('[PushDispatch] Expo batch send error:', err.message);
         }
       })());
