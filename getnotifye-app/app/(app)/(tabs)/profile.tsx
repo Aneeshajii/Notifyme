@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, Alert, Linking, Platform, Modal, TextInput, ActivityIndicator, KeyboardAvoidingView, NativeModules } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -9,6 +9,11 @@ import api from '../../../services/api';
 import * as SecureStore from 'expo-secure-store';
 import { ApplePressable, LiquidScreen } from '../../../components/AppleMotion';
 import { CallReliabilityModal } from '../../../components/CallReliabilityModal';
+import {
+  getCallRingtonePreference,
+  setCallRingtonePreference,
+  type CallRingtonePreference,
+} from '../../../services/notifications';
 import { LinearGradient } from 'expo-linear-gradient';
 import { THEME, GOLD_GRADIENT, CARD_SHADOW } from '../../../constants/theme';
 
@@ -16,6 +21,25 @@ export default function ProfileScreen() {
   const { user, logout, refreshUserData } = useAuth();
   const router = useRouter();
   const [showReliabilityModal, setShowReliabilityModal] = useState(false);
+  const [showRingtoneModal, setShowRingtoneModal] = useState(false);
+  const [callRingtonePref, setCallRingtonePref] = useState<CallRingtonePreference>('phone');
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    let active = true;
+    getCallRingtonePreference()
+      .then((pref) => {
+        if (active) setCallRingtonePref(pref);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const handleSelectRingtone = useCallback(async (pref: CallRingtonePreference) => {
+    const saved = await setCallRingtonePreference(pref);
+    setCallRingtonePref(saved);
+    setShowRingtoneModal(false);
+  }, []);
 
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteOtp, setDeleteOtp] = useState('');
@@ -128,20 +152,41 @@ export default function ProfileScreen() {
           <Text style={styles.sectionTitle}>SETTINGS & SUPPORT</Text>
 
           {Platform.OS === 'android' && (
-            <ApplePressable
-              style={styles.menuItem}
-              onPress={() => setShowReliabilityModal(true)}
-              activeScale={0.98}
-            >
-              <View style={styles.menuIconBox}>
-                <Ionicons name="notifications-outline" size={20} color={THEME.gold} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.menuText}>Incoming Call Reliability</Text>
-                <Text style={{ fontSize: 11.5, color: THEME.textSecondary, marginTop: 2 }}>Lock-screen calls, battery & OEM autostart</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color={THEME.textMuted} />
-            </ApplePressable>
+            <>
+              <ApplePressable
+                style={styles.menuItem}
+                onPress={() => setShowReliabilityModal(true)}
+                activeScale={0.98}
+              >
+                <View style={styles.menuIconBox}>
+                  <Ionicons name="notifications-outline" size={20} color={THEME.gold} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.menuText}>Incoming Call Reliability</Text>
+                  <Text style={{ fontSize: 11.5, color: THEME.textSecondary, marginTop: 2 }}>Lock-screen calls, battery & OEM autostart</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={THEME.textMuted} />
+              </ApplePressable>
+
+              <ApplePressable
+                style={styles.menuItem}
+                onPress={() => setShowRingtoneModal(true)}
+                activeScale={0.98}
+                accessibilityLabel="Call ringtone preference"
+                accessibilityRole="button"
+              >
+                <View style={styles.menuIconBox}>
+                  <Ionicons name="musical-notes-outline" size={20} color={THEME.gold} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.menuText}>Call ringtone</Text>
+                  <Text style={{ fontSize: 11.5, color: THEME.textSecondary, marginTop: 2 }}>
+                    {callRingtonePref === 'app' ? 'GetNotifye tone' : 'Phone ringtone'}
+                  </Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={THEME.textMuted} />
+              </ApplePressable>
+            </>
           )}
 
           <ApplePressable style={styles.menuItem} onPress={() => router.push('/(app)/privacy')} activeScale={0.98}>
@@ -435,6 +480,71 @@ export default function ProfileScreen() {
         visible={showReliabilityModal}
         onClose={() => setShowReliabilityModal(false)}
       />
+
+      {/* Call Ringtone Picker Modal (Android) */}
+      <Modal
+        visible={showRingtoneModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowRingtoneModal(false)}
+      >
+        <View style={styles.deleteModalOverlay}>
+          <View style={styles.deleteModalCard}>
+            <View style={[styles.deleteWarningIconBox, { backgroundColor: THEME.goldTint }]}>
+              <Ionicons name="musical-notes-outline" size={28} color={THEME.gold} />
+            </View>
+            <Text style={styles.deleteModalTitle}>Call ringtone</Text>
+            <Text style={styles.deleteModalSubtitle}>
+              Choose which ringtone plays for incoming GetNotifye calls (respecting silent, vibrate & Do Not Disturb).
+            </Text>
+
+            <ApplePressable
+              style={[
+                styles.ringtoneOption,
+                callRingtonePref === 'phone' && styles.ringtoneOptionActive,
+              ]}
+              onPress={() => handleSelectRingtone('phone')}
+              activeScale={0.98}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={styles.ringtoneOptionTitle}>Phone ringtone</Text>
+                <Text style={styles.ringtoneOptionDesc}>Uses the ringtone selected in your phone Settings</Text>
+              </View>
+              <Ionicons
+                name={callRingtonePref === 'phone' ? 'checkmark-circle' : 'ellipse-outline'}
+                size={22}
+                color={callRingtonePref === 'phone' ? THEME.gold : THEME.textMuted}
+              />
+            </ApplePressable>
+
+            <ApplePressable
+              style={[
+                styles.ringtoneOption,
+                callRingtonePref === 'app' && styles.ringtoneOptionActive,
+              ]}
+              onPress={() => handleSelectRingtone('app')}
+              activeScale={0.98}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={styles.ringtoneOptionTitle}>GetNotifye tone</Text>
+                <Text style={styles.ringtoneOptionDesc}>Uses the built-in GetNotifye call ringtone</Text>
+              </View>
+              <Ionicons
+                name={callRingtonePref === 'app' ? 'checkmark-circle' : 'ellipse-outline'}
+                size={22}
+                color={callRingtonePref === 'app' ? THEME.gold : THEME.textMuted}
+              />
+            </ApplePressable>
+
+            <ApplePressable
+              style={[styles.cancelDeleteBtn, { marginTop: 8 }]}
+              onPress={() => setShowRingtoneModal(false)}
+            >
+              <Text style={styles.cancelDeleteBtnText}>Close</Text>
+            </ApplePressable>
+          </View>
+        </View>
+      </Modal>
       </LiquidScreen>
     </SafeAreaView>
   );
@@ -629,5 +739,32 @@ const styles = StyleSheet.create({
     color: THEME.textSecondary,
     fontSize: 15,
     fontWeight: '600',
+  },
+  ringtoneOption: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: THEME.surfaceElevated,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 10,
+  },
+  ringtoneOptionActive: {
+    borderColor: THEME.goldBorderStrong,
+    backgroundColor: THEME.goldTint,
+  },
+  ringtoneOptionTitle: {
+    color: THEME.textPrimary,
+    fontSize: 15,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  ringtoneOptionDesc: {
+    color: THEME.textSecondary,
+    fontSize: 12,
+    lineHeight: 16,
   },
 });

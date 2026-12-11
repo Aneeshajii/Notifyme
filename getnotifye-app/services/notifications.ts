@@ -176,6 +176,36 @@ export interface BackendPushDiagnostics {
 }
 
 const OEM_AUTOSTART_CONFIRMED_KEY = 'getnotifye_oem_autostart_confirmed_v1';
+const CALL_RINGTONE_PREF_KEY = 'getnotifye_call_ringtone_pref_v1';
+
+export type CallRingtonePreference = 'phone' | 'app';
+
+export async function getCallRingtonePreference(): Promise<CallRingtonePreference> {
+  if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.getCallRingtonePreference) {
+    try {
+      const mode = await NativeModules.CallAudioRouter.getCallRingtonePreference();
+      return mode === 'app' ? 'app' : 'phone';
+    } catch {}
+  }
+  try {
+    const saved = await AsyncStorage.getItem(CALL_RINGTONE_PREF_KEY);
+    return saved === 'app' ? 'app' : 'phone';
+  } catch {
+    return 'phone';
+  }
+}
+
+export async function setCallRingtonePreference(pref: CallRingtonePreference): Promise<CallRingtonePreference> {
+  const clean: CallRingtonePreference = pref === 'app' ? 'app' : 'phone';
+  await AsyncStorage.setItem(CALL_RINGTONE_PREF_KEY, clean).catch(() => {});
+  if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.setCallRingtonePreference) {
+    try {
+      const saved = await NativeModules.CallAudioRouter.setCallRingtonePreference(clean);
+      return saved === 'app' ? 'app' : 'phone';
+    } catch {}
+  }
+  return clean;
+}
 
 export function ensureNativeCallChannels() {
   if (Platform.OS === 'android' && NativeModules.CallAudioRouter?.ensureChannels) {
@@ -473,7 +503,7 @@ export async function setupNotificationCategories(): Promise<void> {
 
 /**
  * Android notification channel setup (JS side):
- * - Native IncomingCallRingtoneManager owns the single canonical `incoming_calls_v5` channel.
+ * - Native IncomingCallRingtoneManager owns the single canonical `incoming_calls_v6` channel.
  * - JS ONLY creates the `messages` channel (duplicate `calls` channel removed) and ensures native channels exist.
  */
 export async function setupNotificationChannels(): Promise<void> {

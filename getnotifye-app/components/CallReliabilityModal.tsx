@@ -427,7 +427,7 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
             </View>
 
             <Text style={styles.diagMetaLine}>
-              Channel: {nativeDiag?.channelId || 'incoming_calls_v5'} | Imp: {String(nativeDiag?.channelImportance ?? '?')} | Sound: {nativeDiag?.channelSoundSet ? 'YES' : 'NO'} | FSI: {nativeDiag?.canUseFullScreenIntent ? 'YES' : 'NO'} | Battery: {nativeDiag?.batteryOptimizationIgnored ? 'UNRESTRICTED' : 'RESTRICTED'}
+              Channel: {nativeDiag?.channelId || 'incoming_calls_v6'} | Imp: {String(nativeDiag?.channelImportance ?? '?')} | Sound: {nativeDiag?.channelSoundSet ? 'YES' : 'NO'} | FSI: {nativeDiag?.canUseFullScreenIntent ? 'YES' : 'NO'} | Battery: {nativeDiag?.batteryOptimizationIgnored ? 'UNRESTRICTED' : 'RESTRICTED'}
             </Text>
             <Text style={styles.diagMetaLine}>
               Backend FCM: {backendDiag?.fcm?.configured ? `OK (${backendDiag.fcm.projectId || 'configured'})` : 'UNAVAILABLE'} | Active Devices: {backendDiag?.devices?.filter((d) => d.isActive).length ?? 0}

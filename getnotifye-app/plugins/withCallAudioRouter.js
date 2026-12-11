@@ -77,6 +77,7 @@ import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -85,8 +86,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object IncomingCallRingtoneManager {
-  // Canonical native channel for incoming calls (v5 restores OS ringtone sound + FLAG_INSISTENT fallback for killed/locked devices)
-  const val CHANNEL_ID = "incoming_calls_v5"
+  // Canonical native channel for incoming calls (v6 honors DND + lets IncomingCallRingingService play phone/app ringtone respecting silent/vibrate modes)
+  const val CHANNEL_ID = "incoming_calls_v6"
   const val ACTIVE_CALL_CHANNEL_ID = "active_call_ongoing_v1"
   const val MESSAGES_CHANNEL_ID = "messages"
 
@@ -113,6 +114,9 @@ object IncomingCallRingtoneManager {
   private const val KEY_PENDING_DECLINE_JSON = "pending_decline_json"
   private const val KEY_PENDING_DECLINE_TS = "pending_decline_ts"
   private const val KEY_CALL_DIAG_EVENTS = "call_diag_events_v1"
+  private const val KEY_CALL_RINGTONE_MODE = "call_ringtone_mode"
+  const val RINGTONE_MODE_PHONE = "phone"
+  const val RINGTONE_MODE_APP = "app"
 
   private val mainHandler = Handler(Looper.getMainLooper())
   private var mediaPlayer: MediaPlayer? = null
@@ -262,17 +266,14 @@ object IncomingCallRingtoneManager {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
-      // Clean up older muted call channels so Settings only shows the audible incoming_calls_v5 channel
+      // Clean up older call channels so Settings only shows the canonical incoming_calls_v6 channel
+      try { nm.deleteNotificationChannel("incoming_calls_v5") } catch (_: Throwable) {}
       try { nm.deleteNotificationChannel("incoming_calls_v4") } catch (_: Throwable) {}
       try { nm.deleteNotificationChannel("incoming_calls_v3") } catch (_: Throwable) {}
       try { nm.deleteNotificationChannel("incoming_calls_v2") } catch (_: Throwable) {}
 
-      // 1. Canonical incoming_calls_v5 channel (IMPORTANCE_HIGH + real ringtone URI so system_server loops sound even when killed/locked)
+      // 1. Canonical incoming_calls_v6 channel (IMPORTANCE_HIGH, DND-compliant, sound=null so startRingingNow handles Phone/App ringtone, Silent/Vibrate, Samsung dual-SIM & ring volume cleanly)
       if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-        val ringAttrs = AudioAttributes.Builder()
-          .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-          .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-          .build()
         val channel = NotificationChannel(
           CHANNEL_ID,
           "Incoming Vehicle Calls",
@@ -282,8 +283,8 @@ object IncomingCallRingtoneManager {
           enableVibration(true)
           vibrationPattern = longArrayOf(0L, 1000L, 800L, 1000L, 800L)
           lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-          setBypassDnd(true)
-          setSound(getRingtoneUri(context.applicationContext), ringAttrs)
+          setBypassDnd(false)
+          setSound(null, null)
         }
         nm.createNotificationChannel(channel)
       }
@@ -319,13 +320,118 @@ object IncomingCallRingtoneManager {
     }
   }
 
-  fun getRingtoneUri(context: Context): Uri {
-    val rawResId = context.resources.getIdentifier("ringtone", "raw", context.packageName)
-    return if (rawResId != 0) {
-      Uri.parse("android.resource://" + context.packageName + "/" + rawResId)
-    } else {
-      RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+  fun getRingtoneMode(context: Context): String {
+    return try {
+      val mode = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_CALL_RINGTONE_MODE, RINGTONE_MODE_PHONE)
+      if (mode == RINGTONE_MODE_APP) RINGTONE_MODE_APP else RINGTONE_MODE_PHONE
+    } catch (_: Throwable) {
+      RINGTONE_MODE_PHONE
     }
+  }
+
+  fun setRingtoneMode(context: Context, mode: String): String {
+    val clean = if (mode == RINGTONE_MODE_APP) RINGTONE_MODE_APP else RINGTONE_MODE_PHONE
+    try {
+      context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_CALL_RINGTONE_MODE, clean)
+        .commit()
+    } catch (_: Throwable) {}
+    return clean
+  }
+
+  private fun getBundledRingtoneUri(appCtx: Context): Uri? {
+    return try {
+      val rawResId = appCtx.resources.getIdentifier("ringtone", "raw", appCtx.packageName)
+      if (rawResId != 0) Uri.parse("android.resource://" + appCtx.packageName + "/" + rawResId) else null
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  private fun getSamsungSim2RingtoneUri(appCtx: Context): Uri? {
+    return try {
+      if (!Build.MANUFACTURER.orEmpty().contains("samsung", ignoreCase = true)) return null
+      val raw = Settings.System.getString(appCtx.contentResolver, "ringtone_2")
+      if (!raw.isNullOrBlank()) Uri.parse(raw) else null
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  fun getOrderedRingtoneSources(context: Context): List<Pair<String, Uri>> {
+    val appCtx = context.applicationContext
+    val mode = getRingtoneMode(appCtx)
+
+    val actualDefault: Uri? = try {
+      RingtoneManager.getActualDefaultRingtoneUri(appCtx, RingtoneManager.TYPE_RINGTONE)
+    } catch (se: SecurityException) {
+      Log.w("IncomingCall", "getActualDefaultRingtoneUri SecurityException", se)
+      null
+    } catch (t: Throwable) {
+      Log.w("IncomingCall", "getActualDefaultRingtoneUri failed", t)
+      null
+    }
+
+    val systemDefault: Uri? = try {
+      RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+    } catch (t: Throwable) {
+      null
+    }
+
+    val samsungSim2: Uri? = getSamsungSim2RingtoneUri(appCtx)
+    val bundled: Uri? = getBundledRingtoneUri(appCtx)
+
+    val rawCandidates = if (mode == RINGTONE_MODE_APP) {
+      listOfNotNull(
+        bundled?.let { "bundled_res_raw" to it },
+        actualDefault?.let { "phone_actual_default" to it },
+        systemDefault?.let { "system_default" to it },
+        samsungSim2?.let { "samsung_sim2_ringtone" to it }
+      )
+    } else {
+      listOfNotNull(
+        actualDefault?.let { "phone_actual_default" to it },
+        systemDefault?.let { "system_default" to it },
+        samsungSim2?.let { "samsung_sim2_ringtone" to it },
+        bundled?.let { "bundled_res_raw" to it }
+      )
+    }
+
+    val seen = HashSet<String>()
+    val deduped = ArrayList<Pair<String, Uri>>(rawCandidates.size)
+    for (pair in rawCandidates) {
+      if (seen.add(pair.second.toString())) {
+        deduped.add(pair)
+      }
+    }
+    return deduped
+  }
+
+  fun getRingtoneUri(context: Context): Uri {
+    val appCtx = context.applicationContext
+    val sources = getOrderedRingtoneSources(appCtx)
+    for ((label, uri) in sources) {
+      try {
+        if (uri.scheme == "android.resource") {
+          return uri
+        }
+        val afd = appCtx.contentResolver.openAssetFileDescriptor(uri, "r")
+        if (afd != null) {
+          try { afd.close() } catch (_: Throwable) {}
+          return uri
+        }
+      } catch (se: SecurityException) {
+        Log.w("IncomingCall", "getRingtoneUri SecurityException for $label, trying next", se)
+      } catch (_: Throwable) {
+        // Note: alias URIs like content://settings/system/ringtone are playable via RingtoneManager even if openAssetFileDescriptor throws; keep as candidate if needed
+        if (uri.toString().startsWith("content://settings/")) {
+          return uri
+        }
+      }
+    }
+    return RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
   }
 
   fun buildIncomingCallNotification(
@@ -436,7 +542,7 @@ object IncomingCallRingtoneManager {
 
     val built = builder.build()
     if (!onlyAlertOnce) {
-      built.flags = built.flags or Notification.FLAG_INSISTENT or Notification.FLAG_NO_CLEAR
+      built.flags = built.flags or Notification.FLAG_NO_CLEAR
     }
     Log.i("IncomingCall", "Built incoming call notification callId=$callId channel=$CHANNEL_ID canUseFsi=$canUseFsi onlyAlertOnce=$onlyAlertOnce")
     return built
@@ -574,7 +680,60 @@ object IncomingCallRingtoneManager {
     }
   }
 
-  /** Starts MediaPlayer + vibration synchronously on the calling thread (used inside FCM onMessageReceived when screen is off). */
+  /** Returns Pair(canPlaySound, canVibrate) while strictly respecting Silent, Vibrate, Ring volume & Do Not Disturb. */
+  @Suppress("DEPRECATION")
+  private fun shouldRingAndVibrate(appCtx: Context): Pair<Boolean, Boolean> {
+    val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+    val ringerMode = am?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+
+    // 1. Silent mode: never force-play sound or vibrate
+    if (ringerMode == AudioManager.RINGER_MODE_SILENT) {
+      Log.i("IncomingCall", "Ringing suppressed: phone is in RINGER_MODE_SILENT")
+      return Pair(false, false)
+    }
+
+    // 2. Do Not Disturb (Android 6.0+)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && nm != null) {
+      val filter = nm.currentInterruptionFilter
+      if (filter == NotificationManager.INTERRUPTION_FILTER_NONE ||
+          filter == NotificationManager.INTERRUPTION_FILTER_ALARMS) {
+        Log.i("IncomingCall", "Ringing suppressed by Do Not Disturb (filter=$filter)")
+        return Pair(false, false)
+      }
+      if (filter == NotificationManager.INTERRUPTION_FILTER_PRIORITY) {
+        val policy = try { nm.notificationPolicy } catch (_: Throwable) { null }
+        val callsAllowed = policy != null && (policy.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_CALLS) != 0
+        val allowAnyone = callsAllowed && policy?.priorityCallSenders == NotificationManager.Policy.PRIORITY_SENDERS_ANY
+        if (!allowAnyone) {
+          Log.i("IncomingCall", "Ringing suppressed by Priority Do Not Disturb")
+          return Pair(false, false)
+        }
+      }
+    }
+
+    // 3. Vibrate mode: vibrate ONLY, no ringtone audio
+    if (ringerMode == AudioManager.RINGER_MODE_VIBRATE) {
+      Log.i("IncomingCall", "Phone is in RINGER_MODE_VIBRATE: vibration only, no audio")
+      return Pair(false, true)
+    }
+
+    // 4. Normal mode: respect ringtone stream volume and Vibrate-when-ringing system toggle
+    val ringVol = am?.getStreamVolume(AudioManager.STREAM_RING) ?: 1
+    val vibrateWhenRinging = try {
+      Settings.System.getInt(appCtx.contentResolver, Settings.System.VIBRATE_WHEN_RINGING, 1) != 0
+    } catch (_: Throwable) {
+      true
+    }
+    if (ringVol <= 0) {
+      Log.i("IncomingCall", "Ring volume is 0 in RINGER_MODE_NORMAL: skipping audio")
+      return Pair(false, vibrateWhenRinging)
+    }
+
+    return Pair(true, vibrateWhenRinging)
+  }
+
+  /** Starts ringtone (user's chosen phone ringtone -> system default -> bundled fallback) + vibration synchronously on the calling thread. */
   fun startRingingNow(context: Context, callId: String = "") {
     startRingingOnMain(context.applicationContext, callId)
   }
@@ -591,67 +750,108 @@ object IncomingCallRingtoneManager {
     activeRingingCallId = if (callId.isNotEmpty()) callId else activeRingingCallId
     isRingingNow = true
     acquireRingCpuWakeLock(appCtx, 50000L)
-    requestRingtoneAudioFocus(appCtx)
 
-    try {
-      val rawResId = appCtx.resources.getIdentifier("ringtone", "raw", appCtx.packageName)
-      if (rawResId != 0) {
-        val mp = MediaPlayer()
-        mp.setAudioAttributes(
-          AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-        )
-        val afd = appCtx.resources.openRawResourceFd(rawResId)
-        if (afd != null) {
-          mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-          afd.close()
+    val (canPlaySound, canVibrate) = shouldRingAndVibrate(appCtx)
+
+    if (!canPlaySound && !canVibrate) {
+      recordDiagnostic(appCtx, callId, "RINGTONE_SILENT", "suppressed_by_silent_or_dnd")
+    } else if (canPlaySound) {
+      requestRingtoneAudioFocus(appCtx)
+      val ringAttrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        .build()
+      val sources = getOrderedRingtoneSources(appCtx)
+      var startedSource: String? = null
+
+      for ((sourceLabel, uri) in sources) {
+        // Attempt 1: MediaPlayer with USAGE_NOTIFICATION_RINGTONE (scales with Ring volume + loops cleanly)
+        var mp: MediaPlayer? = null
+        try {
+          mp = MediaPlayer()
+          mp.setAudioAttributes(ringAttrs)
+          if (sourceLabel == "bundled_res_raw") {
+            val rawResId = appCtx.resources.getIdentifier("ringtone", "raw", appCtx.packageName)
+            val afd = if (rawResId != 0) appCtx.resources.openRawResourceFd(rawResId) else null
+            if (afd != null) {
+              mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+              afd.close()
+            } else {
+              mp.setDataSource(appCtx, uri)
+            }
+          } else {
+            mp.setDataSource(appCtx, uri)
+          }
           mp.isLooping = true
           mp.prepare()
           mp.start()
           mediaPlayer = mp
-          Log.i("IncomingCall", "MediaPlayer ringtone started callId=$callId")
-        } else {
-          mp.release()
+          startedSource = "$sourceLabel (MediaPlayer)"
+          Log.i("IncomingCall", "Ringing via MediaPlayer source=" + sourceLabel + " mode=" + getRingtoneMode(appCtx) + " callId=" + callId)
+          recordDiagnostic(appCtx, callId, "RINGTONE_STARTED", "source=$sourceLabel engine=MediaPlayer")
+          break
+        } catch (se: SecurityException) {
+          Log.w("IncomingCall", "MediaPlayer SecurityException on source=$sourceLabel, trying Ringtone IPC", se)
+          try { mp?.release() } catch (_: Throwable) {}
+          mediaPlayer = null
+        } catch (t: Throwable) {
+          Log.w("IncomingCall", "MediaPlayer failed on source=" + sourceLabel + ": " + (t.message ?: ""))
+          try { mp?.release() } catch (_: Throwable) {}
+          mediaPlayer = null
         }
-      }
-    } catch (t: Throwable) {
-      Log.e("IncomingCall", "MediaPlayer ringtone start failed, trying default Ringtone", t)
-      mediaPlayer = null
-    }
 
-    if (mediaPlayer == null) {
-      try {
-        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-        val r = RingtoneManager.getRingtone(appCtx, uri)
-        if (r != null) {
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            r.isLooping = true
+        // Attempt 2: System Ringtone IPC (handles protected Samsung/OEM content:// URIs safely)
+        if (mediaPlayer == null) {
+          try {
+            val r = RingtoneManager.getRingtone(appCtx, uri)
+            if (r != null) {
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                r.audioAttributes = ringAttrs
+              }
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                r.isLooping = true
+              }
+              r.play()
+              fallbackRingtone = r
+              startedSource = "$sourceLabel (Ringtone)"
+              Log.i("IncomingCall", "Ringing via Ringtone source=" + sourceLabel + " mode=" + getRingtoneMode(appCtx) + " callId=" + callId)
+              recordDiagnostic(appCtx, callId, "RINGTONE_STARTED", "source=$sourceLabel engine=Ringtone")
+              break
+            }
+          } catch (se: SecurityException) {
+            Log.w("IncomingCall", "Ringtone SecurityException on source=$sourceLabel, falling back to next source", se)
+            fallbackRingtone = null
+          } catch (t: Throwable) {
+            Log.w("IncomingCall", "Ringtone failed on source=" + sourceLabel + ": " + (t.message ?: ""))
+            fallbackRingtone = null
           }
-          r.play()
-          fallbackRingtone = r
-          Log.i("IncomingCall", "Default system Ringtone started callId=$callId")
         }
-      } catch (t: Throwable) {
-        Log.e("IncomingCall", "Fallback ringtone start failed", t)
       }
+
+      if (startedSource == null) {
+        Log.e("IncomingCall", "All ringtone sources failed for callId=$callId")
+        recordDiagnostic(appCtx, callId, "RINGTONE_FAILED", "all_sources_failed")
+      }
+    } else {
+      recordDiagnostic(appCtx, callId, "RINGTONE_VIBRATE_ONLY", "ringer_mode_vibrate_or_zero_vol")
     }
 
-    try {
-      val pattern = longArrayOf(0, 1000, 800, 1000, 800)
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        val vm = appCtx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-        vm?.defaultVibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
-      } else {
-        val v = appCtx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-          v?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+    if (canVibrate) {
+      try {
+        val pattern = longArrayOf(0, 1000, 800, 1000, 800)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          val vm = appCtx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+          vm?.defaultVibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
         } else {
-          v?.vibrate(pattern, 0)
+          val v = appCtx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            v?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+          } else {
+            v?.vibrate(pattern, 0)
+          }
         }
-      }
-    } catch (_: Throwable) {}
+      } catch (_: Throwable) {}
+    }
 
     mainHandler.post {
       autoStopRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -918,12 +1118,7 @@ class IncomingCallRingingService : Service() {
     }
 
     IncomingCallRingtoneManager.wakeScreen(applicationContext, 15000L)
-    if (!IncomingCallRingtoneManager.isChannelAudible(applicationContext)) {
-      IncomingCallRingtoneManager.startRingingNow(applicationContext, callId)
-      IncomingCallRingtoneManager.recordDiagnostic(applicationContext, callId, "RINGTONE_STARTED", "media_player_fallback_channel_silent")
-    } else {
-      IncomingCallRingtoneManager.recordDiagnostic(applicationContext, callId, "RINGTONE_STARTED", "channel_v5_insistent")
-    }
+    IncomingCallRingtoneManager.startRingingNow(applicationContext, callId)
 
     val remainingMs = if (expiresAt > 0L) {
       (expiresAt - System.currentTimeMillis()).coerceIn(5000L, 45000L)
@@ -1273,8 +1468,8 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
         }
         IncomingCallRingtoneManager.setPendingCall(applicationContext, nativePayload)
 
-        // 2. Post full-screen CallStyle notification immediately on push arrival
-        // (incoming_calls_v5 carries FLAG_INSISTENT channel sound so system_server rings immediately even if FGS/MediaPlayer lags).
+        // 2. Post full-screen CallStyle notification immediately on push arrival,
+        // then promote IncomingCallRingingService so MediaPlayer/Ringtone runs inside an active FGS.
         val notification = IncomingCallRingtoneManager.buildIncomingCallNotification(
           applicationContext,
           callId,
@@ -1295,8 +1490,7 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
           "channel=" + IncomingCallRingtoneManager.CHANNEL_ID + " canUseFsi=" + canUseFsi + " notifEnabled=" + notificationsEnabled
         )
 
-        // 3. Also promote a short-lived ForegroundService keepalive so OEM Doze keeps CPU, wakelocks & vibration alive;
-        // if FGS fails OR channel sound is muted, immediately fall back to MediaPlayer ringtone.
+        // 3. Promote short-lived ForegroundService; if blocked, start ringtone directly as fallback.
         val fgsStarted = IncomingCallRingingService.start(
           applicationContext,
           callId,
@@ -1308,14 +1502,8 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
           declineRef,
           expiresAt
         )
-        if (!fgsStarted || !channelAudible) {
+        if (!fgsStarted) {
           IncomingCallRingtoneManager.startRingingNow(applicationContext, callId)
-          IncomingCallRingtoneManager.recordDiagnostic(
-            applicationContext,
-            callId,
-            "RINGTONE_STARTED",
-            "media_player_fallback fgsStarted=" + fgsStarted + " chAudible=" + channelAudible
-          )
         }
 
         // 4. Notify running JS immediately if app process is active
@@ -1438,6 +1626,16 @@ class CallAudioRouterModule(
   private val reinforceToken = Any()
 
   override fun getName(): String = NAME
+
+  @ReactMethod
+  fun getCallRingtonePreference(promise: Promise) {
+    promise.resolve(IncomingCallRingtoneManager.getRingtoneMode(appContext))
+  }
+
+  @ReactMethod
+  fun setCallRingtonePreference(mode: String, promise: Promise) {
+    promise.resolve(IncomingCallRingtoneManager.setRingtoneMode(appContext, mode))
+  }
 
   @ReactMethod
   fun startIncomingRingtone(callId: String, promise: Promise) {
