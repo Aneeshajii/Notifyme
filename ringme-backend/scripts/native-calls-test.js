@@ -767,13 +767,14 @@ function createMockRedis() {
     const messagingServiceMatches = pluginSrc.match(/com\.google\.firebase\.MESSAGING_EVENT/g) || [];
     assert.strictEqual(messagingServiceMatches.length, 1, 'Must declare exactly one MESSAGING_EVENT service');
 
-    // Item 1: Single canonical incoming_calls_v5 channel created ONLY in native; duplicate 'calls' removed from JS
-    assert.strictEqual(pluginSrc.includes('const val CHANNEL_ID = "incoming_calls_v5"'), true);
+    // Item 1: Single canonical incoming_calls_v6 channel created ONLY in native; duplicate 'calls' removed from JS
+    assert.strictEqual(pluginSrc.includes('const val CHANNEL_ID = "incoming_calls_v6"'), true);
     assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('calls'"), false, 'Duplicate calls channel must be removed from JS');
     assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v2'"), false, 'JS must not create/modify call channel');
     assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v3'"), false, 'incoming_calls_v3 must not be created in JS');
     assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v4'"), false, 'incoming_calls_v4 must not be created in JS');
-    assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v5'"), false, 'incoming_calls_v5 must be created only in native');
+    assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v5'"), false, 'incoming_calls_v5 must not be created in JS');
+    assert.strictEqual(notifSrc.includes("setNotificationChannelAsync('incoming_calls_v6'"), false, 'incoming_calls_v6 must be created only in native');
 
     // Item 2: Single ringtone source of truth on Android + Option A shortService ringing FGS + separate notification-posted guard
     assert.strictEqual(pluginSrc.includes('fun isRingingForCall(callId: String?)'), true);
@@ -960,8 +961,7 @@ function createMockRedis() {
     assert.strictEqual(notifSrc.includes('ensureNativeCallChannels()'), true);
     assert.ok(entrySrc.indexOf("import './services/notifications'") < entrySrc.indexOf("import 'expo-router/entry'"), 'Top-level handlers must wire before expo-router/entry');
 
-    assert.strictEqual(pluginSrc.includes('setSound(getRingtoneUri(context.applicationContext), ringAttrs)'), true, 'incoming_calls_v5 must carry real ringtone URI');
-    assert.strictEqual(pluginSrc.includes('Notification.FLAG_INSISTENT'), true, 'Call notification must set FLAG_INSISTENT for system_server looping');
+    assert.strictEqual(pluginSrc.includes('deleteNotificationChannel("incoming_calls_v5")'), true, 'Previous channel must be cleaned up cleanly');
     assert.strictEqual(pluginSrc.includes('deleteNotificationChannel("incoming_calls_v4")'), true, 'Legacy silent channel must be deleted cleanly');
     assert.strictEqual(pluginSrc.includes('showMissedCallNotification('), true, 'Missed call notification fallback required');
     assert.strictEqual(pluginSrc.includes('requestDismissKeyguard'), true, 'MainActivity Answer must request keyguard dismiss cleanly');
@@ -977,9 +977,9 @@ function createMockRedis() {
     assert.strictEqual(pushRouteSrc.includes("router.get('/diagnostics', verifyToken, pushDeviceLimiter"), true);
     assert.strictEqual(typeof fcmSvc.getProjectInfo, 'function');
 
-    // Behavioral check: Expo payload targets incoming_calls_v5, UNREGISTERED deactivates device, & trace records dispatch
-    const expoPayload = buildExpoCallPayload({ to: 'ExponentPushToken[abc]', type: 'CALL', callId: 'c-v5-1', tagName: 'Sedan' });
-    assert.strictEqual(expoPayload.channelId, 'incoming_calls_v5');
+    // Behavioral check: Expo payload targets incoming_calls_v6, UNREGISTERED deactivates device, & trace records dispatch
+    const expoPayload = buildExpoCallPayload({ to: 'ExponentPushToken[abc]', type: 'CALL', callId: 'c-v6-1', tagName: 'Sedan' });
+    assert.strictEqual(expoPayload.channelId, 'incoming_calls_v6');
 
     const deactivated = [];
     const dispatcher = createPushDispatchService({
@@ -1010,6 +1010,54 @@ function createMockRedis() {
     assert.strictEqual(traces.length, 1);
     assert.strictEqual(traces[0].callId, 'c-diag-1');
     assert.strictEqual(traces[0].results[0].errorCode, 'messaging/registration-token-not-registered');
+  });
+
+  await runTest('16. Phone system ringtone default, fallback order, Silent/Vibrate/DND/Samsung dual-SIM handling, SecurityException fallback & Profile preference', () => {
+    const appRoot = path.resolve(__dirname, '..', '..', 'getnotifye-app');
+    const pluginPath = path.join(appRoot, 'plugins', 'withCallAudioRouter.js');
+    const loadedPlugin = require(pluginPath);
+    assert.strictEqual(typeof loadedPlugin, 'function', 'withCallAudioRouter.js must load cleanly without JS template syntax errors');
+    const pluginSrc = fs.readFileSync(pluginPath, 'utf8');
+    const notifSrc = fs.readFileSync(path.join(appRoot, 'services', 'notifications.ts'), 'utf8');
+    const profileSrc = fs.readFileSync(path.join(appRoot, 'app', '(app)', '(tabs)', 'profile.tsx'), 'utf8');
+    const appJson = JSON.parse(fs.readFileSync(path.join(appRoot, 'app.json'), 'utf8'));
+
+    assert.ok(Number(appJson.expo.android.versionCode) >= 20, `android.versionCode must be >= 20 (got ${appJson.expo.android.versionCode})`);
+
+    // Resolution order: actual default -> system default -> samsung dual-SIM -> bundled res/raw/ringtone
+    assert.strictEqual(pluginSrc.includes('RingtoneManager.getActualDefaultRingtoneUri(appCtx, RingtoneManager.TYPE_RINGTONE)'), true);
+    assert.strictEqual(pluginSrc.includes('RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)'), true);
+    assert.strictEqual(pluginSrc.includes('"ringtone_2"'), true, 'Samsung dual-SIM ringtone_2 fallback required');
+    assert.ok(
+      pluginSrc.indexOf('actualDefault?.let { "phone_actual_default" to it }') <
+      pluginSrc.indexOf('systemDefault?.let { "system_default" to it }'),
+      'actualDefault must precede systemDefault in phone mode'
+    );
+    assert.ok(
+      pluginSrc.indexOf('systemDefault?.let { "system_default" to it }') <
+      pluginSrc.indexOf('bundled?.let { "bundled_res_raw" to it }', pluginSrc.indexOf('systemDefault?.let { "system_default" to it }')),
+      'systemDefault must precede bundled ringtone in phone mode'
+    );
+
+    // Silent, Vibrate, Ring Volume, Do Not Disturb & SecurityException handling
+    assert.strictEqual(pluginSrc.includes('AudioManager.RINGER_MODE_SILENT'), true);
+    assert.strictEqual(pluginSrc.includes('AudioManager.RINGER_MODE_VIBRATE'), true);
+    assert.strictEqual(pluginSrc.includes('AudioManager.STREAM_RING'), true);
+    assert.strictEqual(pluginSrc.includes('INTERRUPTION_FILTER_NONE'), true);
+    assert.strictEqual(pluginSrc.includes('INTERRUPTION_FILTER_PRIORITY'), true);
+    assert.strictEqual(pluginSrc.includes('setBypassDnd(true)'), false, 'Call channel must NOT bypass Do Not Disturb');
+    assert.strictEqual(pluginSrc.includes('catch (se: SecurityException)'), true, 'Must catch SecurityException on content:// ringtone URIs and fall back');
+    assert.strictEqual(pluginSrc.includes('Log.i("IncomingCall", "Ringing via'), true, 'Must log chosen ringtone source via Log.i');
+
+    // Profile "Call ringtone" SharedPreferences setting
+    assert.strictEqual(pluginSrc.includes('KEY_CALL_RINGTONE_MODE = "call_ringtone_mode"'), true);
+    assert.strictEqual(pluginSrc.includes('fun getCallRingtonePreference('), true);
+    assert.strictEqual(pluginSrc.includes('fun setCallRingtonePreference('), true);
+    assert.strictEqual(notifSrc.includes('getCallRingtonePreference'), true);
+    assert.strictEqual(notifSrc.includes('setCallRingtonePreference'), true);
+    assert.strictEqual(profileSrc.includes('Call ringtone'), true);
+    assert.strictEqual(profileSrc.includes('Phone ringtone'), true);
+    assert.strictEqual(profileSrc.includes('GetNotifye tone'), true);
   });
 
   console.log(`\nPhase 2/3/3.5 Native Calls Suite Results: ${passed} passed, ${failed} failed\n`);

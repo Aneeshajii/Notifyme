@@ -880,7 +880,7 @@ io.on('connection', (socket) => {
           title: 'Incoming Vehicle Call',
           body: `Someone scanned "${tag.name}" and is calling you.`,
           data: pushData,
-          channelId: 'incoming_calls_v5',
+          channelId: 'incoming_calls_v6',
           priority: 'high',
           categoryId: 'call_actions',
           ttl: 45
@@ -1230,7 +1230,7 @@ io.on('connection', (socket) => {
               tagName: session.tagName,
               sessionRef: session.sessionRef
             },
-            channelId: 'incoming_calls_v5',
+            channelId: 'incoming_calls_v6',
             priority: 'high',
             ttl: 15
           }).catch(() => {});

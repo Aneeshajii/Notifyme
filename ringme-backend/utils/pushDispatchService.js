@@ -87,7 +87,7 @@ function buildApnsVoipCallPayload({ callId, tagName = 'Vehicle Tag', sessionRef 
 /**
  * Rule C: Minimized Expo fallback payload (used for v1.0.9 devices or non-native tokens).
  */
-function buildExpoCallPayload({ to, type = 'CALL', callId, tagName = 'Vehicle Tag', sessionRef = '', expiresAt = 0, title, body, channelId = 'incoming_calls_v5', ttl }) {
+function buildExpoCallPayload({ to, type = 'CALL', callId, tagName = 'Vehicle Tag', sessionRef = '', expiresAt = 0, title, body, channelId = 'incoming_calls_v6', ttl }) {
   const isIncomingCall = type === 'CALL';
   const isCancellation = type === 'CALL_ENDED' || type === 'CALL_CANCELLED';
   const isMissed = type === 'MISSED_CALL';
@@ -113,7 +113,7 @@ function buildExpoCallPayload({ to, type = 'CALL', callId, tagName = 'Vehicle Ta
     body: resolvedBody,
     sound: isIncomingCall ? 'ringtone.wav' : (isCancellation ? null : 'default'),
     priority: 'high',
-    channelId: isIncomingCall || isCancellation ? 'incoming_calls_v5' : (channelId || 'messages'),
+    channelId: isIncomingCall || isCancellation ? 'incoming_calls_v6' : (channelId || 'messages'),
     _displayInForeground: !isCancellation,
     ttl: ttl || (isIncomingCall ? 45 : (isCancellation ? 15 : 300)),
     data: stripForbiddenFields({
