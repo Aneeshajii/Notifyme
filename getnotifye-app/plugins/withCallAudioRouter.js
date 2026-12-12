@@ -2426,12 +2426,17 @@ function withCallAudioRouter(config) {
       if (!contents.includes('import android.content.Intent')) {
         contents = contents.replace(
           'import android.os.Build',
-          'import android.app.KeyguardManager\nimport android.content.Intent\nimport android.os.Build\nimport android.view.WindowManager\nimport org.json.JSONObject'
+          'import android.app.KeyguardManager\nimport android.content.Context\nimport android.content.Intent\nimport android.os.Build\nimport android.view.WindowManager\nimport org.json.JSONObject'
         );
       } else if (!contents.includes('import org.json.JSONObject')) {
         contents = contents.replace(
           'import android.content.Intent',
-          'import android.app.KeyguardManager\nimport android.content.Intent\nimport android.view.WindowManager\nimport org.json.JSONObject'
+          'import android.app.KeyguardManager\nimport android.content.Context\nimport android.content.Intent\nimport android.view.WindowManager\nimport org.json.JSONObject'
+        );
+      } else if (!contents.includes('import android.content.Context')) {
+        contents = contents.replace(
+          'import android.content.Intent',
+          'import android.content.Context\nimport android.content.Intent'
         );
       }
 
