@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
   AppState,
   DeviceEventEmitter,
+  Dimensions,
   Image,
   LayoutChangeEvent,
   Platform,
@@ -32,6 +33,9 @@ const MAX_PLAYBACK_WATCHDOG_MS = 7500;
 const STATIC_FALLBACK_HOLD_MS = 1100;
 const REDUCED_MOTION_HOLD_MS = 800;
 
+// TEMP_SPLASH_DIAGNOSTICS: remove this block once Samsung A-series device verification is complete
+const SPLASH_LOG_TAG = '[LaunchVideoSplash]';
+
 type FallbackReason =
   | 'reduced_motion'
   | 'player_error'
@@ -59,6 +63,7 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
   const [isFadingOut, setIsFadingOut] = useState(false);
 
   const opacity = useSharedValue(1);
+  const mountTimeMsRef = useRef<number | null>(null);
   const playerReadyRef = useRef(false);
   const surfaceReadyRef = useRef(false);
   const playbackTriggeredRef = useRef(false);
@@ -66,6 +71,20 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
   const fallbackActiveRef = useRef(false);
   const finishingRef = useRef(false);
   const nativeSplashHiddenRef = useRef(false);
+
+  const logDiag = useCallback((event: string, data?: Record<string, unknown>, level: 'log' | 'warn' = 'log') => {
+    const now = Date.now();
+    if (mountTimeMsRef.current === null) {
+      mountTimeMsRef.current = now;
+    }
+    const elapsedMs = now - mountTimeMsRef.current;
+    const payload = { elapsedMs, ...(data || {}) };
+    if (level === 'warn') {
+      console.warn(`${SPLASH_LOG_TAG} ${event}`, JSON.stringify(payload));
+    } else {
+      console.log(`${SPLASH_LOG_TAG} ${event}`, JSON.stringify(payload));
+    }
+  }, []);
 
   const lastMediaTimeRef = useRef(0);
   const lastProgressWallMsRef = useRef(0);
@@ -85,30 +104,39 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
     }
   }, []);
 
-  const hideNativeSplashSafely = useCallback(() => {
+  const hideNativeSplashSafely = useCallback((trigger = 'unknown') => {
     if (nativeSplashHiddenRef.current) return;
     nativeSplashHiddenRef.current = true;
+    logDiag('nativeSplashHidden', { trigger });
     try {
       SplashScreen.hideAsync().catch(() => {});
     } catch {}
-  }, []);
+  }, [logDiag]);
 
   const notifyFinished = useCallback(() => {
     DeviceEventEmitter.emit('launch-splash-finished');
     onFinish();
   }, [onFinish]);
 
-  const completeAndUnmount = useCallback((immediate = false) => {
+  const completeAndUnmount = useCallback((immediate = false, reason = 'normal') => {
     if (finishingRef.current) return;
     finishingRef.current = true;
     hasCompletedLaunchAnimationThisProcess = true;
+
+    logDiag('completeAndUnmount', {
+      immediate,
+      reason,
+      usedFallback: fallbackActiveRef.current,
+      firstFrameRendered: firstFrameRenderedRef.current,
+      lastMediaTimeSec: Number(lastMediaTimeRef.current.toFixed(2)),
+    });
 
     if (fallbackHoldTimerRef.current) {
       clearTimeout(fallbackHoldTimerRef.current);
       fallbackHoldTimerRef.current = null;
     }
 
-    hideNativeSplashSafely();
+    hideNativeSplashSafely(`complete:${reason}`);
     restoreSystemBars();
 
     if (immediate) {
@@ -129,7 +157,7 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
         notifyFinished();
       }, fadeMs + 20);
     });
-  }, [hideNativeSplashSafely, notifyFinished, opacity, reducedMotion, restoreSystemBars]);
+  }, [hideNativeSplashSafely, logDiag, notifyFinished, opacity, reducedMotion, restoreSystemBars]);
 
   // Configure player strictly muted; playback is gated until both player ready + surface attached.
   const player = useVideoPlayer(LAUNCH_VIDEO_SOURCE, (instance) => {
@@ -146,9 +174,23 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
   }, [player]);
 
   const activateStaticFallback = useCallback(
-    (reason: FallbackReason) => {
+    (reason: FallbackReason, detail?: string) => {
       if (finishingRef.current || fallbackActiveRef.current) return;
       fallbackActiveRef.current = true;
+
+      logDiag(
+        'fallbackTriggered',
+        {
+          reason,
+          detail: detail || null,
+          playerReady: playerReadyRef.current,
+          surfaceReady: surfaceReadyRef.current,
+          playbackTriggered: playbackTriggeredRef.current,
+          firstFrameRendered: firstFrameRenderedRef.current,
+          lastMediaTimeSec: Number(lastMediaTimeRef.current.toFixed(2)),
+        },
+        reason === 'reduced_motion' ? 'log' : 'warn'
+      );
 
       try {
         player.pause();
@@ -156,18 +198,18 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
 
       setVideoDetached(true);
       setShowStaticFallback(true);
-      hideNativeSplashSafely();
+      hideNativeSplashSafely(`fallback:${reason}`);
 
       const holdMs = reason === 'reduced_motion' ? REDUCED_MOTION_HOLD_MS : STATIC_FALLBACK_HOLD_MS;
       fallbackHoldTimerRef.current = setTimeout(() => {
         fallbackHoldTimerRef.current = null;
-        completeAndUnmount(false);
+        completeAndUnmount(false, `fallback:${reason}`);
       }, holdMs);
     },
-    [completeAndUnmount, hideNativeSplashSafely, player]
+    [completeAndUnmount, hideNativeSplashSafely, logDiag, player]
   );
 
-  const tryStartPlayback = useCallback(() => {
+  const tryStartPlayback = useCallback((trigger: string) => {
     if (
       finishingRef.current ||
       fallbackActiveRef.current ||
@@ -179,6 +221,11 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
       return;
     }
     if (!playerReadyRef.current || !surfaceReadyRef.current) {
+      logDiag('playWaiting', {
+        trigger,
+        playerReady: playerReadyRef.current,
+        surfaceReady: surfaceReadyRef.current,
+      });
       return;
     }
 
@@ -193,13 +240,30 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
         activePlayer.play();
         lastMediaTimeRef.current = 0;
         lastProgressWallMsRef.current = Date.now();
-      } catch {
-        activateStaticFallback('play_exception');
+        logDiag('playTriggered', {
+          trigger,
+          muted: activePlayer.muted,
+          volume: activePlayer.volume,
+          status: activePlayer.status,
+        });
+      } catch (err: any) {
+        activateStaticFallback('play_exception', err?.message || String(err));
       }
     });
-  }, [activateStaticFallback, forceSkip, reducedMotion]);
+  }, [activateStaticFallback, forceSkip, logDiag, reducedMotion]);
 
   useEffect(() => {
+    const win = Dimensions.get('window');
+    logDiag('mounted', {
+      platform: Platform.OS,
+      osVersion: Platform.Version,
+      window: `${Math.round(win.width)}x${Math.round(win.height)}`,
+      reducedMotion,
+      forceSkip,
+      surfaceType: 'textureView',
+      contentFit: 'contain',
+      alreadyCompleted: hasCompletedLaunchAnimationThisProcess,
+    });
     return () => {
       if (fadeTimerRef.current) clearTimeout(fadeTimerRef.current);
       if (fallbackHoldTimerRef.current) clearTimeout(fallbackHoldTimerRef.current);
@@ -207,7 +271,7 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
         player.pause();
       } catch {}
     };
-  }, [player]);
+  }, [forceSkip, logDiag, player, reducedMotion]);
 
   // Hide Android system navigation bar cleanly during fullscreen launch splash
   useEffect(() => {
@@ -228,7 +292,7 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
       try {
         player.pause();
       } catch {}
-      completeAndUnmount(true);
+      completeAndUnmount(true, 'force_skip');
     }
   }, [forceSkip, player, completeAndUnmount]);
 
@@ -242,25 +306,37 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
   useEffect(() => {
     if (dismissed || forceSkip || reducedMotion) return;
 
+    logDiag('initialPlayerStatus', { status: player.status, playing: player.playing });
     if (player.status === 'readyToPlay') {
       playerReadyRef.current = true;
-      tryStartPlayback();
+      tryStartPlayback('initial_readyToPlay');
     } else if (player.status === 'error') {
-      activateStaticFallback('player_error');
+      activateStaticFallback('player_error', 'initial_status_error');
       return;
     }
 
     const endSub = player.addListener('playToEnd', () => {
-      completeAndUnmount(false);
+      logDiag('playToEnd', { durationSec: Number((player.duration || 0).toFixed(2)) });
+      completeAndUnmount(false, 'playToEnd');
     });
 
-    const playingSub = player.addListener('playingChange', ({ isPlaying }) => {
+    const playingSub = player.addListener('playingChange', ({ isPlaying, oldIsPlaying }) => {
+      logDiag('playingChange', { oldIsPlaying: Boolean(oldIsPlaying), isPlaying });
       if (isPlaying) {
         lastProgressWallMsRef.current = Date.now();
       }
     });
 
-    const statusSub = player.addListener('statusChange', ({ status }) => {
+    const statusSub = player.addListener('statusChange', ({ status, oldStatus, error }) => {
+      logDiag(
+        'statusChange',
+        {
+          oldStatus: oldStatus || null,
+          status,
+          error: error?.message || null,
+        },
+        status === 'error' ? 'warn' : 'log'
+      );
       if (status === 'readyToPlay') {
         playerReadyRef.current = true;
         try {
@@ -268,9 +344,9 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
           activePlayer.muted = true;
           activePlayer.volume = 0;
         } catch {}
-        tryStartPlayback();
+        tryStartPlayback('statusChange_readyToPlay');
       } else if (status === 'error') {
-        activateStaticFallback('player_error');
+        activateStaticFallback('player_error', error?.message || 'unknown_player_error');
       }
     });
 
@@ -286,14 +362,14 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
         try {
           player.pause();
         } catch {}
-        completeAndUnmount(true);
+        completeAndUnmount(true, 'app_backgrounded');
       }
     });
 
     // If first frame never renders within 1.5s, hide native splash and show static branded fallback
     const firstFrameFallbackTimer = setTimeout(() => {
       if (!firstFrameRenderedRef.current && !fallbackActiveRef.current && !finishingRef.current) {
-        activateStaticFallback('first_frame_timeout');
+        activateStaticFallback('first_frame_timeout', `no_first_frame_after_${FIRST_FRAME_FALLBACK_MS}ms`);
       }
     }, FIRST_FRAME_FALLBACK_MS);
 
@@ -307,14 +383,19 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
       ) {
         return;
       }
-      if (Date.now() - lastProgressWallMsRef.current >= STALL_TIMEOUT_MS) {
-        activateStaticFallback('playback_stall');
+      const stalledForMs = Date.now() - lastProgressWallMsRef.current;
+      if (stalledForMs >= STALL_TIMEOUT_MS) {
+        activateStaticFallback('playback_stall', `stalled_${stalledForMs}ms_at_${lastMediaTimeRef.current.toFixed(2)}s`);
       }
     }, STALL_POLL_INTERVAL_MS);
 
     // Hard safety cap (~5.0s video + startup/decode slack) so startup is never blocked
     const maxPlaybackWatchdog = setTimeout(() => {
-      completeAndUnmount(false);
+      logDiag('maxPlaybackWatchdog', {
+        firstFrameRendered: firstFrameRenderedRef.current,
+        lastMediaTimeSec: Number(lastMediaTimeRef.current.toFixed(2)),
+      }, 'warn');
+      completeAndUnmount(false, 'max_watchdog');
     }, MAX_PLAYBACK_WATCHDOG_MS);
 
     return () => {
@@ -332,6 +413,7 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
     dismissed,
     forceSkip,
     reducedMotion,
+    logDiag,
     tryStartPlayback,
     activateStaticFallback,
     completeAndUnmount,
@@ -342,18 +424,26 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
       const { width, height } = event.nativeEvent.layout;
       if (width > 0 && height > 0 && !surfaceReadyRef.current) {
         surfaceReadyRef.current = true;
-        tryStartPlayback();
+        logDiag('surfaceAttached', {
+          width: Math.round(width),
+          height: Math.round(height),
+        });
+        tryStartPlayback('surface_onLayout');
       }
     },
-    [tryStartPlayback]
+    [logDiag, tryStartPlayback]
   );
 
   const handleFirstFrameRender = useCallback(() => {
     if (fallbackActiveRef.current || finishingRef.current) return;
     firstFrameRenderedRef.current = true;
     lastProgressWallMsRef.current = Date.now();
-    hideNativeSplashSafely();
-  }, [hideNativeSplashSafely]);
+    logDiag('firstFrameRendered', {
+      status: playerRef.current.status,
+      playing: playerRef.current.playing,
+    });
+    hideNativeSplashSafely('onFirstFrameRender');
+  }, [hideNativeSplashSafely, logDiag]);
 
   if (dismissed || hasCompletedLaunchAnimationThisProcess) {
     return null;
