@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useFocusEffect } from 'expo-router';
 import api from '../../services/api';
+import { useAuth } from '../../context/AuthContext';
 import { ApplePressable } from '../../components/AppleMotion';
 import { THEME } from '../../constants/theme';
 
@@ -18,8 +19,10 @@ let cachedBlockedUsers: any[] | null = null;
 
 export default function PrivacyScreen() {
   const router = useRouter();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'MASTER_ADMIN' || user?.role === 'ADMIN';
   const [blockedUsers, setBlockedUsers] = useState<any[]>(cachedBlockedUsers ?? []);
-  const [loadingBlocked, setLoadingBlocked] = useState(cachedBlockedUsers === null);
+  const [loadingBlocked, setLoadingBlocked] = useState(isAdmin && cachedBlockedUsers === null);
   const [loadingSettings, setLoadingSettings] = useState(cachedPrivacySettings === null);
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -48,17 +51,17 @@ export default function PrivacyScreen() {
 
   useEffect(() => {
     let active = true;
-    api.get('/auth/blocked')
-      .then((res) => {
-        cachedBlockedUsers = Array.isArray(res.data) ? res.data : [];
-        if (active) setBlockedUsers(cachedBlockedUsers);
-      })
-      .catch((error) => {
-        console.log('Error fetching blocked users:', error);
-      })
-      .finally(() => {
-        if (active) setLoadingBlocked(false);
-      });
+    if (isAdmin) {
+      api.get('/auth/blocked')
+        .then((res) => {
+          cachedBlockedUsers = Array.isArray(res.data) ? res.data : [];
+          if (active) setBlockedUsers(cachedBlockedUsers);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setLoadingBlocked(false);
+        });
+    }
 
     api.get('/auth/privacy')
       .then((res) => {
@@ -82,7 +85,7 @@ export default function PrivacyScreen() {
       });
 
     return () => { active = false; };
-  }, []);
+  }, [isAdmin]);
 
   const toggleSetting = async (key: keyof typeof settings) => {
     const nextVal = !settings[key];
@@ -115,12 +118,13 @@ export default function PrivacyScreen() {
   };
 
   const handleUnblock = async (scannerId: string) => {
+    if (!isAdmin) return;
     try {
-      await api.delete(`/auth/blocked/${scannerId}`);
+      await api.delete(`/auth/blocked/${encodeURIComponent(scannerId)}`);
       Alert.alert('Success', 'User unblocked.');
       void fetchBlockedUsers();
     } catch {
-      Alert.alert('Error', 'Failed to unblock user.');
+      Alert.alert('Error', 'Unable to unblock user.');
     }
   };
 
@@ -220,33 +224,37 @@ export default function PrivacyScreen() {
           ))}
         </View>
 
-        <Text style={[styles.sectionHeader, { marginTop: 24 }]}>Blocked Users</Text>
-        <View style={styles.legalBox}>
-          {loadingBlocked ? (
-            <ActivityIndicator size="small" color={THEME.gold} style={{ padding: 16 }} />
-          ) : blockedUsers.length === 0 ? (
-            <Text style={{ textAlign: 'center', color: THEME.textSecondary, padding: 16 }}>No blocked users found.</Text>
-          ) : (
-            blockedUsers.map((bu, index) => (
-              <View key={bu.id} style={[styles.legalBtn, index === blockedUsers.length - 1 && { borderBottomWidth: 0 }]}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.legalBtnText}>
-                    {bu.scannerId === 'anonymous' ? 'Anonymous Scanner' : `Scanner: ${bu.scannerId}`}
-                  </Text>
-                  <Text style={{ fontSize: 12, color: THEME.textSecondary, marginTop: 4 }}>
-                    Blocked on: {new Date(bu.createdAt).toLocaleDateString()}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={{ backgroundColor: THEME.goldTint, borderWidth: 1, borderColor: THEME.goldBorder, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 }}
-                  onPress={() => handleUnblock(bu.scannerId)}
-                >
-                  <Text style={{ fontSize: 14, fontWeight: '600', color: THEME.gold }}>Unblock</Text>
-                </TouchableOpacity>
-              </View>
-            ))
-          )}
-        </View>
+        {isAdmin && (
+          <>
+            <Text style={[styles.sectionHeader, { marginTop: 24 }]}>Blocked Users</Text>
+            <View style={styles.legalBox}>
+              {loadingBlocked ? (
+                <ActivityIndicator size="small" color={THEME.gold} style={{ padding: 16 }} />
+              ) : blockedUsers.length === 0 ? (
+                <Text style={{ textAlign: 'center', color: THEME.textSecondary, padding: 16 }}>No blocked users found.</Text>
+              ) : (
+                blockedUsers.map((bu, index) => (
+                  <View key={bu.id} style={[styles.legalBtn, index === blockedUsers.length - 1 && { borderBottomWidth: 0 }]}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.legalBtnText}>
+                        {bu.scannerId === 'anonymous' ? 'Anonymous Scanner' : `Scanner: ${bu.scannerId}`}
+                      </Text>
+                      <Text style={{ fontSize: 12, color: THEME.textSecondary, marginTop: 4 }}>
+                        Blocked on: {new Date(bu.createdAt).toLocaleDateString()}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={{ backgroundColor: THEME.goldTint, borderWidth: 1, borderColor: THEME.goldBorder, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 }}
+                      onPress={() => handleUnblock(bu.scannerId)}
+                    >
+                      <Text style={{ fontSize: 14, fontWeight: '600', color: THEME.gold }}>Unblock</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))
+              )}
+            </View>
+          </>
+        )}
 
       </ScrollView>
     </SafeAreaView>

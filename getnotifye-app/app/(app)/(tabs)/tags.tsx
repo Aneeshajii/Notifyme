@@ -3,7 +3,7 @@ import {
   View, Text, StyleSheet, FlatList, ScrollView,
   Alert, RefreshControl, Modal, TextInput, ActivityIndicator, Share, Platform
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import QRCode from 'react-native-qrcode-svg';
@@ -88,6 +88,9 @@ const TagCardItem = memo(({ tag, index, onSelect }: TagCardItemProps) => {
 });
 
 export default function TagsScreen() {
+  const insets = useSafeAreaInsets();
+  const tabBarClearance = 58 + Math.max(insets.bottom, Platform.OS === 'android' ? 12 : 8);
+  const ctaBottomOffset = tabBarClearance + 24;
   const { user, tags, fetchTagsAndMessages } = useAuth();
   const [refreshing, setRefreshing] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
@@ -220,7 +223,7 @@ export default function TagsScreen() {
           <ScrollView
             showsVerticalScrollIndicator={false}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={THEME.gold} />}
-            contentContainerStyle={{ padding: 22, paddingTop: 12, paddingBottom: 140 }}
+            contentContainerStyle={{ padding: 22, paddingTop: 12, paddingBottom: ctaBottomOffset + 88 }}
           >
             <View style={styles.emptyBox}>
               <View style={styles.emptyIconCircle}>
@@ -235,7 +238,7 @@ export default function TagsScreen() {
             data={tags}
             keyExtractor={(item) => item.id}
             renderItem={renderTagItem}
-            contentContainerStyle={{ padding: 22, paddingTop: 8, paddingBottom: 175 }}
+            contentContainerStyle={{ padding: 22, paddingTop: 8, paddingBottom: ctaBottomOffset + 96 }}
             showsVerticalScrollIndicator={false}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={THEME.gold} />}
             initialNumToRender={5}
@@ -246,7 +249,7 @@ export default function TagsScreen() {
         )}
 
         {/* Primary Bottom Create CTA */}
-        <View style={styles.bottomCtaDock}>
+        <View style={[styles.bottomCtaDock, { bottom: ctaBottomOffset }]}>
           <ApplePressable onPress={handleOpenCreate} activeScale={0.97} style={styles.bottomCtaWrap}>
             <LinearGradient
               colors={isLimitReached ? ['#26262E', '#1D1D24'] : GOLD_GRADIENT}

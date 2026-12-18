@@ -3,7 +3,7 @@ import {
   View, Text, ScrollView, StyleSheet,
   RefreshControl, Image, Platform, Linking, DeviceEventEmitter, Dimensions
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useAuth } from '../../../context/AuthContext';
@@ -119,6 +119,7 @@ const AnnouncementBannerItem = ({ ann }: { ann: any }) => {
 };
 
 export default function DashboardScreen() {
+  const insets = useSafeAreaInsets();
   const { user, tags, messages, refreshUserData, socket } = useAuth();
   const router = useRouter();
   const [refreshing, setRefreshing] = useState(false);
@@ -204,7 +205,7 @@ export default function DashboardScreen() {
         <ScrollView
           showsVerticalScrollIndicator={false}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={THEME.gold} />}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, { paddingBottom: 112 + insets.bottom }]}
         >
           {/* Editorial Luxury Header */}
           <View style={styles.header}>

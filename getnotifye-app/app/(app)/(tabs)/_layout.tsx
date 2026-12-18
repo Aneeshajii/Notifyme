@@ -9,10 +9,9 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import * as Haptics from 'expo-haptics';
 import { useAuth } from '../../../context/AuthContext';
-import { IOS_SPRINGS, THEME, GOLD_GRADIENT, GOLD_GLOW_SHADOW } from '../../../constants/theme';
+import { IOS_SPRINGS, THEME } from '../../../constants/theme';
 
 const renderHomeTabIcon = ({ color, size }: { color: any; size: number }) => (
   <Ionicons name="home-outline" size={size} color={color} />
@@ -131,17 +130,11 @@ export default function TabsLayout() {
         name="scanner"
         options={{
           title: '',
-          tabBarIcon: () => (
+          tabBarIcon: ({ focused }) => (
             <View style={styles.floatingButtonContainer}>
-              <LinearGradient
-                colors={GOLD_GRADIENT}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={styles.floatingButton}
-              >
-                <Ionicons name="scan-outline" size={26} color={THEME.inkOnGold} />
-              </LinearGradient>
-              <View style={styles.glowEffect} />
+              <View style={[styles.floatingButton, focused && styles.floatingButtonFocused]}>
+                <Ionicons name="scan-outline" size={24} color={THEME.gold} />
+              </View>
             </View>
           ),
         }}
@@ -196,29 +189,27 @@ const styles = StyleSheet.create({
   },
   badgeText: { color: THEME.inkOnGold, fontSize: 10, fontWeight: '800' },
   floatingButtonContainer: {
-    top: -18,
+    top: -10,
     justifyContent: 'center',
     alignItems: 'center',
   },
   floatingButton: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
+    width: 52,
+    height: 52,
+    borderRadius: 26,
     justifyContent: 'center',
     alignItems: 'center',
-    zIndex: 2,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.25)',
-    ...GOLD_GLOW_SHADOW,
+    backgroundColor: 'rgba(17, 17, 22, 0.68)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(246, 211, 101, 0.58)',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.35,
+    shadowRadius: 8,
+    elevation: 8,
   },
-  glowEffect: {
-    position: 'absolute',
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: THEME.goldDark,
-    opacity: 0.24,
-    transform: [{ scale: 1.24 }],
-    zIndex: 1,
+  floatingButtonFocused: {
+    backgroundColor: 'rgba(246, 211, 101, 0.16)',
+    borderColor: THEME.gold,
   },
 });

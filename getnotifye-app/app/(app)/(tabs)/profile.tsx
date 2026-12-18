@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { View, Text, StyleSheet, ScrollView, Alert, Linking, Platform, Modal, TextInput, ActivityIndicator, KeyboardAvoidingView, NativeModules } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../../context/AuthContext';
 import { WEB_APP_URL } from '../../../constants/config';
@@ -18,6 +18,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { THEME, GOLD_GRADIENT, CARD_SHADOW } from '../../../constants/theme';
 
 export default function ProfileScreen() {
+  const insets = useSafeAreaInsets();
   const { user, logout, refreshUserData } = useAuth();
   const router = useRouter();
   const [showReliabilityModal, setShowReliabilityModal] = useState(false);
@@ -123,7 +124,7 @@ export default function ProfileScreen() {
         <View style={styles.header}>
         <Text style={styles.headerTitle}>Profile</Text>
       </View>
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView contentContainerStyle={[styles.scrollContent, { paddingBottom: 112 + insets.bottom }]} showsVerticalScrollIndicator={false}>
 
         <View style={styles.profileCard}>
           <LinearGradient colors={GOLD_GRADIENT} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.avatar}>

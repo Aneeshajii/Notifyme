@@ -7,11 +7,11 @@ import { useLocalSearchParams } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
 // expo-av dynamically loaded
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAuth } from '../../../context/AuthContext';
 import api from '../../../services/api';
-import { ApplePressable, LiquidScreen, LiquidListItem } from '../../../components/AppleMotion';
+import { ApplePressable, LiquidScreen, LiquidBottomSheet, LiquidListItem } from '../../../components/AppleMotion';
 import { setActiveConversationId } from '../../../services/notifications';
 import { THEME, GOLD_GRADIENT } from '../../../constants/theme';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -218,9 +218,12 @@ const MessageBubble = memo(({
 });
 
 export default function InboxScreen() {
+  const insets = useSafeAreaInsets();
   const { user, tags, messages, fetchTagsAndMessages, socket } = useAuth();
   const { conversationId, tagId } = useLocalSearchParams<{ conversationId?: string; tagId?: string }>();
   const [selectedConv, setSelectedConv] = useState<any>(null);
+  const [optionsSheetMode, setOptionsSheetMode] = useState<'closed' | 'main' | 'report'>('closed');
+  const [reportingAbuse, setReportingAbuse] = useState(false);
   const [convMessages, setConvMessages] = useState<any[]>([]);
   const [replyText, setReplyText] = useState('');
   const [sending, setSending] = useState(false);
@@ -494,78 +497,34 @@ export default function InboxScreen() {
   };
 
   const closeConversation = async () => {
+    setOptionsSheetMode('closed');
     await stopCurrentAudio();
     setSelectedConv(null);
   };
 
   const handleChatOptions = () => {
     if (!selectedConv) return;
-    const scannerId = selectedConv.scannerId || selectedConv.lastMessage?.conversation?.scannerId || 'anonymous';
-    const senderName = selectedConv.scannerName || 'Anonymous Scanner';
-
-    Alert.alert(
-      `Options for ${senderName}`,
-      'Manage conversation safety:',
-      [
-        {
-          text: 'Block Sender',
-          style: 'destructive',
-          onPress: () => {
-            Alert.alert(
-              'Block User',
-              `Are you sure you want to block ${senderName}? They will no longer be able to message or call you on this tag.`,
-              [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Block',
-                  style: 'destructive',
-                  onPress: async () => {
-                    try {
-                      await api.post('/auth/blocked', { scannerId });
-                      Alert.alert('Blocked', `${senderName} has been blocked.`);
-                      closeConversation();
-                    } catch (e: any) {
-                      Alert.alert('Error', e?.response?.data?.error || 'Failed to block user.');
-                    }
-                  }
-                }
-              ]
-            );
-          }
-        },
-        {
-          text: 'Report Content / Abuse',
-          onPress: () => {
-            Alert.alert(
-              'Report Objectionable Content',
-              'Select a reason for reporting:',
-              [
-                { text: 'Cancel', style: 'cancel' },
-                { text: 'Spam / Scam', onPress: () => submitAbuseReport(scannerId, 'Spam or Scam') },
-                { text: 'Harassment / Abuse', onPress: () => submitAbuseReport(scannerId, 'Harassment or Inappropriate Content') }
-              ],
-              { cancelable: true }
-            );
-          }
-        },
-        { text: 'Cancel', style: 'cancel' }
-      ]
-    );
+    setOptionsSheetMode('main');
   };
 
   const submitAbuseReport = async (scannerId: string, reason: string) => {
+    if (reportingAbuse) return;
+    setReportingAbuse(true);
     try {
       await api.post('/auth/report-abuse', {
         senderId: scannerId,
         messageId: selectedConv?.lastMessage?.id,
         reason
       });
+      setOptionsSheetMode('closed');
       Alert.alert(
         'Report Received',
-        'Thank you for keeping our community safe. Our moderation team reviews flagged content within 24 hours. You can also block this sender at any time.'
+        'Thank you for helping keep GetNotifye safe. Our moderation team reviews flagged content within 24 hours.'
       );
-    } catch (e) {
-      Alert.alert('Report Received', 'Thank you for reporting. Our moderation team has been notified.');
+    } catch {
+      Alert.alert('Unable to Submit Report', 'Please try again in a moment.');
+    } finally {
+      setReportingAbuse(false);
     }
   };
 
@@ -796,7 +755,7 @@ export default function InboxScreen() {
           <FlatList
             data={conversations}
             keyExtractor={(item) => item.id}
-            contentContainerStyle={{ paddingBottom: 120, paddingTop: 4 }}
+            contentContainerStyle={{ paddingBottom: 112 + insets.bottom, paddingTop: 4 }}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={THEME.gold} />}
             initialNumToRender={10}
             maxToRenderPerBatch={10}
@@ -894,6 +853,89 @@ export default function InboxScreen() {
             </View>
           </SafeAreaView>
         )}
+
+        {/* Conversation Options Bottom Sheet (Black & Gold Theme) */}
+        <LiquidBottomSheet
+          visible={optionsSheetMode !== 'closed'}
+          onClose={() => { if (!reportingAbuse) setOptionsSheetMode('closed'); }}
+        >
+          <View style={[styles.optionsSheet, { paddingBottom: Math.max(insets.bottom, 20) + 8 }]}>
+            <View style={styles.optionsGrabber} />
+            <Text style={styles.optionsTitle} numberOfLines={1}>
+              {optionsSheetMode === 'report'
+                ? 'Report Conversation'
+                : (selectedConv?.scannerName || 'Anonymous Scanner')}
+            </Text>
+            <Text style={styles.optionsSubtitle}>
+              {optionsSheetMode === 'report'
+                ? 'Choose a reason for our moderation team'
+                : 'Conversation safety options'}
+            </Text>
+
+            {optionsSheetMode === 'main' ? (
+              <View style={styles.optionsGroup}>
+                <ApplePressable
+                  style={styles.optionsRow}
+                  activeScale={0.98}
+                  onPress={() => setOptionsSheetMode('report')}
+                >
+                  <View style={styles.optionsIconWrap}>
+                    <Ionicons name="flag-outline" size={20} color={THEME.gold} />
+                  </View>
+                  <View style={styles.optionsTextCol}>
+                    <Text style={styles.optionsRowTitle}>Report Abuse</Text>
+                    <Text style={styles.optionsRowHint}>Flag spam, scam, or inappropriate messages</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={THEME.textMuted} />
+                </ApplePressable>
+              </View>
+            ) : (
+              <View style={styles.optionsGroup}>
+                {[
+                  { label: 'Spam or Scam', icon: 'mail-unread-outline' as const, value: 'Spam or Scam' },
+                  { label: 'Harassment or Abuse', icon: 'shield-outline' as const, value: 'Harassment or Inappropriate Content' },
+                ].map((opt, idx) => {
+                  const sid = selectedConv?.scannerId || selectedConv?.lastMessage?.conversation?.scannerId || 'anonymous';
+                  return (
+                    <ApplePressable
+                      key={opt.value}
+                      style={[styles.optionsRow, idx > 0 && styles.optionsRowDivider]}
+                      activeScale={0.98}
+                      disabled={reportingAbuse}
+                      onPress={() => submitAbuseReport(sid, opt.value)}
+                    >
+                      <View style={styles.optionsIconWrap}>
+                        <Ionicons name={opt.icon} size={20} color={THEME.gold} />
+                      </View>
+                      <Text style={[styles.optionsRowTitle, { flex: 1 }]}>{opt.label}</Text>
+                      <Ionicons name="chevron-forward" size={18} color={THEME.textMuted} />
+                    </ApplePressable>
+                  );
+                })}
+                <ApplePressable
+                  style={[styles.optionsRow, styles.optionsRowDivider]}
+                  activeScale={0.98}
+                  disabled={reportingAbuse}
+                  onPress={() => setOptionsSheetMode('main')}
+                >
+                  <View style={styles.optionsIconWrap}>
+                    <Ionicons name="arrow-back-outline" size={20} color={THEME.textSecondary} />
+                  </View>
+                  <Text style={[styles.optionsRowTitle, { color: THEME.textSecondary }]}>Back</Text>
+                </ApplePressable>
+              </View>
+            )}
+
+            <ApplePressable
+              style={styles.optionsCancelBtn}
+              activeScale={0.98}
+              disabled={reportingAbuse}
+              onPress={() => setOptionsSheetMode('closed')}
+            >
+              <Text style={styles.optionsCancelText}>Cancel</Text>
+            </ApplePressable>
+          </View>
+        </LiquidBottomSheet>
       </Modal>
     </SafeAreaView>
   );
@@ -1135,6 +1177,94 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   sendBtnDisabled: { backgroundColor: THEME.surfaceElevated },
+  optionsSheet: {
+    backgroundColor: THEME.surface,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: THEME.goldBorder,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+  },
+  optionsGrabber: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(246, 211, 101, 0.35)',
+    alignSelf: 'center',
+    marginBottom: 16,
+  },
+  optionsTitle: {
+    fontFamily: THEME.serifFont,
+    fontSize: 20,
+    fontWeight: '700',
+    color: THEME.textPrimary,
+    textAlign: 'center',
+  },
+  optionsSubtitle: {
+    fontSize: 13,
+    color: THEME.textSecondary,
+    textAlign: 'center',
+    marginTop: 4,
+    marginBottom: 16,
+  },
+  optionsGroup: {
+    backgroundColor: THEME.surfaceElevated,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+    overflow: 'hidden',
+  },
+  optionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    gap: 12,
+  },
+  optionsRowDivider: {
+    borderTopWidth: 1,
+    borderTopColor: THEME.borderSubtle,
+  },
+  optionsIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: THEME.goldTint,
+    borderWidth: 1,
+    borderColor: THEME.goldBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  optionsTextCol: {
+    flex: 1,
+  },
+  optionsRowTitle: {
+    fontSize: 15.5,
+    fontWeight: '600',
+    color: THEME.textPrimary,
+  },
+  optionsRowHint: {
+    fontSize: 12.5,
+    color: THEME.textSecondary,
+    marginTop: 2,
+  },
+  optionsCancelBtn: {
+    marginTop: 12,
+    backgroundColor: THEME.surfaceElevated,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: THEME.borderSubtle,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  optionsCancelText: {
+    fontSize: 15.5,
+    fontWeight: '600',
+    color: THEME.textPrimary,
+  },
 });
 
 
