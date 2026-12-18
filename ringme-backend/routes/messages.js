@@ -2,8 +2,11 @@ const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const prisma = require('../prismaClient');
-const { verifyToken, requireRole, JWT_SECRET, isValidAccessTokenPayload } = require('../middleware/auth');
-const { blockScannerForOwner } = require('../utils/blockScannerHelper');
+const { verifyToken, requireRole, JWT_SECRET, isValidAccessTokenPayload, getCachedUserAuth } = require('../middleware/auth');
+const { blockScannerForOwner, unblockScannerForOwner } = require('../utils/blockScannerHelper');
+const { safeCreateRawAuditLog } = require('../services/securityAuditService');
+const { safeErrorMessage } = require('../utils/safeError');
+const redis = require('../redisClient');
 const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
 const { createConcurrencyQueue } = require('../utils/concurrencyQueue');
 const multer = require('multer');
@@ -385,7 +388,16 @@ const sendMessageHandler = async (req, res) => {
                 if (!isValidAccessTokenPayload(decoded)) {
                     return res.status(401).json({ error: 'Invalid token purpose. Full authentication required.' });
                 }
-                req.user = decoded;
+                const dbUser = await getCachedUserAuth(decoded.id);
+                if (!dbUser || (dbUser.isBlocked && dbUser.role !== 'MASTER_ADMIN')) {
+                    return res.status(403).json({ error: 'Your account has been restricted and cannot send messages.' });
+                }
+                const tokenVer = typeof decoded.tokenVersion === 'number' ? decoded.tokenVersion : 0;
+                const dbVer = typeof dbUser.tokenVersion === 'number' ? dbUser.tokenVersion : 0;
+                if (tokenVer !== dbVer) {
+                    return res.status(401).json({ error: 'Session has been revoked. Please sign in again.' });
+                }
+                req.user = { ...decoded, role: dbUser.role };
             } catch (err) {
                 return res.status(401).json({ error: 'Invalid or expired token' });
             }
@@ -423,6 +435,10 @@ const sendMessageHandler = async (req, res) => {
             return res.status(403).json({ error: 'This QR code is currently paused and cannot receive messages.' });
         }
         
+        if (tag.owner?.isBlocked && tag.owner?.role !== 'MASTER_ADMIN') {
+            return res.status(403).json({ error: 'This account is currently unavailable.' });
+        }
+
         if (senderRole !== 'owner' && !tag.owner.allowMessages) {
             return res.status(403).json({ error: 'The owner has disabled messaging.' });
         }
@@ -859,48 +875,100 @@ router.delete('/conversation/:id', verifyToken, async (req, res) => {
   }
 });
 
-// POST /api/messages/block
-router.post('/block', verifyToken, async (req, res) => {
+// POST /api/messages/block — Admin-only scanner block
+router.post('/block', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
   try {
-    const { scannerId } = req.body;
+    const { scannerId, ownerId, conversationId, reason } = req.body || {};
+    if (!scannerId || typeof scannerId !== 'string' || !scannerId.trim()) {
+      return res.status(400).json({ error: 'Valid scannerId is required.' });
+    }
+    let targetOwnerId = typeof ownerId === 'string' && ownerId.trim() ? ownerId.trim() : req.user.id;
+    if (!ownerId && conversationId) {
+      const conv = await prisma.conversation.findUnique({
+        where: { id: String(conversationId) },
+        include: { tag: { select: { ownerId: true } } }
+      });
+      if (conv?.tag?.ownerId) targetOwnerId = conv.tag.ownerId;
+    }
+    const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 300) : '';
     const sharedBlock = req.app.get('blockScannerForOwner');
     if (sharedBlock) {
-      await sharedBlock(req.user.id, scannerId);
+      await sharedBlock(targetOwnerId, scannerId.trim());
     } else {
       await blockScannerForOwner({
         prisma,
         io: req.app.get('io'),
         activeCalls: req.app.get('activeCalls'),
-        ownerId: req.user.id,
-        scannerId
+        redis,
+        invalidateBlockCache: req.app.get('invalidateCallBlockCache'),
+        ownerId: targetOwnerId,
+        scannerId: scannerId.trim()
       });
     }
+    await safeCreateRawAuditLog({
+      data: {
+        adminId: req.user.id,
+        action: 'BLOCK_SCANNER',
+        entityId: scannerId.trim(),
+        details: JSON.stringify({ ownerId: targetOwnerId, scannerId: scannerId.trim(), reason: cleanReason || null, adminRole: req.user.role }),
+        ipAddress: req.ip || req.socket.remoteAddress
+      }
+    });
     res.json({ message: 'User blocked' });
   } catch (error) {
-    res.status(error.statusCode || 500).json({ error: error.message });
+    console.error('[Messages] Block scanner error:', error.message);
+    res.status(error.statusCode || 500).json({ error: error.statusCode && error.statusCode < 500 ? error.message : safeErrorMessage(error, 'Failed to block user.') });
   }
 });
 
-// POST /api/messages/unblock
-router.post('/unblock', verifyToken, async (req, res) => {
+// POST /api/messages/unblock — Admin-only scanner unblock
+router.post('/unblock', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
   try {
-    const { scannerId } = req.body;
-    await prisma.blockedScanner.delete({
-      where: { ownerId_scannerId: { ownerId: req.user.id, scannerId } }
+    const { scannerId, ownerId, reason } = req.body || {};
+    if (!scannerId || typeof scannerId !== 'string' || !scannerId.trim()) {
+      return res.status(400).json({ error: 'Valid scannerId is required.' });
+    }
+    const targetOwnerId = typeof ownerId === 'string' && ownerId.trim() ? ownerId.trim() : req.user.id;
+    const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 300) : '';
+    const sharedUnblock = req.app.get('unblockScannerForOwner');
+    if (sharedUnblock) {
+      await sharedUnblock(targetOwnerId, scannerId.trim());
+    } else {
+      await unblockScannerForOwner({
+        prisma,
+        redis,
+        invalidateBlockCache: req.app.get('invalidateCallBlockCache'),
+        ownerId: targetOwnerId,
+        scannerId: scannerId.trim()
+      });
+    }
+    await safeCreateRawAuditLog({
+      data: {
+        adminId: req.user.id,
+        action: 'UNBLOCK_SCANNER',
+        entityId: scannerId.trim(),
+        details: JSON.stringify({ ownerId: targetOwnerId, scannerId: scannerId.trim(), reason: cleanReason || null, adminRole: req.user.role }),
+        ipAddress: req.ip || req.socket.remoteAddress
+      }
     });
     res.json({ message: 'User unblocked' });
   } catch (error) {
-    res.json({ message: 'User unblocked' });
+    console.error('[Messages] Unblock scanner error:', error.message);
+    res.status(error.statusCode || 500).json({ error: error.statusCode && error.statusCode < 500 ? error.message : safeErrorMessage(error, 'Failed to unblock user.') });
   }
 });
 
-// GET /api/messages/blocked
-router.get('/blocked', verifyToken, async (req, res) => {
+// GET /api/messages/blocked — Admin-only list
+router.get('/blocked', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
   try {
-    const blocked = await prisma.blockedScanner.findMany({ where: { ownerId: req.user.id } });
+    const targetOwnerId = typeof req.query?.ownerId === 'string' && req.query.ownerId.trim()
+      ? req.query.ownerId.trim()
+      : req.user.id;
+    const blocked = await prisma.blockedScanner.findMany({ where: { ownerId: targetOwnerId }, orderBy: { createdAt: 'desc' } });
     res.json(blocked);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error('[Messages] List blocked scanners error:', error.message);
+    res.status(500).json({ error: safeErrorMessage(error, 'Failed to load blocked list.') });
   }
 });
 

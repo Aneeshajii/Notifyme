@@ -78,7 +78,7 @@ async function clearOtpFailures(scope, key) {
     otpFailedAttempts.delete(mapKey);
 }
 const { sendVerificationEmail, sendOTPEmail, sendPasswordResetEmail, sendAccountDeletionEmail, sendEmailChangeOtpEmail, sendEmailChangedNotice } = require('../utils/email');
-const { blockScannerForOwner } = require('../utils/blockScannerHelper');
+const { blockScannerForOwner, unblockScannerForOwner } = require('../utils/blockScannerHelper');
 const { safeErrorMessage } = require('../utils/safeError');
 const { validatePasswordPolicy } = require('../utils/passwordPolicy');
 const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
@@ -2414,11 +2414,18 @@ router.delete('/users/:id/profile-pic', verifyToken, requireRole('MASTER_ADMIN',
 });
 
 // POST /api/auth/users/:id/block
-router.post('/users/:id/block', verifyToken, requireRole('MASTER_ADMIN', 'MODERATOR'), async (req, res) => {
+router.post('/users/:id/block', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN', 'MODERATOR'), async (req, res) => {
   try {
-    const { isBlocked, reason } = req.body;
+    const { isBlocked, reason } = req.body || {};
+    if (typeof isBlocked !== 'boolean') {
+      return res.status(400).json({ error: 'isBlocked must be a boolean.' });
+    }
+    const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 300) : '';
     const targetUser = await prisma.user.findUnique({ where: { id: req.params.id } });
-    if (targetUser && targetUser.role === 'MASTER_ADMIN' && isBlocked) {
+    if (!targetUser) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    if (targetUser.role === 'MASTER_ADMIN' && isBlocked) {
         return res.status(400).json({ error: 'Cannot block Master Admin accounts.' });
     }
     const updatedUser = await prisma.user.update({
@@ -2426,21 +2433,24 @@ router.post('/users/:id/block', verifyToken, requireRole('MASTER_ADMIN', 'MODERA
       data: {
         isBlocked,
         ...(isBlocked ? { tokenVersion: { increment: 1 } } : {})
-      }
+      },
+      select: { id: true, name: true, email: true, role: true, isBlocked: true }
     });
     await invalidateUserAuthCache(req.params.id);
+    const invalidateCallBlockCache = req.app.get('invalidateCallBlockCache');
+    if (typeof invalidateCallBlockCache === 'function') {
+      await invalidateCallBlockCache(req.params.id, null);
+    }
     if (isBlocked) {
       await prisma.session.deleteMany({ where: { userId: req.params.id } }).catch(() => {});
     }
     
-    // If reason is provided, send a system message to the user's active tag(s)
-    if (isBlocked && reason) {
+    if (isBlocked && cleanReason) {
         const userTags = await prisma.tag.findMany({ where: { ownerId: req.params.id } });
         if (userTags.length > 0) {
-            // Just send it to the first tag as a system inbox message
             await prisma.message.create({
                 data: {
-                    content: `SYSTEM NOTIFICATION: Your account has been suspended. Reason: ${reason}`,
+                    content: `SYSTEM NOTIFICATION: Your account has been suspended. Reason: ${cleanReason}`,
                     senderInfo: 'NotifyMe Administration',
                     tagId: userTags[0].id
                 }
@@ -2453,17 +2463,25 @@ router.post('/users/:id/block', verifyToken, requireRole('MASTER_ADMIN', 'MODERA
             adminId: req.user.id,
             action: isBlocked ? 'BLOCK_USER' : 'UNBLOCK_USER',
             entityId: req.params.id,
-            details: JSON.stringify({ reason }),
+            details: JSON.stringify({ reason: cleanReason || null, adminRole: req.user.role, isBlocked }),
             ipAddress: req.ip || req.socket.remoteAddress
         }
     });
 
     const io = req.app.get('io');
-    if (io) io.to(`user-room-${req.params.id}`).emit('account-updated');
+    if (io) {
+      const targetIdStr = String(req.params.id);
+      io.to(targetIdStr).to(`user-room-${targetIdStr}`).emit('account-updated');
+      if (isBlocked) {
+        io.in(targetIdStr).disconnectSockets(true);
+        io.in(`user-room-${targetIdStr}`).disconnectSockets(true);
+      }
+    }
 
     res.json({ message: `User ${isBlocked ? 'blocked' : 'unblocked'} successfully`, user: updatedUser });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error('[Auth] Block/unblock user error:', error.message);
+    res.status(500).json({ error: safeErrorMessage(error, 'Failed to update block status.') });
   }
 });
 
@@ -2972,51 +2990,109 @@ router.put('/privacy', verifyToken, async (req, res) => {
     }
 });
 
-// GET /api/auth/blocked
-router.get('/blocked', verifyToken, async (req, res) => {
+// GET /api/auth/blocked — Admin-only
+router.get('/blocked', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
     try {
+        const targetOwnerId = typeof req.query?.ownerId === 'string' && req.query.ownerId.trim()
+            ? req.query.ownerId.trim()
+            : req.user.id;
         const blocked = await prisma.blockedScanner.findMany({
-            where: { ownerId: req.user.id }
+            where: { ownerId: targetOwnerId },
+            orderBy: { createdAt: 'desc' }
         });
         res.json(blocked);
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        console.error('[Auth] List blocked scanners error:', error.message);
+        res.status(500).json({ error: safeErrorMessage(error, 'Failed to load blocked list.') });
     }
 });
 
-// DELETE /api/auth/blocked/:scannerId
-router.delete('/blocked/:scannerId', verifyToken, async (req, res) => {
+// DELETE /api/auth/blocked/:scannerId — Admin-only unblock with cache invalidation & audit log
+router.delete('/blocked/:scannerId', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
     try {
-        await prisma.blockedScanner.deleteMany({
-            where: { ownerId: req.user.id, scannerId: req.params.scannerId }
+        const scannerId = String(req.params.scannerId || '').trim();
+        if (!scannerId) return res.status(400).json({ error: 'Valid scannerId is required.' });
+        const targetOwnerId = typeof req.query?.ownerId === 'string' && req.query.ownerId.trim()
+            ? req.query.ownerId.trim()
+            : (typeof req.body?.ownerId === 'string' && req.body.ownerId.trim() ? req.body.ownerId.trim() : req.user.id);
+        const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : '';
+
+        const sharedUnblock = req.app.get('unblockScannerForOwner');
+        if (sharedUnblock) {
+            await sharedUnblock(targetOwnerId, scannerId);
+        } else {
+            await unblockScannerForOwner({
+                prisma,
+                redis,
+                invalidateBlockCache: req.app.get('invalidateCallBlockCache'),
+                ownerId: targetOwnerId,
+                scannerId
+            });
+        }
+
+        await safeCreateRawAuditLog({
+            data: {
+                adminId: req.user.id,
+                action: 'UNBLOCK_SCANNER',
+                entityId: scannerId,
+                details: JSON.stringify({ ownerId: targetOwnerId, scannerId, reason: reason || null, adminRole: req.user.role }),
+                ipAddress: req.ip || req.socket.remoteAddress
+            }
         });
+
         res.json({ message: 'User unblocked' });
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        console.error('[Auth] Unblock scanner error:', error.message);
+        res.status(error.statusCode || 500).json({ error: error.statusCode && error.statusCode < 500 ? error.message : safeErrorMessage(error, 'Failed to unblock user.') });
     }
 });
 
-// POST /api/auth/blocked - Block a scanner/sender (unified with /api/messages/block: evicts sockets & terminates active calls)
-router.post('/blocked', verifyToken, async (req, res) => {
+// POST /api/auth/blocked — Admin-only scanner block (unified with /api/messages/block: evicts sockets, clears cache & terminates active calls)
+router.post('/blocked', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), async (req, res) => {
     try {
-        const { scannerId } = req.body;
-        if (!scannerId) return res.status(400).json({ error: 'Missing scannerId' });
+        const { scannerId, ownerId, conversationId, reason } = req.body || {};
+        if (!scannerId || typeof scannerId !== 'string' || !scannerId.trim()) {
+            return res.status(400).json({ error: 'Valid scannerId is required.' });
+        }
+        let targetOwnerId = typeof ownerId === 'string' && ownerId.trim() ? ownerId.trim() : req.user.id;
+        if (!ownerId && conversationId) {
+            const conv = await prisma.conversation.findUnique({
+                where: { id: String(conversationId) },
+                include: { tag: { select: { ownerId: true } } }
+            });
+            if (conv?.tag?.ownerId) targetOwnerId = conv.tag.ownerId;
+        }
+        const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 300) : '';
 
         const sharedBlock = req.app.get('blockScannerForOwner');
         if (sharedBlock) {
-            await sharedBlock(req.user.id, scannerId);
+            await sharedBlock(targetOwnerId, scannerId.trim());
         } else {
             await blockScannerForOwner({
                 prisma,
                 io: req.app.get('io'),
                 activeCalls: req.app.get('activeCalls'),
-                ownerId: req.user.id,
-                scannerId
+                redis,
+                invalidateBlockCache: req.app.get('invalidateCallBlockCache'),
+                ownerId: targetOwnerId,
+                scannerId: scannerId.trim()
             });
         }
+
+        await safeCreateRawAuditLog({
+            data: {
+                adminId: req.user.id,
+                action: 'BLOCK_SCANNER',
+                entityId: scannerId.trim(),
+                details: JSON.stringify({ ownerId: targetOwnerId, scannerId: scannerId.trim(), reason: cleanReason || null, adminRole: req.user.role }),
+                ipAddress: req.ip || req.socket.remoteAddress
+            }
+        });
+
         res.json({ message: 'User blocked successfully' });
     } catch (error) {
-        res.status(error.statusCode || 500).json({ error: error.message });
+        console.error('[Auth] Block scanner error:', error.message);
+        res.status(error.statusCode || 500).json({ error: error.statusCode && error.statusCode < 500 ? error.message : safeErrorMessage(error, 'Failed to block user.') });
     }
 });
 

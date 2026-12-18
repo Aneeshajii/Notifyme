@@ -5,7 +5,20 @@
  *  2. Evicts the blocked scanner from all Socket.IO scanner & conversation rooms for this owner
  *  3. Terminates any active VoIP call involving this owner and blocked scanner
  */
-async function blockScannerForOwner({ prisma, io, activeCalls, removeCallFromRedis, ownerId, scannerId }) {
+async function clearBlockCache({ redis, invalidateBlockCache, ownerId, scannerId }) {
+  if (typeof invalidateBlockCache === 'function') {
+    try {
+      await invalidateBlockCache(String(ownerId), scannerId ? String(scannerId) : null);
+    } catch {}
+  }
+  if (redis && redis.status === 'ready' && ownerId && scannerId) {
+    try {
+      await redis.del(`block:${String(ownerId)}:${String(scannerId)}`);
+    } catch {}
+  }
+}
+
+async function blockScannerForOwner({ prisma, io, activeCalls, removeCallFromRedis, redis, invalidateBlockCache, ownerId, scannerId }) {
   if (!ownerId || !scannerId) {
     const err = new Error('ownerId and scannerId are required');
     err.statusCode = 400;
@@ -101,7 +114,31 @@ async function blockScannerForOwner({ prisma, io, activeCalls, removeCallFromRed
     }
   }
 
+  await clearBlockCache({ redis, invalidateBlockCache, ownerId: String(ownerId), scannerId: cleanScannerId });
+
   return { blocked: true, scannerId: cleanScannerId, terminatedCalls };
 }
 
-module.exports = { blockScannerForOwner };
+async function unblockScannerForOwner({ prisma, redis, invalidateBlockCache, ownerId, scannerId }) {
+  if (!ownerId || !scannerId) {
+    const err = new Error('ownerId and scannerId are required');
+    err.statusCode = 400;
+    throw err;
+  }
+  const cleanScannerId = String(scannerId).trim();
+  if (!cleanScannerId) {
+    const err = new Error('Valid scannerId is required');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  await prisma.blockedScanner.deleteMany({
+    where: { ownerId: String(ownerId), scannerId: cleanScannerId }
+  });
+
+  await clearBlockCache({ redis, invalidateBlockCache, ownerId: String(ownerId), scannerId: cleanScannerId });
+
+  return { blocked: false, scannerId: cleanScannerId };
+}
+
+module.exports = { blockScannerForOwner, unblockScannerForOwner };

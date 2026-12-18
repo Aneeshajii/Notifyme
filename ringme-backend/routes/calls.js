@@ -755,14 +755,13 @@ router.post('/cellular-call', cellularCallLimiter, async (req, res) => {
             return res.status(400).json({ error: 'The owner has not registered a valid mobile number for cellular calling.' });
         }
 
-        // Check if scanner is blocked
-        if (scannerId) {
-            const isBlocked = await prisma.blockedScanner.findFirst({
-                where: { ownerId: tag.owner.id, scannerId }
-            });
-            if (isBlocked) {
-                return res.status(403).json({ error: 'You are blocked from contacting this owner.' });
-            }
+        // Check if scanner is blocked (normalize missing scannerId to 'anonymous' so omitting it cannot bypass)
+        const effectiveScannerId = String(scannerId || 'anonymous').trim() || 'anonymous';
+        const isBlocked = await prisma.blockedScanner.findFirst({
+            where: { ownerId: tag.owner.id, scannerId: effectiveScannerId }
+        });
+        if (isBlocked) {
+            return res.status(403).json({ error: 'You are blocked from contacting this owner.' });
         }
 
         // Prevent spam duplicate dialing within 45s for the same tag

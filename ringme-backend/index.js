@@ -429,9 +429,41 @@ function emitConversationMessage(conv, ownerId, msg, extraScannerSocketId = null
 }
 app.set('emitConversationMessage', emitConversationMessage);
 
-const { blockScannerForOwner } = require('./utils/blockScannerHelper');
+const { blockScannerForOwner, unblockScannerForOwner } = require('./utils/blockScannerHelper');
+async function invalidateCallBlockCache(ownerId, scannerId = null) {
+  const ownerStr = ownerId ? String(ownerId) : '';
+  const scannerStr = scannerId ? String(scannerId) : null;
+  for (const [cacheKey, entry] of [...callTagCache.entries()]) {
+    if (!ownerStr || String(entry?.tag?.ownerId || '') === ownerStr) {
+      if (scannerStr && entry?.checkedScanners) {
+        entry.checkedScanners.delete(scannerStr);
+      } else {
+        callTagCache.delete(cacheKey);
+      }
+    }
+  }
+  if (redis && redis.status === 'ready') {
+    try {
+      if (ownerStr && scannerStr) {
+        await redis.del(`block:${ownerStr}:${scannerStr}`);
+      } else if (ownerStr) {
+        const ownerTags = await prisma.tag.findMany({ where: { ownerId: ownerStr }, select: { id: true, tagId: true } });
+        const keys = [`tag:meta:v2::${ownerStr}`];
+        for (const t of ownerTags) {
+          if (t.id) keys.push(`tag:meta:v2:${t.id}:`, `tag:meta:v2:${t.id}:${ownerStr}`);
+          if (t.tagId) keys.push(`tag:meta:v2:${t.tagId}:`, `tag:meta:v2:${t.tagId}:${ownerStr}`);
+        }
+        if (keys.length > 0) await redis.del(...keys);
+      }
+    } catch {}
+  }
+}
+app.set('invalidateCallBlockCache', invalidateCallBlockCache);
 app.set('blockScannerForOwner', (ownerId, scannerId) =>
-  blockScannerForOwner({ prisma, io, activeCalls, removeCallFromRedis, ownerId, scannerId })
+  blockScannerForOwner({ prisma, io, activeCalls, removeCallFromRedis, redis, invalidateBlockCache: invalidateCallBlockCache, ownerId, scannerId })
+);
+app.set('unblockScannerForOwner', (ownerId, scannerId) =>
+  unblockScannerForOwner({ prisma, redis, invalidateBlockCache: invalidateCallBlockCache, ownerId, scannerId })
 );
 
 // Per-socket and per-tag call rate limiting to prevent VoIP ringing/push abuse
