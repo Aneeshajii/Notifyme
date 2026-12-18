@@ -444,7 +444,8 @@ object IncomingCallRingtoneManager {
     sessionRef: String,
     declineRef: String,
     expiresAt: Long,
-    onlyAlertOnce: Boolean = false
+    onlyAlertOnce: Boolean = false,
+    forForegroundService: Boolean = false
   ): Notification {
     val appCtx = context.applicationContext
     ensureCallChannel(appCtx)
@@ -534,7 +535,17 @@ object IncomingCallRingtoneManager {
       .setTimeoutAfter(remainingMs)
       .setContentIntent(fullScreenPi)
       .setDeleteIntent(dismissPi)
-      .setStyle(NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePi, answerPi))
+
+    // Android 14+ (API 34) throws IllegalArgumentException if CallStyle is posted via
+    // NotificationManager.notify() without an active foreground service OR fullScreenIntent.
+    val useCallStyle = forForegroundService || canUseFsi || Build.VERSION.SDK_INT < 34
+    if (useCallStyle) {
+      builder.setStyle(NotificationCompat.CallStyle.forIncomingCall(callerPerson, declinePi, answerPi))
+    } else {
+      builder
+        .addAction(0, "Decline", declinePi)
+        .addAction(0, "Answer", answerPi)
+    }
 
     if (canUseFsi) {
       builder.setFullScreenIntent(fullScreenPi, true)
@@ -544,8 +555,56 @@ object IncomingCallRingtoneManager {
     if (!onlyAlertOnce) {
       built.flags = built.flags or Notification.FLAG_NO_CLEAR
     }
-    Log.i("IncomingCall", "Built incoming call notification callId=$callId channel=$CHANNEL_ID canUseFsi=$canUseFsi onlyAlertOnce=$onlyAlertOnce")
+    Log.i("IncomingCall", "Built incoming call notification callId=$callId channel=$CHANNEL_ID canUseFsi=$canUseFsi fgs=$forForegroundService callStyle=$useCallStyle onlyAlertOnce=$onlyAlertOnce")
     return built
+  }
+
+  /**
+   * Safe fallback when IncomingCallRingingService cannot be promoted to foreground.
+   * Never uses CallStyle without FSI on API 34+ and never lets nm.notify() block ringing.
+   */
+  fun postFallbackIncomingCallNotification(
+    context: Context,
+    callId: String,
+    callerId: String,
+    tagId: String,
+    tagName: String,
+    scannerId: String,
+    sessionRef: String,
+    declineRef: String,
+    expiresAt: Long
+  ) {
+    val appCtx = context.applicationContext
+    try {
+      val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+      val canUseFsi = Build.VERSION.SDK_INT < 34 || (nm?.canUseFullScreenIntent() == true)
+      val notificationsEnabled = NotificationManagerCompat.from(appCtx).areNotificationsEnabled()
+      val notification = buildIncomingCallNotification(
+        appCtx,
+        callId,
+        callerId,
+        tagId,
+        tagName,
+        scannerId,
+        sessionRef,
+        declineRef,
+        expiresAt,
+        onlyAlertOnce = false,
+        forForegroundService = false
+      )
+      nm?.notify(NOTIFICATION_ID, notification)
+      recordDiagnostic(
+        appCtx,
+        callId,
+        "NOTIFICATION_SHOWN",
+        "fallback=true channel=$CHANNEL_ID canUseFsi=$canUseFsi notifEnabled=$notificationsEnabled"
+      )
+    } catch (t: Throwable) {
+      Log.e("IncomingCall", "Fallback notification post failed for callId=$callId", t)
+      recordDiagnostic(appCtx, callId, "NOTIFICATION_FAILED", t.javaClass.simpleName + ":" + (t.message ?: ""))
+    }
+    wakeScreen(appCtx, 15000L)
+    startRingingNow(appCtx, callId)
   }
 
   fun isChannelAudible(context: Context): Boolean {
@@ -1095,7 +1154,8 @@ class IncomingCallRingingService : Service() {
       sessionRef,
       declineRef,
       expiresAt,
-      onlyAlertOnce = true
+      onlyAlertOnce = false,
+      forForegroundService = true
     )
 
     try {
@@ -1110,9 +1170,21 @@ class IncomingCallRingingService : Service() {
         startForeground(IncomingCallRingtoneManager.NOTIFICATION_ID, notification)
       }
       IncomingCallRingtoneManager.recordDiagnostic(applicationContext, callId, "FGS_STARTED", "shortService promoted")
+      IncomingCallRingtoneManager.recordDiagnostic(applicationContext, callId, "NOTIFICATION_SHOWN", "fgs=true channel=" + IncomingCallRingtoneManager.CHANNEL_ID)
     } catch (t: Throwable) {
       Log.e("IncomingCall", "startForeground failed in IncomingCallRingingService", t)
       IncomingCallRingtoneManager.recordDiagnostic(applicationContext, callId, "FGS_FAILED", t.javaClass.simpleName + ":" + (t.message ?: ""))
+      IncomingCallRingtoneManager.postFallbackIncomingCallNotification(
+        applicationContext,
+        callId,
+        callerId,
+        tagId,
+        tagName,
+        scannerId,
+        sessionRef,
+        declineRef,
+        expiresAt
+      )
       stopSelf()
       return START_NOT_STICKY
     }
@@ -1468,29 +1540,9 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
         }
         IncomingCallRingtoneManager.setPendingCall(applicationContext, nativePayload)
 
-        // 2. Post full-screen CallStyle notification immediately on push arrival,
-        // then promote IncomingCallRingingService so MediaPlayer/Ringtone runs inside an active FGS.
-        val notification = IncomingCallRingtoneManager.buildIncomingCallNotification(
-          applicationContext,
-          callId,
-          callerId,
-          tagId,
-          tagName,
-          scannerId,
-          sessionRef,
-          declineRef,
-          expiresAt,
-          onlyAlertOnce = false
-        )
-        nm?.notify(IncomingCallRingtoneManager.NOTIFICATION_ID, notification)
-        IncomingCallRingtoneManager.recordDiagnostic(
-          applicationContext,
-          callId,
-          "NOTIFICATION_SHOWN",
-          "channel=" + IncomingCallRingtoneManager.CHANNEL_ID + " canUseFsi=" + canUseFsi + " notifEnabled=" + notificationsEnabled
-        )
-
-        // 3. Promote short-lived ForegroundService; if blocked, start ringtone directly as fallback.
+        // 2. Start short-lived ForegroundService FIRST so CallStyle is always posted via startForeground()
+        // (Android 14+ throws IllegalArgumentException if CallStyle is posted via nm.notify() without FGS or FSI).
+        // If startForegroundService fails, post a safe non-CallStyle fallback notification and ring directly.
         val fgsStarted = IncomingCallRingingService.start(
           applicationContext,
           callId,
@@ -1503,7 +1555,17 @@ class IncomingCallMessagingService : ExpoFirebaseMessagingService() {
           expiresAt
         )
         if (!fgsStarted) {
-          IncomingCallRingtoneManager.startRingingNow(applicationContext, callId)
+          IncomingCallRingtoneManager.postFallbackIncomingCallNotification(
+            applicationContext,
+            callId,
+            callerId,
+            tagId,
+            tagName,
+            scannerId,
+            sessionRef,
+            declineRef,
+            expiresAt
+          )
         }
 
         // 4. Notify running JS immediately if app process is active
