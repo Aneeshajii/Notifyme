@@ -500,6 +500,15 @@ const sendMessageHandler = async (req, res) => {
             conversationId = conv.id;
         }
 
+        if (senderRole === 'owner' && conv?.scannerId) {
+            const isTargetBlocked = await prisma.blockedScanner.findUnique({
+                where: { ownerId_scannerId: { ownerId: tag.ownerId, scannerId: String(conv.scannerId) } }
+            });
+            if (isTargetBlocked) {
+                return res.status(403).json({ error: 'This conversation is blocked by administration.' });
+            }
+        }
+
         if (conv && conv.status === 'closed') {
             if (senderRole === 'owner') {
                 // Auto-open if owner/admin replies

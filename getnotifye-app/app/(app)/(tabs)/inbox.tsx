@@ -504,6 +504,7 @@ export default function InboxScreen() {
 
   const handleChatOptions = () => {
     if (!selectedConv) return;
+    Keyboard.dismiss();
     setOptionsSheetMode('main');
   };
 
