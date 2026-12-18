@@ -13,6 +13,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { ApplePressable, LiquidBottomSheet } from './AppleMotion';
 import { THEME, GOLD_GRADIENT, CARD_SHADOW } from '../constants/theme';
+import { useAuth } from '../context/AuthContext';
 import {
   AndroidCallReliabilityStatus,
   NativeCallDiagnosticsSnapshot,
@@ -57,6 +58,11 @@ const OEM_GUIDANCE: Record<string, string> = {
 };
 
 export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
+  const { user } = useAuth();
+  const canViewDiagnostics =
+    (typeof __DEV__ !== 'undefined' && __DEV__) ||
+    user?.role === 'MASTER_ADMIN' ||
+    user?.role === 'ADMIN';
   const reducedMotion = useReducedMotion();
   const [status, setStatus] = useState<AndroidCallReliabilityStatus | null>(null);
   const [initialQueue, setInitialQueue] = useState<PermissionStepId[] | null>(null);
@@ -68,6 +74,7 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
   const [diagLoading, setDiagLoading] = useState(false);
 
   const loadDiagnostics = useCallback(async () => {
+    if (!canViewDiagnostics) return;
     setDiagLoading(true);
     try {
       const [nDiag, bDiag] = await Promise.all([
@@ -79,7 +86,7 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
     } finally {
       setDiagLoading(false);
     }
-  }, []);
+  }, [canViewDiagnostics]);
 
   const applyStatus = useCallback((s: AndroidCallReliabilityStatus) => {
     setStatus(s);
@@ -394,6 +401,7 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
           </View>
         )}
 
+        {canViewDiagnostics && (
         <TouchableOpacity
           onPress={() => {
             const next = !showDiagnostics;
@@ -407,8 +415,9 @@ export const CallReliabilityModal: React.FC<Props> = ({ visible, onClose }) => {
             {showDiagnostics ? 'Hide Call Diagnostics' : 'View Call Diagnostics'}
           </Text>
         </TouchableOpacity>
+        )}
 
-        {showDiagnostics && (
+        {canViewDiagnostics && showDiagnostics && (
           <ScrollView style={styles.diagPanel} nestedScrollEnabled>
             <View style={styles.diagHeaderRow}>
               <Text style={styles.diagSectionTitle}>NATIVE & PUSH PIPELINE</Text>

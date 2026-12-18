@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const webpush = require('web-push');
 const prisma = require('../prismaClient');
-const { verifyToken } = require('../middleware/auth');
+const { verifyToken, requireRole } = require('../middleware/auth');
 const { createRedisLimiter, ipKeyGenerator } = require('../utils/rateLimitHelper');
 
 const ALLOWED_PLATFORMS = new Set(['android', 'ios', 'web']);
@@ -102,8 +102,8 @@ async function detachTokensFromOtherUsers(db, currentUserId, { fcmToken, apnsVoi
 // NEW DEVICE-LEVEL NATIVE PUSH ENDPOINTS (Phase 2 — strict JWT ownership)
 // ============================================================================
 
-// GET /api/push/diagnostics — authenticated user's own masked devices, FCM project config, & recent call push traces
-router.get('/diagnostics', verifyToken, pushDeviceLimiter, async (req, res) => {
+// GET /api/push/diagnostics — admin-only masked devices, FCM project config, & recent call push traces
+router.get('/diagnostics', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), pushDeviceLimiter, async (req, res) => {
     try {
         const fcmService = require('../utils/fcmService');
         const { getDefaultCallDispatcher } = require('../utils/pushHelper');

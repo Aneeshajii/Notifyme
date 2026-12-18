@@ -56,6 +56,7 @@ interface User {
   phone?: string;
   profilePicUrl?: string;
   isPremium?: boolean;
+  role?: string;
   isOnboarded?: boolean;
   phoneVerified?: boolean;
   tags?: any[];

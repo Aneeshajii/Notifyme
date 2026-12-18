@@ -974,7 +974,7 @@ function createMockRedis() {
     assert.strictEqual(modalSrc.includes("'autostart'"), true, 'Guided setup must include OEM autostart step');
     assert.strictEqual(modalSrc.includes('getNativeCallDiagnostics'), true);
     assert.strictEqual(modalSrc.includes('fetchBackendPushDiagnostics'), true);
-    assert.strictEqual(pushRouteSrc.includes("router.get('/diagnostics', verifyToken, pushDeviceLimiter"), true);
+    assert.strictEqual(pushRouteSrc.includes("router.get('/diagnostics', verifyToken, requireRole('MASTER_ADMIN', 'ADMIN'), pushDeviceLimiter"), true);
     assert.strictEqual(typeof fcmSvc.getProjectInfo, 'function');
 
     // Behavioral check: Expo payload targets incoming_calls_v6, UNREGISTERED deactivates device, & trace records dispatch
