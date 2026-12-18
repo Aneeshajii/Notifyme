@@ -65,6 +65,13 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
   const prefillName = user?.name || 'Customer';
   const prefillEmail = user?.email || '';
   const prefillContact = user?.phone || '';
+  const safeJsLiteral = (val: unknown) =>
+    JSON.stringify(val ?? '')
+      .replace(/</g, '\\u003c')
+      .replace(/>/g, '\\u003e')
+      .replace(/&/g, '\\u0026')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
 
   // Generate checkout HTML loaded directly in WebView
   const checkoutHtml = `
@@ -142,17 +149,17 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
           return;
         }
 
-        var isSub = ${JSON.stringify(isSub)};
-        var subId = ${JSON.stringify(subId)};
+        var isSub = ${safeJsLiteral(isSub)};
+        var subId = ${safeJsLiteral(subId)};
 
         var options = {
-          key: ${JSON.stringify(key)},
+          key: ${safeJsLiteral(key)},
           name: "GetNotifye",
-          description: ${JSON.stringify(planName + (isSub ? ' Autopay Subscription' : ' Subscription'))},
+          description: ${safeJsLiteral(planName + (isSub ? ' Autopay Subscription' : ' Subscription'))},
           prefill: {
-            name: ${JSON.stringify(prefillName)},
-            email: ${JSON.stringify(prefillEmail)},
-            contact: ${JSON.stringify(prefillContact)}
+            name: ${safeJsLiteral(prefillName)},
+            email: ${safeJsLiteral(prefillEmail)},
+            contact: ${safeJsLiteral(prefillContact)}
           },
           theme: {
             color: "#0f172a"
@@ -178,9 +185,9 @@ export const RazorpayModal: React.FC<RazorpayModalProps> = ({
         if (isSub && subId) {
           options.subscription_id = subId;
         } else {
-          options.order_id = ${JSON.stringify(orderId)};
-          options.amount = ${amountInPaise};
-          options.currency = ${JSON.stringify(currency)};
+          options.order_id = ${safeJsLiteral(orderId)};
+          options.amount = ${Number.isFinite(amountInPaise) ? Math.max(0, Math.round(amountInPaise)) : 0};
+          options.currency = ${safeJsLiteral(currency)};
         }
 
         var rzpInstance = new Razorpay(options);

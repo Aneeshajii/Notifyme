@@ -19,11 +19,21 @@ export default function ScannerScreen() {
     }
   }, [permission, requestPermission]);
 
+  const isSafeHttpUrl = (raw: string): boolean => {
+    try {
+      const parsed = new URL(raw.trim());
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  };
+
   const handleBarCodeScanned = useCallback(({ data }: { data: string }) => {
     if (scanned) return;
     setScanned(true);
+    const safeUrl = typeof data === 'string' && isSafeHttpUrl(data) ? data.trim() : null;
 
-    if (data.includes('getnotifye') || data.includes('notifyme') || data.includes('/scan/')) {
+    if (safeUrl && (safeUrl.includes('getnotifye') || safeUrl.includes('notifyme') || safeUrl.includes('/scan/'))) {
       Alert.alert(
         'GetNotifye QR Detected',
         'Open this QR code link to contact the owner?',
@@ -32,7 +42,22 @@ export default function ScannerScreen() {
           {
             text: 'Open',
             onPress: () => {
-              Linking.openURL(data).catch(() => Alert.alert('Error', 'Cannot open this link'));
+              Linking.openURL(safeUrl).catch(() => Alert.alert('Error', 'Cannot open this link'));
+              setScanned(false);
+            }
+          }
+        ]
+      );
+    } else if (safeUrl) {
+      Alert.alert(
+        'QR Code Scanned',
+        `Content: ${safeUrl}`,
+        [
+          { text: 'OK', onPress: () => setScanned(false) },
+          {
+            text: 'Open URL',
+            onPress: () => {
+              Linking.openURL(safeUrl).catch(() => Alert.alert('Error', 'Cannot open this URL'));
               setScanned(false);
             }
           }
@@ -41,17 +66,8 @@ export default function ScannerScreen() {
     } else {
       Alert.alert(
         'QR Code Scanned',
-        `Content: ${data}`,
-        [
-          { text: 'OK', onPress: () => setScanned(false) },
-          {
-            text: 'Open URL',
-            onPress: () => {
-              Linking.openURL(data).catch(() => Alert.alert('Error', 'Cannot open this URL'));
-              setScanned(false);
-            }
-          }
-        ]
+        `Content: ${String(data || '').slice(0, 300)}`,
+        [{ text: 'OK', onPress: () => setScanned(false) }]
       );
     }
   }, [scanned]);

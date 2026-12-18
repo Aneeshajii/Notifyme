@@ -27,9 +27,10 @@ const LAUNCH_VIDEO_SOURCE = require('../assets/launch-reveal.mp4');
 const BRAND_LOGO_SOURCE = require('../assets/logo.png');
 
 const FIRST_FRAME_FALLBACK_MS = 1500;
+const LOAD_READY_TIMEOUT_MS = 4000;
 const STALL_TIMEOUT_MS = 2200;
 const STALL_POLL_INTERVAL_MS = 550;
-const MAX_PLAYBACK_WATCHDOG_MS = 7500;
+const MAX_PLAYBACK_WATCHDOG_MS = 9000;
 const STATIC_FALLBACK_HOLD_MS = 1100;
 const REDUCED_MOTION_HOLD_MS = 800;
 
@@ -40,6 +41,7 @@ type FallbackReason =
   | 'reduced_motion'
   | 'player_error'
   | 'play_exception'
+  | 'load_ready_timeout'
   | 'first_frame_timeout'
   | 'playback_stall';
 
@@ -71,6 +73,7 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
   const fallbackActiveRef = useRef(false);
   const finishingRef = useRef(false);
   const nativeSplashHiddenRef = useRef(false);
+  const firstFrameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const logDiag = useCallback((event: string, data?: Record<string, unknown>, level: 'log' | 'warn' = 'log') => {
     const now = Date.now();
@@ -246,6 +249,12 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
           volume: activePlayer.volume,
           status: activePlayer.status,
         });
+        if (firstFrameTimerRef.current) clearTimeout(firstFrameTimerRef.current);
+        firstFrameTimerRef.current = setTimeout(() => {
+          if (!firstFrameRenderedRef.current && !fallbackActiveRef.current && !finishingRef.current) {
+            activateStaticFallback('first_frame_timeout', `no_first_frame_after_${FIRST_FRAME_FALLBACK_MS}ms_post_play`);
+          }
+        }, FIRST_FRAME_FALLBACK_MS);
       } catch (err: any) {
         activateStaticFallback('play_exception', err?.message || String(err));
       }
@@ -366,12 +375,13 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
       }
     });
 
-    // If first frame never renders within 1.5s, hide native splash and show static branded fallback
-    const firstFrameFallbackTimer = setTimeout(() => {
-      if (!firstFrameRenderedRef.current && !fallbackActiveRef.current && !finishingRef.current) {
-        activateStaticFallback('first_frame_timeout', `no_first_frame_after_${FIRST_FRAME_FALLBACK_MS}ms`);
+    // If player + surface never trigger playback within 4s (e.g. corrupt codec or stalled init),
+    // show static branded fallback. Once play() triggers, tryStartPlayback enforces the 1.5s first-frame timer.
+    const loadReadyFallbackTimer = setTimeout(() => {
+      if (!playbackTriggeredRef.current && !firstFrameRenderedRef.current && !fallbackActiveRef.current && !finishingRef.current) {
+        activateStaticFallback('load_ready_timeout', `not_ready_after_${LOAD_READY_TIMEOUT_MS}ms`);
       }
-    }, FIRST_FRAME_FALLBACK_MS);
+    }, LOAD_READY_TIMEOUT_MS);
 
     // Detect mid-playback stalls on constrained Android decoders and recover gracefully
     const stallCheckInterval = setInterval(() => {
@@ -404,7 +414,8 @@ export const LaunchVideoSplash: React.FC<LaunchVideoSplashProps> = ({ forceSkip 
       statusSub.remove();
       timeSub.remove();
       appStateSub.remove();
-      clearTimeout(firstFrameFallbackTimer);
+      clearTimeout(loadReadyFallbackTimer);
+      if (firstFrameTimerRef.current) clearTimeout(firstFrameTimerRef.current);
       clearInterval(stallCheckInterval);
       clearTimeout(maxPlaybackWatchdog);
     };

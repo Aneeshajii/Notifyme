@@ -38,18 +38,29 @@ async function sendCriticalAlertEmail(alert, deps = {}) {
   const allowed = await shouldSendEmailForGroup(alert.incidentGroupKey || alert.id, deps.redis || defaultRedis);
   if (!allowed) return { sent: false, reason: 'cooldown_active' };
 
-  const safeReason = sanitizeControlChars(alert.reason || 'Critical security alert');
-  const safeCategory = sanitizeControlChars(alert.threatCategory || 'SECURITY');
-  const safeEndpoint = sanitizeControlChars(alert.affectedEndpoint || 'N/A');
-  const safeExplanation = redactSensitiveText(alert.explanation || '', { maxLength: 200 });
+  const escapeHtml = (val) =>
+    String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const safeAlertId = escapeHtml(alert.id);
+  const safeUserId = escapeHtml(alert.userId || 'Anonymous / Pre-Auth');
+  const safeRiskLevel = escapeHtml(alert.riskLevel);
+  const safeReason = escapeHtml(sanitizeControlChars(alert.reason || 'Critical security alert'));
+  const safeCategory = escapeHtml(sanitizeControlChars(alert.threatCategory || 'SECURITY'));
+  const safeEndpoint = escapeHtml(sanitizeControlChars(alert.affectedEndpoint || 'N/A'));
+  const safeExplanation = escapeHtml(redactSensitiveText(alert.explanation || '', { maxLength: 200 }));
 
   const html = `
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #fecaca; border-radius: 10px; background: #fff;">
       <h2 style="color: #b91c1c; margin-top: 0;">CRITICAL Security Alert — GetNotifye</h2>
-      <p><strong>Alert ID:</strong> ${alert.id}</p>
+      <p><strong>Alert ID:</strong> ${safeAlertId}</p>
       <p><strong>Category:</strong> ${safeCategory}</p>
-      <p><strong>Risk Score:</strong> ${alert.riskScore ?? 80}/100 (${alert.riskLevel})</p>
-      <p><strong>Target User ID:</strong> ${alert.userId || 'Anonymous / Pre-Auth'}</p>
+      <p><strong>Risk Score:</strong> ${Number(alert.riskScore ?? 80)}/100 (${safeRiskLevel})</p>
+      <p><strong>Target User ID:</strong> ${safeUserId}</p>
       <p><strong>Endpoint:</strong> ${safeEndpoint}</p>
       <p><strong>Reason:</strong> ${safeReason}</p>
       ${safeExplanation ? `<p><strong>Summary:</strong> ${safeExplanation}</p>` : ''}

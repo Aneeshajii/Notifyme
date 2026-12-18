@@ -446,9 +446,9 @@ export default function SubscriptionsScreen() {
         
         <View style={styles.storeLegalNotice}>
           <Text style={styles.storeLegalText}>
-            • 100% secure payments powered by Razorpay India.
-            {"\n"}• Accepted: UPI (Google Pay, PhonePe, Paytm, BHIM), Credit/Debit Cards, Net Banking & Wallets.
-            {"\n"}• Instant activation for vehicle QR tags, caller privacy masking, and emergency alerts.
+            {Platform.OS === 'android'
+              ? '• Payments are securely processed and billed through Google Play.\n• Subscriptions renew automatically unless cancelled at least 24 hours before the end of the current period in Google Play → Subscriptions.\n• Instant activation for vehicle QR tags, caller privacy masking, and emergency alerts.'
+              : '• 100% secure payments powered by Razorpay India.\n• Accepted: UPI (Google Pay, PhonePe, Paytm, BHIM), Credit/Debit Cards, Net Banking & Wallets.\n• Instant activation for vehicle QR tags, caller privacy masking, and emergency alerts.'}
           </Text>
           <View style={styles.legalLinksRow}>
             <ApplePressable onPress={() => router.push('/(app)/legal?page=terms&from=subscriptions')} activeScale={0.95}>
@@ -464,16 +464,18 @@ export default function SubscriptionsScreen() {
         <View style={{ height: 130 }} />
       </ScrollView>
 
-      {/* Razorpay In-App Checkout Modal */}
-      <RazorpayModal
-        visible={checkoutVisible}
-        orderInfo={orderInfo}
-        planName={activePlan?.name || 'Subscription'}
-        planPrice={activePlan?.price || 0}
-        user={user}
-        onSuccess={handlePaymentSuccess}
-        onDismiss={handlePaymentDismiss}
-      />
+      {/* Razorpay In-App Checkout Modal (strictly hidden on Android; Android uses Google Play Billing) */}
+      {Platform.OS !== 'android' && (
+        <RazorpayModal
+          visible={checkoutVisible}
+          orderInfo={orderInfo}
+          planName={activePlan?.name || 'Subscription'}
+          planPrice={activePlan?.price || 0}
+          user={user}
+          onSuccess={handlePaymentSuccess}
+          onDismiss={handlePaymentDismiss}
+        />
+      )}
     </SafeAreaView>
   );
 }
