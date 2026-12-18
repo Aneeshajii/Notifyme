@@ -280,6 +280,7 @@ const ChatMessageBubble = React.memo(({
 });
 
 export default function ChatInterface({ messages, setMessages, user, fetchTagsAndMessages, onChatStateChange }: any) {
+    const isAdmin = user?.role === 'MASTER_ADMIN' || user?.role === 'ADMIN';
     const [selectedChat, setSelectedChat] = useState<string | null>(null);
     const [replyText, setReplyText] = useState('');
     const [showBlocked, setShowBlocked] = useState(false);
@@ -310,6 +311,7 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
     };
 
     const fetchBlockedUsers = async () => {
+        if (!isAdmin) return;
         try {
             const token = localStorage.getItem('userToken');
             const res = await axios.get(`${API_BASE}/messages/blocked`, { headers: { Authorization: `Bearer ${token}` } });
@@ -318,6 +320,7 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
     };
 
     const handleUnblock = async (scannerId: string) => {
+        if (!isAdmin) return;
         try {
             const token = localStorage.getItem('userToken');
             await axios.post(`${API_BASE}/messages/unblock`, { scannerId }, { headers: { Authorization: `Bearer ${token}` } });
@@ -363,7 +366,7 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
     const activeChat = selectedChat ? chats[selectedChat] : null;
 
     const handleBlockUser = async () => {
-        if (!activeChat) return;
+        if (!isAdmin || !activeChat) return;
         const targetScannerId = activeChat.scannerId || activeChat.scanner;
         if (targetScannerId === 'ADMIN') {
             alert('Cannot block Master Admin');
@@ -648,9 +651,11 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
                         </div>
                         <span style={{ fontWeight: '500', color: '#111b21' }}>Chats</span>
                     </div>
-                    <button onClick={() => { fetchBlockedUsers(); setShowBlocked(true); }} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#54656f' }} title="Blocked Users">
-                        <Ban size={20} />
-                    </button>
+                    {isAdmin && (
+                        <button onClick={() => { fetchBlockedUsers(); setShowBlocked(true); }} style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: '#54656f' }} title="Blocked Users">
+                            <Ban size={20} />
+                        </button>
+                    )}
                 </div>
                 
                 <div style={{ overflowY: 'auto', flex: 1, background: 'white' }}>
@@ -752,7 +757,9 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
                                 </div>
                             </div>
                             <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexShrink: 0 }}>
-                                <button onClick={handleBlockUser} style={{ background: 'transparent', color: '#54656f', border: 'none', cursor: 'pointer', padding: '6px', borderRadius: '50%' }} title="Block"><Ban size={20} /></button>
+                                {isAdmin && (
+                                    <button onClick={handleBlockUser} style={{ background: 'transparent', color: '#54656f', border: 'none', cursor: 'pointer', padding: '6px', borderRadius: '50%' }} title="Block"><Ban size={20} /></button>
+                                )}
                                 <button onClick={handleDeleteChat} style={{ background: 'transparent', color: '#ef4444', border: 'none', cursor: 'pointer', padding: '6px', borderRadius: '50%' }} title="Delete Chat"><Trash2 size={20} /></button>
                             </div>
                         </div>
@@ -869,7 +876,7 @@ export default function ChatInterface({ messages, setMessages, user, fetchTagsAn
             </div>
 
             {/* Blocked Users Modal */}
-            {showBlocked && (
+            {isAdmin && showBlocked && (
                 <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999 }}>
                     <div style={{ background: 'white', padding: '32px', borderRadius: '16px', width: '400px', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.25)' }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>

@@ -5,18 +5,20 @@ import { Shield, Key, Smartphone, Lock, EyeOff, MapPin, Bell, LogOut, Search, Ac
 const API_BASE = import.meta.env.VITE_API_URL || 'https://notifyme-api-px9n.onrender.com/api';
 
 export default function PrivacySecurity({ mode = 'privacy', user }: { mode?: string, user?: any }) {
+  const isAdmin = user?.role === 'MASTER_ADMIN' || user?.role === 'ADMIN';
   const [activeTab, setActiveTab] = useState(mode === 'security' ? 'account' : 'privacy');
   const [toast, setToast] = useState('');
   const [activeLegalModal, setActiveLegalModal] = useState<string | null>(null);
   const [blockedUsers, setBlockedUsers] = useState<any[]>([]);
 
   useEffect(() => {
-    if (activeTab === 'blocked') {
+    if (isAdmin && activeTab === 'blocked') {
       fetchBlockedUsers();
     }
-  }, [activeTab]);
+  }, [activeTab, isAdmin]);
 
   const fetchBlockedUsers = async () => {
+    if (!isAdmin) return;
     try {
       const token = localStorage.getItem('userToken');
       if (!token) return;
@@ -30,6 +32,7 @@ export default function PrivacySecurity({ mode = 'privacy', user }: { mode?: str
   };
 
   const handleUnblock = async (scannerId: string) => {
+    if (!isAdmin) return;
     try {
       const token = localStorage.getItem('userToken');
       await axios.delete(`${API_BASE}/auth/blocked/${encodeURIComponent(scannerId)}`, {
@@ -159,7 +162,7 @@ export default function PrivacySecurity({ mode = 'privacy', user }: { mode?: str
         <button className={`security-tab ${activeTab === 'account' ? 'active' : ''}`} onClick={() => setActiveTab('account')}>Account Security</button>
         <button className={`security-tab ${activeTab === 'privacy' ? 'active' : ''}`} onClick={() => setActiveTab('privacy')}>Privacy Options</button>
         <button className={`security-tab ${activeTab === 'qrcodes' ? 'active' : ''}`} onClick={() => setActiveTab('qrcodes')}>QR Privacy</button>
-        <button className={`security-tab ${activeTab === 'blocked' ? 'active' : ''}`} onClick={() => setActiveTab('blocked')}>Blocked Users</button>
+        {isAdmin && <button className={`security-tab ${activeTab === 'blocked' ? 'active' : ''}`} onClick={() => setActiveTab('blocked')}>Blocked Users</button>}
         <button className={`security-tab ${activeTab === 'sessions' ? 'active' : ''}`} onClick={() => setActiveTab('sessions')}>Login Devices</button>
       </div>
 
@@ -299,7 +302,7 @@ export default function PrivacySecurity({ mode = 'privacy', user }: { mode?: str
         {/* =========================================
             BLOCKED USERS
         ========================================= */}
-        {activeTab === 'blocked' && (
+        {isAdmin && activeTab === 'blocked' && (
           <div style={{ animation: 'fadeIn 0.3s' }}>
             <h2 style={{ fontSize: '24px', fontWeight: '700', color: '#0f172a', marginBottom: '24px' }}>Blocked Users</h2>
             <div style={{ background: 'white', padding: '32px', borderRadius: '24px', boxShadow: '0 4px 20px rgba(0,0,0,0.04)' }}>
